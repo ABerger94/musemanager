@@ -4,7 +4,18 @@ A local desktop app that runs several Muse accounts side by side. Each account g
 
 ![Dashboard](docs/dashboard.png)
 
-## Run it
+## Install (Windows)
+
+Download the latest build (see **Building installers** below), then either:
+
+- **`Muse-Manager-Setup-x.y.z.exe`**: installs with Start-menu and desktop shortcuts, or
+- **`Muse-Manager-Portable-x.y.z.exe`**: runs without installing (it takes a few seconds to start, since it unpacks itself each time).
+
+The app isn't code-signed yet, so Windows SmartScreen will say *"Windows protected your PC"*. Click **More info → Run anyway**. That happens once per new version.
+
+Your accounts, sign-ins and settings live in `%APPDATA%\Muse Manager`, separate from the app. Updating or reinstalling keeps them, and they're shared with `npm start` runs.
+
+## Run from source
 
 ```bash
 npm install
@@ -14,7 +25,26 @@ npm start        # production build, then launch
 npm test         # database tests
 ```
 
-Requires Node 22+. No native modules: storage uses SQLite through Electron's built-in `node:sqlite`.
+Requires Node 22+.
+
+### Building installers
+
+- **On GitHub:** Actions tab → **Build installers** → **Run workflow**. When it finishes, download `muse-manager-Windows` (Setup + Portable `.exe`) or `muse-manager-macOS` (`.dmg`) from the run's **Artifacts**. Pushing a tag like `v0.2.0` runs it too.
+- **On your own machine:** `npm run dist:win` (or `dist:mac` / `dist:linux`). Output goes to `release/`.
+
+### Keyboard shortcuts
+
+These work even while you're typing in a Muse pane. On a Mac, use ⌘ instead of Ctrl.
+
+| | |
+|---|---|
+| Ctrl+Shift+D / Ctrl+Shift+P | Dashboard / Panes |
+| Ctrl+Shift+B | Jump to the broadcast box (Ctrl+Enter sends) |
+| Ctrl+Shift+N | Add an account slot |
+| Ctrl+Shift+R | Refresh sign-in status |
+| Ctrl+, | Settings |
+
+Press **Alt** on Windows to show the menu bar, which also has **File → Open Data Folder**. No native modules: storage uses SQLite through Electron's built-in `node:sqlite`.
 
 ![Panes and broadcast](docs/panes.png)
 
@@ -66,4 +96,13 @@ The app never sees or stores passwords. **Clear session** wipes a profile's cook
 1. ✅ Shell, account slots, per-account profiles, backup flag, notes, activity log
 2. ✅ Chat panes (1–4 side by side) and broadcast to selected accounts
 3. ✅ Teams, dashboard strip with per-account activity, per-slot VPN/proxy
-4. Polish and packaging
+4. ✅ Polish and packaging:
+   - Windows installer and portable build, plus a Mac build
+   - only one copy of the app runs at a time
+   - remembers the window size and position
+   - reloads a pane automatically if its page crashes
+   - keyboard shortcuts
+   - keeps six months of activity history
+   - app icon
+
+Ideas for later: code signing (removes the SmartScreen prompt), auto-update, and a tray icon.

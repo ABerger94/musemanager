@@ -1,0 +1,40 @@
+name: Build installers
+
+# Run it from the Actions tab ("Run workflow"), or push a tag like v0.2.0.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            script: dist:win
+            files: |
+              release/*.exe
+          - os: macos-latest
+            script: dist:mac
+            files: |
+              release/*.dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run ${{ matrix.script }}
+        env:
+          # No signing certificate yet: build unsigned instead of failing.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: muse-manager-${{ runner.os }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error

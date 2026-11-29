@@ -107,6 +107,15 @@ function createProfiles({ db, onChange, onClear, onSession }) {
     wc.on('did-navigate', onActivity);
     wc.on('did-navigate-in-page', onActivity);
     wc.on('focus', () => touch(slotId));
+    // Sign-in popups get the same protections as the page that opened them.
+    wc.on('did-create-window', (child) => wireContents(child.webContents, slotId));
+    // If Muse's page crashes, log it and bring it back instead of leaving a blank pane.
+    wc.on('render-process-gone', (_e, details) => {
+      if (details.reason === 'clean-exit') return;
+      db.logActivity(slotId, 'pane_crashed', details.reason);
+      onChange();
+      setTimeout(() => !wc.isDestroyed() && wc.reload(), 1500);
+    });
   }
 
   function open(slotId) {

@@ -98,3 +98,11 @@ test('proxy parsing and network settings', () => {
   assert.deepEqual(db.listActivity({ slotId: milk.id }).map((a) => a.kind).slice(0, 2), ['vpn_off', 'vpn_on']);
   assert.equal(db.activityCounts(0)[milk.id].vpn_on, 1);
 });
+
+test('old activity is pruned', () => {
+  const db = fresh(); // clock starts at ~1s and ticks 1s per call
+  const before = db.listActivity({ limit: 500 }).length;
+  assert.ok(before > 0);
+  assert.equal(db.pruneActivity(Number.MAX_SAFE_INTEGER), before);
+  assert.equal(db.listActivity().length, 0);
+});

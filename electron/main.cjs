@@ -1,10 +1,11 @@
-const { app, BrowserWindow, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell, screen } = require('electron');
 const path = require('node:path');
 const { openDb } = require('./db.cjs');
 const { createProfiles } = require('./profiles.cjs');
 const { createPanes } = require('./panes.cjs');
 const { sendTo } = require('./broadcast.cjs');
 const { createNetwork } = require('./network.cjs');
+const { buildMenu } = require('./menu.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -17,6 +18,32 @@ let panes;
 let network;
 let broadcasting = false;
 let mainWindow;
+
+// One copy at a time: two would fight over the same profiles and database.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  });
+}
+
+const sendMenu = (action) => {
+  if (!mainWindow) return;
+  mainWindow.webContents.focus(); // pull keyboard focus out of a Muse pane
+  mainWindow.webContents.send('menu', action);
+};
+
+// Restore the last window size/position, as long as it still fits on a connected screen.
+function savedBounds() {
+  const b = db.getSetting('windowBounds', null);
+  if (!b) return { width: 1280, height: 860 };
+  const area = screen.getDisplayMatching(b).workArea;
+  const visible = b.x < area.x + area.width - 100 && b.x + b.width > area.x + 100 && b.y >= area.y - 20 && b.y < area.y + area.height - 100;
+  return visible ? b : { width: b.width, height: b.height };
+}
 
 function emitChanged() {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('state:changed');
@@ -41,9 +68,10 @@ function snapshot() {
 }
 
 function createMainWindow() {
+  const bounds = savedBounds();
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 860,
+    ...bounds,
+    icon: path.join(__dirname, '..', 'build', 'icon.png'),
     minWidth: 760,
     minHeight: 520,
     title: 'Muse Manager',
@@ -65,6 +93,11 @@ function createMainWindow() {
   mainWindow.webContents.on('will-navigate', (e, url) => {
     if (DEV_URL && url.startsWith(DEV_URL)) return;
     e.preventDefault();
+  });
+
+  if (bounds.maximized) mainWindow.maximize();
+  mainWindow.on('close', () => {
+    db.setSetting('windowBounds', { ...mainWindow.getNormalBounds(), maximized: mainWindow.isMaximized() });
   });
 
   if (DEV_URL) mainWindow.loadURL(DEV_URL);
@@ -205,10 +238,14 @@ function registerIpc() {
   });
 
   handle('activity:list', (opts) => db.listActivity(opts));
+  handle('app:info', () => ({ version: app.getVersion(), dataPath: app.getPath('userData') }));
+  handle('app:openDataFolder', () => shell.openPath(app.getPath('userData')));
 }
 
 app.whenReady().then(async () => {
+  if (!app.hasSingleInstanceLock()) return;
   db = openDb(path.join(app.getPath('userData'), 'musemanager.sqlite'));
+  db.pruneActivity(Date.now() - 180 * 86_400_000); // keep six months of history
   profiles = createProfiles({
     db,
     onChange: emitChanged,
@@ -230,6 +267,7 @@ app.whenReady().then(async () => {
     });
   }
 
+  buildMenu({ send: sendMenu, isDev: !!DEV_URL || !app.isPackaged });
   createMainWindow();
   profiles.refreshAll().catch(() => {});
 

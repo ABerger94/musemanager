@@ -38,6 +38,7 @@ export const ACTIVITY_LABEL = {
   prompt_sent: 'Prompt sent',
   prompt_failed: 'Broadcast failed',
   vpn_on: 'VPN on',
+  pane_crashed: 'Page crashed (reloaded)',
   vpn_off: 'VPN off',
 };
 

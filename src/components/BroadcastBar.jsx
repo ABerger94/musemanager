@@ -109,6 +109,7 @@ export default function BroadcastBar({ slots, teams = [], visibleIds, api }) {
       </div>
       <div className="flex items-end gap-2">
         <textarea
+          id="broadcast-input"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
