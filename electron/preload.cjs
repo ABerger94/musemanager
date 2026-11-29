@@ -14,6 +14,35 @@ contextBridge.exposeInMainWorld('muse', {
     ipcRenderer.on('menu', fn);
     return () => ipcRenderer.removeListener('menu', fn);
   },
+  lock: {
+    state: () => invoke('lock:state'),
+    unlock: (pin) => invoke('lock:unlock', pin),
+    touchId: () => invoke('lock:touchId'),
+    now: () => invoke('lock:now'),
+    setPin: (opts) => invoke('lock:setPin', opts),
+    setAutoLock: (current, min) => invoke('lock:setAutoLock', current, min),
+    remove: (current) => invoke('lock:remove', current),
+    onChange: (cb) => {
+      const fn = (_e, st) => cb(st);
+      ipcRenderer.on('lock:changed', fn);
+      return () => ipcRenderer.removeListener('lock:changed', fn);
+    },
+  },
+  updates: {
+    state: () => invoke('updates:state'),
+    check: () => invoke('updates:check'),
+    install: () => invoke('updates:install'),
+    openReleases: () => invoke('updates:openReleases'),
+    onChange: (cb) => {
+      const fn = (_e, st) => cb(st);
+      ipcRenderer.on('updates:changed', fn);
+      return () => ipcRenderer.removeListener('updates:changed', fn);
+    },
+  },
+  backup: {
+    exportFile: () => invoke('backup:export'),
+    importFile: () => invoke('backup:import'),
+  },
   app: {
     info: () => invoke('app:info'),
     openDataFolder: () => invoke('app:openDataFolder'),

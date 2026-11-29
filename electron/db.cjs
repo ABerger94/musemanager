@@ -202,6 +202,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         busySelector: api.getSetting('busySelector', ''),
         notifyOnDone: api.getSetting('notifyOnDone', true),
         sleepAfterMin: api.getSetting('sleepAfterMin', 20), // 0 = never
+        autoUpdate: api.getSetting('autoUpdate', true),
       };
     },
     updateSettings(patch = {}) {
@@ -210,6 +211,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         const m = Number(patch.sleepAfterMin);
         api.setSetting('sleepAfterMin', Number.isFinite(m) && m >= 0 ? Math.min(m, 24 * 60) : 20);
       }
+      if ('autoUpdate' in patch) api.setSetting('autoUpdate', !!patch.autoUpdate);
       if ('notifyOnDone' in patch) api.setSetting('notifyOnDone', !!patch.notifyOnDone);
       for (const k of ['composerSelector', 'sendSelector', 'replySelector', 'busySelector']) {
         if (k in patch) api.setSetting(k, String(patch[k] ?? '').trim().slice(0, 500));
@@ -446,6 +448,105 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     },
     deleteTemplate(id) {
       db.prepare('DELETE FROM templates WHERE id = ?').run(id);
+    },
+
+    // ---- backup / restore
+    // Everything you set up, as plain JSON. Never includes sign-ins (those live in each browser
+    // profile), the app-lock PIN, or proxy passwords.
+    exportData({ includeHistory = true } = {}) {
+      const settings = api.getSettings();
+      return {
+        format: 'musemanager-backup',
+        version: 1,
+        exportedAt: new Date(now()).toISOString(),
+        settings: {
+          museUrl: settings.museUrl,
+          composerSelector: settings.composerSelector,
+          sendSelector: settings.sendSelector,
+          replySelector: settings.replySelector,
+          busySelector: settings.busySelector,
+          micEnabled: settings.micEnabled,
+          popupMode: settings.popupMode,
+          notifyOnDone: settings.notifyOnDone,
+          sleepAfterMin: settings.sleepAfterMin,
+          autoUpdate: settings.autoUpdate,
+          panes: settings.panes,
+        },
+        slots: api.listSlots().map((s) => ({
+          id: s.id,
+          name: s.name,
+          login: s.login,
+          museUrl: s.museUrl,
+          notes: s.notes,
+          color: s.color,
+          isBackup: s.isBackup,
+          vpnEnabled: s.vpnEnabled,
+          vpnProxy: s.vpnProxy,
+        })),
+        teams: api.listTeams(),
+        templates: api.listTemplates(),
+        broadcasts: includeHistory ? api.listBroadcasts({ limit: 500 }) : [],
+      };
+    },
+
+    // Replaces slots, teams, templates (and history, if the file has it) with the backup's.
+    // Slot ids are kept, so restoring on the same computer keeps each account's sign-in.
+    importData(data) {
+      if (data?.format !== 'musemanager-backup' || data.version !== 1) throw new Error("That file isn't a Muse Manager backup");
+      if (!Array.isArray(data.slots)) throw new Error('Backup has no accounts');
+      const removed = api.listSlots().map((s) => s.id).filter((id) => !data.slots.some((s) => s.id === id));
+      db.exec('BEGIN');
+      try {
+        db.exec('DELETE FROM broadcasts; DELETE FROM slot_teams; DELETE FROM teams; DELETE FROM templates;');
+        for (const id of removed) db.prepare('DELETE FROM slots WHERE id = ?').run(id);
+        data.slots.forEach((s, i) => {
+          if (typeof s.id !== 'string' || !/^[\w-]{1,64}$/.test(s.id)) throw new Error('Backup has an invalid account id');
+          const vals = [
+            EDITABLE.name(s.name),
+            EDITABLE.login(s.login),
+            EDITABLE.muse_url(s.museUrl),
+            EDITABLE.notes(s.notes),
+            EDITABLE.color(s.color),
+            EDITABLE.is_backup(s.isBackup),
+          ];
+          let proxy = '';
+          try {
+            proxy = parseProxy(s.vpnProxy).url;
+          } catch {}
+          db.prepare(
+            `INSERT INTO slots (id, name, login, muse_url, notes, color, is_backup, sort_order, vpn_enabled, vpn_proxy, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, login = excluded.login, muse_url = excluded.muse_url, notes = excluded.notes,
+               color = excluded.color, is_backup = excluded.is_backup, sort_order = excluded.sort_order,
+               vpn_enabled = excluded.vpn_enabled, vpn_proxy = excluded.vpn_proxy,
+               vpn_secret = CASE WHEN excluded.vpn_proxy = slots.vpn_proxy THEN slots.vpn_secret ELSE '' END`,
+          ).run(s.id, ...vals, i, s.vpnEnabled && proxy ? 1 : 0, proxy, now());
+        });
+        const slotIds = new Set(data.slots.map((s) => s.id));
+        (data.teams ?? []).forEach((t, i) => {
+          const tid = crypto.randomUUID();
+          db.prepare('INSERT INTO teams (id, name, color, sort_order, created_at) VALUES (?, ?, ?, ?, ?)').run(tid, EDITABLE.name(t.name), EDITABLE.color(t.color), i, now());
+          for (const sid of t.slotIds ?? []) if (slotIds.has(sid)) db.prepare('INSERT OR IGNORE INTO slot_teams (slot_id, team_id) VALUES (?, ?)').run(sid, tid);
+        });
+        for (const t of data.templates ?? []) {
+          if (String(t.body ?? '').trim()) db.prepare('INSERT INTO templates (id, name, body, created_at) VALUES (?, ?, ?, ?)').run(crypto.randomUUID(), EDITABLE.name(t.name), String(t.body).slice(0, 50_000), now());
+        }
+        for (const b of data.broadcasts ?? []) {
+          const bid = Number(db.prepare('INSERT INTO broadcasts (prompt, created_at) VALUES (?, ?)').run(String(b.prompt ?? ''), Number(b.createdAt) || now()).lastInsertRowid);
+          for (const t of b.targets ?? []) {
+            if (!slotIds.has(t.slotId)) continue;
+            db.prepare('INSERT INTO broadcast_targets (broadcast_id, slot_id, sent_prompt, status, error, reply, reply_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+              bid, t.slotId, String(t.sentPrompt ?? ''), String(t.status ?? 'sent'), String(t.error ?? ''), t.reply == null ? null : String(t.reply), t.replyAt ?? null,
+            );
+          }
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+      if (data.settings) api.updateSettings(data.settings);
+      return { removed };
     },
 
     // ---- activity

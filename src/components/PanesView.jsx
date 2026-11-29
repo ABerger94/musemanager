@@ -27,7 +27,7 @@ export default function PanesView({ panes, slots, onChange, api, active }) {
 
   // Tell main where each pane's rectangle is, so it can dock that account's view on top.
   const report = useCallback(() => {
-    if (!active) return api.panes.layout([]);
+    if (!active) return api.panes.layout([]).catch(() => {});
     const layout = shown.map((i) => {
       const slotId = visible[i];
       const el = bodies.current[i];
@@ -35,7 +35,7 @@ export default function PanesView({ panes, slots, onChange, api, active }) {
       const r = el.getBoundingClientRect();
       return { slotId, bounds: { x: r.left, y: r.top, width: r.width, height: r.height } };
     });
-    api.panes.layout(layout.filter(Boolean));
+    api.panes.layout(layout.filter(Boolean)).catch(() => {});
   }, [active, visible.join('|'), shown.join('|'), api]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(() => {
@@ -58,7 +58,7 @@ export default function PanesView({ panes, slots, onChange, api, active }) {
     };
   }, [report]);
 
-  useEffect(() => () => api.panes.layout([]), [api]);
+  useEffect(() => () => api.panes.layout([]).catch(() => {}), [api]);
 
   const setPane = (i, slotId) => {
     const slotIds = [...panes.slotIds];

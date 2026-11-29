@@ -7,6 +7,7 @@ function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = (
   const views = new Map(); // slotId -> WebContentsView
   const attached = new Set();
   let hidden = false;
+  let locked = false; // app lock: nothing is shown, whatever the dashboard asks
   const lastUsed = new Map(); // slotId -> time it was last on screen / typed into / focused
   const slept = new Set(); // put to sleep to save memory; reloads when shown again
   const used = (id) => lastUsed.set(id, Date.now());
@@ -49,6 +50,11 @@ function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = (
     apply();
   }
 
+  function setLocked(l) {
+    locked = !!l;
+    apply();
+  }
+
   function setHidden(h) {
     hidden = !!h;
     apply();
@@ -58,7 +64,7 @@ function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = (
     const win = getWindow();
     if (!win || win.isDestroyed()) return;
     const want = new Map();
-    if (!hidden) {
+    if (!hidden && !locked) {
       for (const { slotId, bounds } of lastLayout) {
         if (!slotId || !bounds || bounds.width < 1 || bounds.height < 1) continue;
         try {
@@ -127,6 +133,7 @@ function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = (
     const view = ensure(slotId);
     used(slotId);
     const win = getWindow();
+    if (locked) throw new Error('Muse Manager is locked');
     if (attached.has(slotId) || !win || win.isDestroyed()) return fn(view.webContents);
     const [w, h] = win.getContentSize();
     win.contentView.addChildView(view, 0);
@@ -169,7 +176,7 @@ function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = (
   const isAsleep = (id) => slept.has(id) && !views.has(id);
   const liveIds = () => [...views.keys()];
 
-  return { ensure, withInput, setMuted, audioState, sleepIdle, isAsleep, setLayout, setHidden, contents, reload, back, home, destroy, liveIds };
+  return { ensure, withInput, setLocked, setMuted, audioState, sleepIdle, isAsleep, setLayout, setHidden, contents, reload, back, home, destroy, liveIds };
 }
 
 module.exports = { createPanes };

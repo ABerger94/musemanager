@@ -146,3 +146,36 @@ test('activity search and time filter', () => {
   const cutoff = db.listActivity({ limit: 1 })[0].at;
   assert.equal(db.listActivity({ since: cutoff }).length, 1);
 });
+
+test('backup round-trip keeps ids, teams, templates and history; no secrets', () => {
+  const a = fresh();
+  const [milk, boo] = a.listSlots().map((s) => s.id);
+  a.updateSlot(milk, { notes: 'intro writer', login: 'milk@x.com' });
+  a.setSlotNetwork(milk, { enabled: true, proxyUrl: 'http://me@h:8080', secret: 'ENCRYPTED' });
+  a.updateTeam(a.createTeam({ name: 'Writers' }).id, { slotIds: [milk, boo] });
+  a.saveTemplate({ name: 'Hi', body: 'Hi {{name}}' });
+  const b = a.createBroadcast('Plan?');
+  a.setTarget(b, milk, { sentPrompt: 'Plan?', status: 'sent' });
+  a.setTargetReply(b, milk, 'Here is the plan', 'replied');
+  a.updateSettings({ museUrl: 'https://muse.example.com/' });
+
+  const json = JSON.parse(JSON.stringify(a.exportData()));
+  assert.ok(!JSON.stringify(json).includes('ENCRYPTED'), 'proxy password is not exported');
+
+  const c = fresh(); // a different computer: its own four default slots get replaced
+  const { removed } = c.importData(json);
+  assert.equal(removed.length, 4);
+  assert.deepEqual(c.listSlots().map((s) => s.id), a.listSlots().map((s) => s.id));
+  assert.equal(c.getSlot(milk).notes, 'intro writer');
+  assert.equal(c.getSlot(milk).vpnProxy, 'http://me@h:8080');
+  assert.equal(c.getSlot(milk).vpnHasPassword, false);
+  assert.deepEqual(c.listTeams()[0].slotIds.sort(), [milk, boo].sort());
+  assert.equal(c.listTemplates()[0].body, 'Hi {{name}}');
+  assert.equal(c.listBroadcasts()[0].targets[0].reply, 'Here is the plan');
+  assert.equal(c.getSettings().museUrl, 'https://muse.example.com/');
+
+  assert.throws(() => c.importData({ format: 'nope' }), /isn't a Muse Manager backup/);
+  // Restoring on the same machine keeps the saved proxy password
+  a.importData(json);
+  assert.equal(a.getSlotSecret(milk), 'ENCRYPTED');
+});

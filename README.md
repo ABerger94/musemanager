@@ -30,7 +30,8 @@ Requires Node 22+.
 
 ### Building installers
 
-- **On GitHub:** Actions tab → **Build installers** → **Run workflow**. When it finishes, download `muse-manager-Windows` (Setup + Portable `.exe`) or `muse-manager-macOS` (`.dmg`) from the run's **Artifacts**. Pushing a tag like `v0.2.0` runs it too.
+- **Publish a release:** push a tag (`git tag v0.3.0 && git push origin v0.3.0`). GitHub builds the Windows and Mac installers and publishes them as a Release; installed apps update themselves from there.
+- **On GitHub, without releasing:** Actions tab → **Build installers** → **Run workflow**. When it finishes, download `muse-manager-Windows` (Setup + Portable `.exe`) or `muse-manager-macOS` (`.dmg`) from the run's **Artifacts**. Pushing a tag like `v0.2.0` runs it too.
 - **On your own machine:** `npm run dist:win` (or `dist:mac` / `dist:linux`). Output goes to `release/`.
 
 ### Keyboard shortcuts
@@ -43,6 +44,7 @@ These work even while you're typing in a Muse pane. On a Mac, use ⌘ instead of
 | Ctrl+Shift+B | Jump to the broadcast box (Ctrl+Enter sends) |
 | Ctrl+Shift+N | Add an account slot |
 | Ctrl+Shift+R | Refresh sign-in status |
+| Ctrl+Shift+L | Lock the app (when a PIN is set) |
 | Ctrl+, | Settings |
 
 Press **Alt** on Windows to show the menu bar, which also has **File → Open Data Folder**. No native modules: storage uses SQLite through Electron's built-in `node:sqlite`.
@@ -58,6 +60,45 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 - Each account reports **sent** (the chat box cleared), **unconfirmed** (typed, but the box didn't clear — look at that pane), or **failed** with a reason (e.g. signed out, chat box not found).
 - Team buttons in the broadcast box pick everyone on that team in one click.
 - If Muse's page ever confuses the auto-detection, set the chat box / send button CSS selectors under **Settings → Broadcast (advanced)**.
+
+### What each agent is doing, and what it said
+
+- Cards and pane headers show each account's status:
+  - **Working:** Muse is generating.
+  - **Waiting for you:** a new reply you haven't looked at yet.
+  - **Signed in:** nothing happening.
+  - **Not signed in.**
+  - **Send failed.**
+  - **Asleep:** unloaded to save memory.
+
+  The app notices prompts you type straight into a pane too.
+- **Replies tab:** every broadcast with each account's reply side by side. You can **Copy** a reply, **Use as prompt** (put it in the broadcast box), **Resend**, **Edit & resend**, or **Send to backup** when an account failed. There's search across prompts and replies, and **Export CSV**.
+- **Notifications:** a desktop notification when an agent replies while you're in another app (Settings → Notify me). While the app is locked, the notification doesn't include the reply text.
+- **Templates:** `{{name}}`, `{{notes}}`, `{{team}}`, `{{teams}}` and `{{login}}` are filled in per account, so one broadcast can give each agent its own instructions. For example, put each agent's assignment in its notes and send `{{name}}: {{notes}}`. **Preview** shows every account's version before you send; templates are saved from the broadcast box.
+- **Notes:** the "what is it working on" line shows the last prompt sent when you haven't written a note.
+- **Fine-tuning:** status and reply capture work from common chat-page patterns. If Muse's page needs it, set the **Reply** and **"Working"** selectors under Settings → Broadcast and replies (advanced).
+
+### Panes: more of them, and lighter
+
+- **Layouts:** 1, 2, 3, 4, 6 or 9 panes. **⤢** shows one pane full size; **⤡** goes back to the grid.
+- **Sleep:** accounts that aren't on screen are unloaded after an idle time (Settings → Sleep idle panes after; default 20 minutes). Each one uses a few hundred MB. A pane never sleeps while Muse is working or playing audio, and showing it or broadcasting to it wakes it.
+
+### History
+
+- **Chart:** the dashboard shows prompts sent per day for the last 14 days; hover a bar for the exact count.
+- **Activity log:** search, a time range (today, 7 days, 30 days, all) and an account filter, plus **Export CSV**.
+- **Sign-out check:** sign-in status is re-checked every 5 minutes. An account that drops out is logged and raises a notification.
+
+### Security, updates, backups
+
+- **App lock:** Settings → App lock sets a 4–12 digit PIN, stored only as a salted hash.
+  - The app starts locked and also locks on **Ctrl+Shift+L**, when your computer locks or sleeps, and after an idle time you choose.
+  - While locked, every account is hidden and the app refuses everything but unlocking. Five wrong tries in a row lock out further tries for 30 seconds.
+  - On a Mac with Touch ID, you can unlock with your finger.
+  - It protects the app's screens, not the files on disk (your Windows sign-in does that). If you forget the PIN, delete the data folder and sign in again.
+- **Updates:** the installed Windows app (and the Linux AppImage) checks GitHub Releases, downloads new versions in the background, and offers **Restart to update**. The portable `.exe` and the Mac build only tell you a new version is out. To publish a release, push a tag like `v0.3.0` (see *Building installers*).
+- **Backup & restore** (Settings): saves accounts, teams, notes, templates, settings and broadcast history to a JSON file. Sign-ins, the PIN and proxy passwords are never included. Restoring on the same computer keeps every sign-in.
+- **Code signing:** add the signing secrets listed at the top of `.github/workflows/build.yml` and release builds are signed automatically. That removes the SmartScreen prompt.
 
 ### Voice and pop-ups
 
@@ -96,6 +137,9 @@ In a slot's **Edit** dialog, tick **VPN** and enter a proxy endpoint: `socks5://
 | Permissions and pop-ups | `electron/permissions.cjs`: which permissions each profile gets and which pop-ups may open. It doesn't depend on Electron, so it's unit-tested. |
 | Teams | `teams` + `slot_teams` tables |
 | Per-slot VPN | `electron/network.cjs`. Sets a proxy on the slot's own session before anything loads; answers proxy logins only with that slot's credentials. |
+| Status and replies | `electron/monitor.cjs` reads each running pane every 1–4 s (generating? newest reply?). Replies and broadcasts are stored in `broadcasts` / `broadcast_targets`. |
+| App lock | `electron/lock.cjs`, with the PIN stored as a scrypt hash in `settings` |
+| Updates | `electron/updater.cjs` (electron-updater, GitHub Releases) |
 | Activity log | `activity` table: slot created, opened, signed in or out, prompt sent or failed, profile cleared. The header shows **sent today**. |
 | Dashboard | React + Tailwind in `src/`, which talks to the main process only through `window.muse` (`electron/preload.cjs`) |
 
@@ -115,4 +159,14 @@ The app never sees or stores passwords. **Clear session** wipes a profile's cook
    - keeps six months of activity history
    - app icon
 
-Ideas for later: code signing (removes the SmartScreen prompt), auto-update, and a tray icon.
+5. ✅ Dashboard and app upgrades:
+   - live status, reply capture and the compare view
+   - templates
+   - sign-out alerts
+   - history search, chart and CSV export
+   - 6- and 9-pane layouts, full-size focus and pane sleep
+   - app lock
+   - auto-update
+   - backup and restore
+   - code-signing hooks
+   - end-to-end tests in CI

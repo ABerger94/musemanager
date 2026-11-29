@@ -9,6 +9,7 @@ import TeamsDialog from './components/TeamsDialog.jsx';
 import StatsStrip from './components/StatsStrip.jsx';
 import RepliesView from './components/RepliesView.jsx';
 import SendsChart from './components/SendsChart.jsx';
+import LockScreen from './components/LockScreen.jsx';
 import { btn } from './components/Modal.jsx';
 import { DOT, errMsg } from './lib/ui.js';
 
@@ -32,9 +33,29 @@ export default function App() {
   const [now, setNow] = useState(Date.now());
   const [dragId, setDragId] = useState(null);
 
+  const [lockState, setLockState] = useState(null);
+  const [update, setUpdate] = useState(null);
+  useEffect(() => api.updates.onChange(setUpdate), []);
+
   const load = useCallback(async () => {
-    setState(await api.getState());
-    setVersion((v) => v + 1);
+    try {
+      setState(await api.getState());
+      setVersion((v) => v + 1);
+    } catch (e) {
+      if (!/Locked/.test(String(e?.message))) throw e;
+    }
+  }, []);
+
+  useEffect(() => {
+    api.lock.state().then(setLockState);
+    return api.lock.onChange((st) => {
+      setLockState(st);
+      if (st.locked) {
+        setEditing(null);
+        setShowSettings(false);
+        setShowTeams(false);
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -62,6 +83,7 @@ export default function App() {
         else if (action === 'tab:dashboard') setTab('dashboard');
         else if (action === 'tab:panes') setTab('panes');
         else if (action === 'refresh') api.profile.refresh();
+        else if (action === 'lock') api.lock.state().then((st) => (st.enabled ? api.lock.now() : setShowSettings(true)));
         else if (action === 'tab:replies') setTab('replies');
         else if (action.startsWith('broadcast:')) {
           setSelectedBroadcast(Number(action.slice(10)));
@@ -78,7 +100,7 @@ export default function App() {
   // Docked panes draw above the page, so hide them while a dialog is open.
   const overlay = !!editing || showSettings || showTeams;
   useEffect(() => {
-    api.panes.hidden(overlay);
+    api.panes.hidden(overlay).catch(() => {}); // refused while locked, which is fine
   }, [overlay]);
 
   const run = (fn) => async (...args) => {
@@ -165,6 +187,7 @@ export default function App() {
     />
   );
 
+  if (lockState?.locked) return <LockScreen api={api} lockState={lockState} onUnlocked={() => api.lock.state().then(setLockState).then(load)} />;
   if (!state) return <div className="p-8 text-zinc-500">Loading…</div>;
 
   return (
@@ -194,6 +217,11 @@ export default function App() {
           </span>
         </div>
         <div className="ml-auto flex items-center gap-2">
+          {update?.status === 'ready' && (
+            <button className={btn.primary} onClick={() => api.updates.install()} title={`Version ${update.version} is downloaded`}>
+              Restart to update
+            </button>
+          )}
           {tab === 'panes' ? (
             <div className="flex items-center gap-1 text-xs text-zinc-400">
               Layout

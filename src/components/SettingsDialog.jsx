@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import Modal, { Field, inputCls, btn } from './Modal.jsx';
 import { errMsg } from '../lib/ui.js';
+import SecuritySection from './SecuritySection.jsx';
+import MaintenanceSection from './MaintenanceSection.jsx';
 
 export default function SettingsDialog({ settings, onSave, onClose }) {
   const [museUrl, setMuseUrl] = useState(settings.museUrl);
@@ -12,6 +14,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   const [busySelector, setBusySel] = useState(settings.busySelector);
   const [notifyOnDone, setNotify] = useState(settings.notifyOnDone);
   const [sleepAfterMin, setSleep] = useState(settings.sleepAfterMin);
+  const [autoUpdate, setAutoUpdate] = useState(settings.autoUpdate);
   const [error, setError] = useState('');
   const [info, setInfo] = useState(null);
   useEffect(() => {
@@ -22,7 +25,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   async function save(e) {
     e?.preventDefault();
     try {
-      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, notifyOnDone, sleepAfterMin });
+      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, notifyOnDone, sleepAfterMin, autoUpdate });
       onClose();
     } catch (err) {
       setError(errMsg(err));
@@ -102,6 +105,8 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
         <button type="submit" hidden />
         {error && <p className="mt-3 text-sm text-rose-400">{error}</p>}
       </form>
+      <SecuritySection api={window.muse} />
+      <MaintenanceSection api={window.muse} autoUpdate={autoUpdate} onAutoUpdate={setAutoUpdate} />
       <details className="rounded-md border border-zinc-800 px-3 py-2">
         <summary className="cursor-pointer text-sm text-zinc-300">Keyboard shortcuts</summary>
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs text-zinc-400">
@@ -112,6 +117,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
             ['Enter', 'Send broadcast (in the box)'],
             ['Shift+N', 'Add account slot'],
             ['Shift+R', 'Refresh sign-in status'],
+            ['Shift+L', 'Lock the app (when a PIN is set)'],
             [',', 'Settings'],
           ].map(([k, v]) => (
             <div key={k} className="contents">

@@ -1,6 +1,6 @@
 {
   "name": "musemanager",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local dashboard that runs several Muse accounts side by side, each in its own isolated browser profile.",
   "main": "electron/main.cjs",
   "scripts": {
@@ -103,6 +103,17 @@
       "category": "Utility",
       "icon": "build/icon.png",
       "artifactName": "Muse-Manager-${version}.${ext}"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ABerger94",
+        "repo": "musemanager",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }
