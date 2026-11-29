@@ -370,6 +370,66 @@ function agentSelect(value, onChange, ariaLabel) {
     agentSlots().map((x) => h('option', { value: x.id, selected: x.id === value }, x.name)),
   );
 }
+// The desktop's "Start from" presets, filled in with this phone's accounts (backup slots left out).
+function flowPresets() {
+  const a = agentSlots().map((x) => x.id);
+  const pick = (i) => a[i % Math.max(1, a.length)] ?? null;
+  return [
+    {
+      key: 'relay',
+      name: 'Relay chain',
+      blurb: 'Each agent works on the previous one’s output: draft → edit → fact-check → polish.',
+      steps: [
+        { type: 'ask', label: 'Draft', agents: [pick(0)], prompt: '{{input}}' },
+        { type: 'ask', label: 'Edit', agents: [pick(1)], prompt: 'Edit this for clarity and tone. Reply with the full edited version.\n\n{{previous}}' },
+        { type: 'ask', label: 'Fact-check', agents: [pick(2)], prompt: 'Fact-check this. Fix anything wrong and reply with the corrected version.\n\n{{previous}}' },
+        { type: 'ask', label: 'Polish', agents: [pick(3)], prompt: 'Give this a final polish. Reply with the finished version only.\n\n{{previous}}' },
+      ],
+      options: { approval: 'auto', maxMessages: 10 },
+    },
+    {
+      key: 'critique',
+      name: 'Draft, critique, revise',
+      blurb: 'One agent writes, another critiques, the writer revises — until the critic says APPROVED.',
+      steps: [{ type: 'loop', label: 'Critique loop', writer: pick(0), critic: pick(1), maxRounds: 3 }],
+      options: { approval: 'auto', maxMessages: 10 },
+    },
+    {
+      key: 'split',
+      name: 'Lead and helpers',
+      blurb: 'A lead breaks the task into parts, helpers do them at the same time, the lead combines.',
+      steps: [{ type: 'split', label: 'Split the work', lead: pick(0), helpers: a.slice(1) }],
+      options: { approval: 'auto', maxMessages: 16 },
+    },
+    {
+      key: 'judge',
+      name: 'Everyone answers, a judge picks',
+      blurb: 'Ask all but one agent, then the judge compares the answers and merges the best parts.',
+      steps: [
+        { type: 'ask', label: 'Everyone answers', agents: a.slice(0, -1).length ? a.slice(0, -1) : a, prompt: '{{input}}' },
+        { type: 'ask', label: 'Judge', agents: [a[a.length - 1] ?? null], prompt: 'Here are several answers to: "{{input}}"\n\n{{replies}}\n\nSay which is best and why, then write one improved answer that combines their strongest parts.' },
+      ],
+      options: { approval: 'auto', maxMessages: 10 },
+    },
+    {
+      key: 'agreement',
+      name: 'Agreement check',
+      blurb: 'Ask everyone, then have one agent list where the answers agree and where they differ.',
+      steps: [
+        { type: 'ask', label: 'Everyone answers', agents: a.slice(0, -1).length ? a.slice(0, -1) : a, prompt: '{{input}}' },
+        { type: 'ask', label: 'Compare', agents: [a[a.length - 1] ?? null], prompt: 'Compare these answers to "{{input}}". List (1) points they all agree on, (2) where they disagree and who says what, (3) what I should double-check.\n\n{{replies}}' },
+      ],
+      options: { approval: 'auto', maxMessages: 10 },
+    },
+  ];
+}
+function openPreset(p) {
+  S.flowDraft = JSON.parse(JSON.stringify({ name: p.name, steps: p.steps, options: p.options }));
+  S.flowError = '';
+  S.sheet = { kind: 'flow' };
+  render();
+}
+
 function openFlowEditor(f) {
   S.flowDraft = f
     ? JSON.parse(JSON.stringify({ id: f.id, name: f.name, steps: f.steps, options: f.options || {} }))
@@ -1085,6 +1145,15 @@ function flowsView() {
           run.flowId && !['running', 'waiting'].includes(run.status) ? h('button', { class: 'btn', style: 'margin-top:8px', onclick: () => rerun(run) }, 'Run again') : null,
         )
       : null,
+    h('h2', {}, 'Start from'),
+    flowPresets().map((p) =>
+      h(
+        'button',
+        { class: 'card', style: 'width:100%;text-align:left', onclick: () => openPreset(p) },
+        h('div', { class: 'row' }, h('b', { class: 'grow' }, p.name), h('span', { class: 'dim' }, `${p.steps.length} step${p.steps.length === 1 ? '' : 's'}`)),
+        h('div', { class: 'dim', style: 'margin-top:2px' }, p.blurb),
+      ),
+    ),
     h('div', { class: 'row', style: 'margin-top:18px' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Saved flows'), h('button', { class: 'btn', onclick: () => openFlowEditor(null) }, '＋ New flow')),
     F.flows.length ? null : h('p', { class: 'dim' }, 'No flows yet. Tap New flow to build one here.'),
     F.flows.map((f) =>
