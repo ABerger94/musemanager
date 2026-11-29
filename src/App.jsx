@@ -50,6 +50,23 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Menu shortcuts (Ctrl/⌘+Shift+D, P, B, N, R and Ctrl/⌘+,)
+  useEffect(
+    () =>
+      api.onMenu((action) => {
+        if (action === 'add-slot') setEditing('new');
+        else if (action === 'settings') setShowSettings(true);
+        else if (action === 'tab:dashboard') setTab('dashboard');
+        else if (action === 'tab:panes') setTab('panes');
+        else if (action === 'refresh') api.profile.refresh();
+        else if (action === 'broadcast') {
+          setTab('panes');
+          setTimeout(() => document.getElementById('broadcast-input')?.focus(), 50);
+        }
+      }),
+    [],
+  );
+
   // Docked panes draw above the page, so hide them while a dialog is open.
   const overlay = !!editing || showSettings || showTeams;
   useEffect(() => {

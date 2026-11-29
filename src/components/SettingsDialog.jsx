@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Modal, { Field, inputCls, btn } from './Modal.jsx';
 import { errMsg } from '../lib/ui.js';
 
@@ -7,6 +7,11 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   const [composerSelector, setComposer] = useState(settings.composerSelector);
   const [sendSelector, setSend] = useState(settings.sendSelector);
   const [error, setError] = useState('');
+  const [info, setInfo] = useState(null);
+  useEffect(() => {
+    window.muse.app.info().then(setInfo);
+  }, []);
+  const mod = navigator.platform.toLowerCase().includes('mac') ? '⌘' : 'Ctrl';
 
   async function save(e) {
     e?.preventDefault();
@@ -51,9 +56,36 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
         <button type="submit" hidden />
         {error && <p className="mt-3 text-sm text-rose-400">{error}</p>}
       </form>
-      <p className="text-xs text-zinc-500">
-        All data stays on this computer: slot details in a local SQLite file, sign-ins in each slot's own browser profile.
-      </p>
+      <details className="rounded-md border border-zinc-800 px-3 py-2">
+        <summary className="cursor-pointer text-sm text-zinc-300">Keyboard shortcuts</summary>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs text-zinc-400">
+          {[
+            ['Shift+D', 'Dashboard'],
+            ['Shift+P', 'Panes'],
+            ['Shift+B', 'Focus the broadcast box'],
+            ['Enter', 'Send broadcast (in the box)'],
+            ['Shift+N', 'Add account slot'],
+            ['Shift+R', 'Refresh sign-in status'],
+            [',', 'Settings'],
+          ].map(([k, v]) => (
+            <div key={k} className="contents">
+              <dt className="font-mono text-zinc-300">
+                {mod}+{k}
+              </dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+      <div className="flex items-center gap-2 text-xs text-zinc-500">
+        <p className="flex-1">
+          All data stays on this computer: slot details in a local SQLite file, sign-ins in each slot's own browser profile.
+          {info && ` Version ${info.version}.`}
+        </p>
+        <button className={btn.outline} onClick={() => window.muse.app.openDataFolder()} title={info?.dataPath}>
+          Open data folder
+        </button>
+      </div>
     </Modal>
   );
 }

@@ -355,6 +355,9 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       }
       return counts;
     },
+    pruneActivity(before) {
+      return db.prepare('DELETE FROM activity WHERE at < ?').run(before).changes;
+    },
     countActivity(kind, since) {
       return db.prepare('SELECT COUNT(*) n FROM activity WHERE kind = ? AND at >= ?').get(kind, since).n;
     },

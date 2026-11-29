@@ -9,6 +9,15 @@ contextBridge.exposeInMainWorld('muse', {
     ipcRenderer.on('state:changed', fn);
     return () => ipcRenderer.removeListener('state:changed', fn);
   },
+  onMenu: (cb) => {
+    const fn = (_e, action) => cb(action);
+    ipcRenderer.on('menu', fn);
+    return () => ipcRenderer.removeListener('menu', fn);
+  },
+  app: {
+    info: () => invoke('app:info'),
+    openDataFolder: () => invoke('app:openDataFolder'),
+  },
   slots: {
     create: (input) => invoke('slots:create', input),
     update: (id, patch) => invoke('slots:update', id, patch),

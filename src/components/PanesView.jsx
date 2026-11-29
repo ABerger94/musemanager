@@ -78,19 +78,19 @@ export default function PanesView({ panes, slots, onChange, api, active }) {
               {slot && !slot.signedIn && <span className="text-xs text-amber-300">not signed in</span>}
               {slot && (
                 <div className="ml-auto flex shrink-0 items-center text-xs">
-                  <button className={iconBtn} title="Back" onClick={() => api.panes.back(slot.id)}>
+                  <button className={iconBtn} title="Back" aria-label="Back" onClick={() => api.panes.back(slot.id)}>
                     ←
                   </button>
-                  <button className={iconBtn} title="Reload" onClick={() => api.panes.reload(slot.id)}>
+                  <button className={iconBtn} title="Reload" aria-label="Reload" onClick={() => api.panes.reload(slot.id)}>
                     ↻
                   </button>
-                  <button className={iconBtn} title="Go to Muse home" onClick={() => api.panes.home(slot.id)}>
+                  <button className={iconBtn} title="Go to Muse home" aria-label="Go to Muse home" onClick={() => api.panes.home(slot.id)}>
                     ⌂
                   </button>
-                  <button className={iconBtn} title="Pop out into its own window" onClick={() => api.profile.open(slot.id)}>
+                  <button className={iconBtn} title="Pop out into its own window" aria-label="Pop out into its own window" onClick={() => api.profile.open(slot.id)}>
                     ⧉
                   </button>
-                  <button className={iconBtn} title="Remove from this pane (keeps running)" onClick={() => setPane(i, null)}>
+                  <button className={iconBtn} title="Remove from this pane (keeps running)" aria-label="Remove from this pane (keeps running)" onClick={() => setPane(i, null)}>
                     ✕
                   </button>
                 </div>
