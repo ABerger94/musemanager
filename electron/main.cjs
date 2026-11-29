@@ -23,6 +23,12 @@ const { ensureCertificate } = require('./tailscale-tls.cjs');
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
 if (process.platform === 'win32') app.setAppUserModelId('app.musemanager.desktop'); // needed for Windows notifications
+// Tests only: point real-looking hostnames at a local stand-in server, and accept its self-signed cert.
+if (process.env.MUSEMANAGER_TEST_HOST_RULES) {
+  app.commandLine.appendSwitch('host-resolver-rules', process.env.MUSEMANAGER_TEST_HOST_RULES);
+  app.commandLine.appendSwitch('no-proxy-server');
+  app.commandLine.appendSwitch('ignore-certificate-errors');
+}
 // Lets tests (or a second install) use a throwaway data folder.
 if (process.env.MUSEMANAGER_USER_DATA) app.setPath('userData', process.env.MUSEMANAGER_USER_DATA);
 
@@ -618,7 +624,15 @@ function registerIpc() {
     return s;
   });
   handle('slots:update', (id, patch) => {
+    const before = db.getSlot(id);
     const s = db.updateSlot(id, patch);
+    // A new browser identity only applies to freshly loaded pages: reload this account's pane/window
+    if (before && s && before.identity !== s.identity) {
+      profiles.identityChanged(id);
+      panes.destroy(id);
+      monitor.forget(id);
+      profiles.close(id);
+    }
     emitChanged();
     return s;
   });

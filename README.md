@@ -191,6 +191,16 @@ Your phone becomes a remote for the laptop. You can broadcast to any account or 
 - **What the phone shows:** **"Can't reach the laptop"** means Tailscale is off, the laptop is asleep, or Muse Manager or the companion is off. **"This phone's access was turned off"** means it was revoked; pair again.
 - **While the desktop is locked:** with the app lock on, the phone keeps working. Messages are typed into accounts out of sight, underneath the lock screen.
 
+### Signing in to Google (Gemini, or “Sign in with Google”)
+
+Google refuses sign-in from browsers it considers embedded, with “This browser or app may not be secure”. Each account has a **Sign-in browser** setting (Edit → Sign-in browser):
+
+- **Auto (recommended):** the account looks like Firefox only on Google’s own sign-in pages (`accounts.google.com`, and YouTube sign-in), which gets past that block, and stays a normal Chrome everywhere else. This covers Gemini and the “Sign in with Google” button on other sites, including ChatGPT.
+- **Always look like Firefox:** for a site other than Google that still complains.
+- **Always normal (Chrome):** no change.
+
+It’s thorough: on those pages the request headers, the browser’s client hints, and what the page’s own scripts can read all present as Firefox, so there’s nothing to give it away. Changing this reloads that account’s pane, so sign in again after switching.
+
 ### Voice and pop-ups
 
 - **Microphone:** Muse can use the mic for voice chat. Only Muse's own site (and its subdomains) gets it; other sites and embedded frames are refused, and the camera is never granted. The first time an account uses the mic it's noted in the activity log. To turn it off for every account, untick **Settings → Microphone for voice chat**.
@@ -225,6 +235,7 @@ In a slot's **Edit** dialog, tick **VPN** and enter a proxy endpoint: `socks5://
 | Signed-in status | A heuristic: the slot counts as signed in if its profile holds an httpOnly cookie for the Muse site. **Refresh status** re-checks every slot. |
 | Docked panes | `electron/panes.cjs`. One `WebContentsView` per account, placed over rectangles the dashboard reports. Views stay alive when hidden, so switching panes never reloads a chat. |
 | Broadcast | `electron/broadcast.cjs`. Finds the lowest visible text box, types with real input events, then submits and checks that the box cleared. |
+| Browser identity | `electron/identity.cjs` (the rules, unit-tested), `electron/identity-preload.cjs` (runs first in each frame to match what scripts see). Used by each profile's request headers and preload. |
 | Permissions and pop-ups | `electron/permissions.cjs`: which permissions each profile gets and which pop-ups may open. It doesn't depend on Electron, so it's unit-tested. |
 | Teams | `teams` + `slot_teams` tables |
 | Per-slot VPN | `electron/network.cjs`. Sets a proxy on the slot's own session before anything loads; answers proxy logins only with that slot's credentials. |
@@ -269,3 +280,4 @@ The app never sees or stores passwords. **Clear session** wipes a profile's cook
 7. ✅ Agents working together: flows, judge/agreement, brief and shelf, roles, @mentions, triggers and routines, guardrails
 8. ✅ Phone companion over Tailscale (Route 2)
 9. ✅ Phone companion, round 2: HTTPS, push notifications, offline page, history, forward, accounts, templates, brief on the phone
+10. ✅ Google sign-in (Gemini / Sign in with Google): per-account browser identity

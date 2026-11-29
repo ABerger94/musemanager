@@ -3,7 +3,9 @@
 // localStorage, IndexedDB, cache. Partitions are keyed by the slot's id (not its name),
 // so renaming a slot never loses its sign-in.
 const { BrowserWindow, session, shell, systemPreferences } = require('electron');
+const path = require('node:path');
 const { decide, popupAllowed } = require('./permissions.cjs');
+const { actsAsFirefox, firefoxProfile, firefoxHeaders } = require('./identity.cjs');
 
 // macOS also asks the user once, at the OS level, before any app can use the microphone.
 async function osAllowsMic() {
@@ -59,6 +61,19 @@ function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
       ses.setPermissionCheckHandler((wc, permission, origin, details = {}) =>
         decide({ permission, requestingUrl: details.requestingUrl || origin, mediaTypes: details.mediaType, ...ctx() }),
       );
+      // Browser identity (see identity.cjs): on Google's sign-in pages (or everywhere, per account)
+      // requests carry a Firefox identity with no Chrome client hints...
+      ses.webRequest.onBeforeSendHeaders((details, cb) => {
+        const mode = identityOf(slotId);
+        let top = '';
+        try {
+          top = details.frame?.top?.url || '';
+        } catch {}
+        if (mode !== 'chrome' && actsAsFirefox(mode, details.url, top)) cb({ requestHeaders: firefoxHeaders(details.requestHeaders, firefoxProfile()) });
+        else cb({});
+      });
+      // ...and the pages' own scripts see the same (identity-preload.cjs runs first in every frame)
+      ses.registerPreloadScript({ type: 'frame', id: 'mm-identity', filePath: path.join(__dirname, 'identity-preload.cjs') });
       slotBySession.set(ses, slotId);
       readyBySlot.set(slotId, Promise.resolve(onSession?.(slotId, ses)).catch((e) => console.error('network setup failed', e)));
     }
@@ -104,9 +119,22 @@ function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
     return readyBySlot.get(slotId);
   }
 
+  // Each account's identity mode, read on every request so cached for a moment
+  const identityCache = new Map();
+  function identityOf(slotId) {
+    const c = identityCache.get(slotId);
+    if (c && Date.now() - c.at < 2000) return c.mode;
+    const mode = db.getSlot(slotId)?.identity || 'auto';
+    identityCache.set(slotId, { mode, at: Date.now() });
+    return mode;
+  }
+  const identityChanged = (slotId) => identityCache.delete(slotId);
+
   function webPreferencesFor(slotId) {
     sessionFor(slotId);
     return {
+      // Tells identity-preload.cjs this account's mode and what Firefox looks like on this computer
+      additionalArguments: [`--mm-identity=${identityOf(slotId)}`, `--mm-firefox=${encodeURIComponent(JSON.stringify(firefoxProfile()))}`],
       partition: partitionFor(slotId),
       contextIsolation: true,
       sandbox: true,
@@ -255,7 +283,7 @@ function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
 
   const openIds = () => [...windows.entries()].filter(([, w]) => !w.isDestroyed()).map(([id]) => id);
 
-  return { windowContents, open, close, clear, ready, reloadWindow, setLocked, sessionFor, slotForSession, refreshStatus, refreshAll, openIds, partitionFor, webPreferencesFor, wireContents, urlFor, touch, NO_URL };
+  return { identityChanged, windowContents, open, close, clear, ready, reloadWindow, setLocked, sessionFor, slotForSession, refreshStatus, refreshAll, openIds, partitionFor, webPreferencesFor, wireContents, urlFor, touch, NO_URL };
 }
 
 module.exports = { createProfiles, partitionFor, cleanUserAgent };
