@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { DOT, errMsg, timeAgo } from '../lib/ui.js';
+import Clip from './Clip.jsx';
 import { btn } from './Modal.jsx';
 import { similarity, labelled } from '../lib/text.js';
 
@@ -178,7 +179,7 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
                 <ul className="mt-2 flex flex-wrap gap-1.5" title="Files aren't kept after sending; attach them again to resend">
                   {current.attachments.map((f, i) => (
                     <li key={i} className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-xs text-zinc-300">
-                      📎 {f.name}
+                      <Clip /> {f.name}
                     </li>
                   ))}
                 </ul>

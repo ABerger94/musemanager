@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { launchApp, waitFor } = require('./helpers.cjs');
+const { launchApp, waitFor, slotIds, state } = require('./helpers.cjs');
+const { createFakeMuse } = require('./fake-muse.cjs');
 
 const chips = (win) => win.locator('[data-testid="attachments"] li').count();
 const tab = (win, name) => win.click(`nav button:has-text("${name}")`);
@@ -40,6 +41,24 @@ test('the broadcast box keeps what you put in it, and only that: attach once, re
     await tab(win, 'Panes');
     assert.equal(await win.inputValue('#broadcast-input'), 'edited by me');
     assert.equal(await chips(win), 1);
+
+    // After sending, the box is cleared, even when an account only reports "unconfirmed"
+    const muse = await createFakeMuse(4781);
+    try {
+      const id = await slotIds(win);
+      await win.evaluate((u) => window.muse.settings.update({ museUrl: u }), muse.url);
+      await win.evaluate((m) => window.muse.settings.update({ panes: { count: 1, slotIds: [m] } }), id.Milk);
+      await waitFor(async () => (await state(win)).slots.find((s) => s.name === 'Milk').signedIn, { message: 'signed in' });
+      await win.fill('#broadcast-input', ''); // files only -> reported as "unconfirmed"
+      await win.click('button:has-text("Send to 1")');
+      await waitFor(async () => /Milk\s*unconfirmed/.test(await win.locator('[data-testid="targets"]').innerText()), { timeout: 60000, message: 'sent' });
+      assert.equal(await chips(win), 0, 'attachment cleared after sending');
+      await tab(win, 'Brief');
+      await tab(win, 'Panes');
+      assert.equal(await chips(win), 0, 'and it stays cleared');
+    } finally {
+      muse.close();
+    }
   } finally {
     await app.close();
   }

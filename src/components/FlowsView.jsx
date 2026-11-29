@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { DOT, errMsg, timeAgo } from '../lib/ui.js';
 import { presets, STEP_TYPES, newStep } from '../lib/presets.js';
 import AgentPicker from './AgentPicker.jsx';
+import Clip from './Clip.jsx';
 import { btn, inputCls } from './Modal.jsx';
 
 const ta = `${inputCls} min-h-16 resize-y font-mono text-xs`;
@@ -563,7 +564,7 @@ export default function FlowsView({ api, slots, flows, triggers, activeRuns, ver
               <textarea className={`${inputCls} min-h-20 resize-y`} value={input} onChange={(e) => setInput(e.target.value)} aria-label="Flow input" />
               <div className="flex flex-wrap items-center gap-2">
                 <button className={small} onClick={() => api.files.pick().then((f) => setFiles((cur) => [...cur, ...f]))}>
-                  📎 Attach files
+                  <Clip /> Attach files
                 </button>
                 {files.map((f) => (
                   <span key={f.path} className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300">
