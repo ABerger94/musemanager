@@ -5,7 +5,7 @@
 const { BrowserWindow, session, shell, systemPreferences } = require('electron');
 const path = require('node:path');
 const { decide, popupAllowed } = require('./permissions.cjs');
-const { actsAsFirefox, firefoxProfile, firefoxHeaders } = require('./identity.cjs');
+const { identityFor, firefoxProfile, firefoxHeaders, chromeProfile, chromeHeaders } = require('./identity.cjs');
 
 // macOS also asks the user once, at the OS level, before any app can use the microphone.
 async function osAllowsMic() {
@@ -61,15 +61,17 @@ function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
       ses.setPermissionCheckHandler((wc, permission, origin, details = {}) =>
         decide({ permission, requestingUrl: details.requestingUrl || origin, mediaTypes: details.mediaType, ...ctx() }),
       );
-      // Browser identity (see identity.cjs): on Google's sign-in pages (or everywhere, per account)
-      // requests carry a Firefox identity with no Chrome client hints...
+      // Browser identity (see identity.cjs): per account, requests carry a Firefox identity (no
+      // Chrome client hints) or a genuine Google Chrome identity (with the proper client hints).
       ses.webRequest.onBeforeSendHeaders((details, cb) => {
         const mode = identityOf(slotId);
         let top = '';
         try {
           top = details.frame?.top?.url || '';
         } catch {}
-        if (mode !== 'chrome' && actsAsFirefox(mode, details.url, top)) cb({ requestHeaders: firefoxHeaders(details.requestHeaders, firefoxProfile()) });
+        const which = identityFor(mode, details.url, top);
+        if (which === 'firefox') cb({ requestHeaders: firefoxHeaders(details.requestHeaders, firefoxProfile()) });
+        else if (which === 'chrome') cb({ requestHeaders: chromeHeaders(details.requestHeaders, chromeProfile()) });
         else cb({});
       });
       // ...and the pages' own scripts see the same (identity-preload.cjs runs first in every frame)
@@ -134,7 +136,11 @@ function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
     sessionFor(slotId);
     return {
       // Tells identity-preload.cjs this account's mode and what Firefox looks like on this computer
-      additionalArguments: [`--mm-identity=${identityOf(slotId)}`, `--mm-firefox=${encodeURIComponent(JSON.stringify(firefoxProfile()))}`],
+      additionalArguments: [
+        `--mm-identity=${identityOf(slotId)}`,
+        `--mm-firefox=${encodeURIComponent(JSON.stringify(firefoxProfile()))}`,
+        `--mm-chrome=${encodeURIComponent(JSON.stringify(chromeProfile()))}`,
+      ],
       partition: partitionFor(slotId),
       contextIsolation: true,
       sandbox: true,

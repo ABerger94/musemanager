@@ -20,6 +20,8 @@ function siteServer(port) {
     window.__id = {
       ua: navigator.userAgent,
       hasUAData: !!navigator.userAgentData,
+      brands: navigator.userAgentData ? JSON.stringify(navigator.userAgentData.brands) : '',
+      uaPlatform: navigator.userAgentData ? navigator.userAgentData.platform : '',
       vendor: navigator.vendor,
       platform: navigator.platform,
       hasChrome: typeof window.chrome !== 'undefined' && window.chrome !== undefined,
@@ -27,9 +29,11 @@ function siteServer(port) {
       hasConnection: 'connection' in navigator && navigator.connection !== undefined,
       oscpu: navigator.oscpu || '',
     };
+    if (navigator.userAgentData) navigator.userAgentData.getHighEntropyValues(['fullVersionList', 'platformVersion']).then((v) => { window.__hev = JSON.stringify(v); });
   </script>ok</body>`;
   const srv = https.createServer(TLS, (req, res) => {
-    seen.push({ host: req.headers.host, ua: req.headers['user-agent'], chHints: Object.keys(req.headers).some((h) => h.startsWith('sec-ch-ua')) });
+    const chHeaders = Object.fromEntries(Object.entries(req.headers).filter(([h]) => h.startsWith('sec-ch-ua')));
+    seen.push({ host: req.headers.host, ua: req.headers['user-agent'], chHints: Object.keys(chHeaders).length > 0, chHeaders });
     res.setHeader('content-type', 'text/html');
     res.end(page);
   });
@@ -84,6 +88,29 @@ test('accounts look like Firefox on Google sign-in only (auto), and everywhere w
     await win.evaluate((b) => window.muse.profile.open(b), id.Boo);
     await waitFor(() => other.seen.filter((x) => (x.host || '').startsWith('app.example.com')).length >= 2, { message: 'boo request' });
     assert.match(other.lastFor('app.example.com').ua, /Firefox\/\d+/);
+
+    // 4. Aeva (google-chrome) on the Google host -> genuine Chrome: headers and JS agree, window.chrome kept
+    await win.evaluate((a) => window.muse.slots.update(a, { identity: 'google-chrome', museUrl: 'https://accounts.google.com/signin' }), id.Aeva);
+    await win.evaluate((a) => window.muse.profile.open(a), id.Aeva);
+    await waitFor(() => google.seen.length >= 2, { message: 'chrome-mode request' });
+    const appChrome = await app.evaluate(() => process.versions.chrome); // the real engine version
+    const prof = require('../electron/identity.cjs').chromeProfile(process.platform, appChrome);
+    const creq = [...google.seen].reverse().find((x) => (x.host || '').startsWith('accounts.google.com'));
+    const major = creq.ua.match(/Chrome\/(\d+)/)[1];
+    assert.equal(major, prof.major, 'UA major equals the Chromium major version');
+    assert.equal(creq.chHeaders['sec-ch-ua'], `"Google Chrome";v="${major}", "Chromium";v="${major}", "Not-A.Brand";v="24"`, 'Google Chrome brand in the client hints');
+    assert.equal(creq.chHeaders['sec-ch-ua-mobile'], '?0');
+    assert.equal(creq.chHeaders['sec-ch-ua-platform'], `"${prof.uaPlatform}"`);
+    const cid = await waitFor(() => idOf(app, 'https://accounts.google.com'), { message: 'chrome page id' });
+    assert.match(cid.ua, /Chrome\/\d+/);
+    assert.equal(cid.vendor, 'Google Inc.');
+    assert.equal(cid.hasChrome, true, 'window.chrome kept in Chrome mode');
+    assert.equal(cid.uaPlatform, prof.uaPlatform);
+    assert.deepEqual(JSON.parse(cid.brands), [{ brand: 'Google Chrome', version: major }, { brand: 'Chromium', version: major }, { brand: 'Not-A.Brand', version: '24' }], 'userAgentData brands match the header');
+    const hev = await waitFor(() => app.evaluate(({ webContents }) => { const w = webContents.getAllWebContents().find((x) => x.getURL().startsWith('https://accounts.google.com')); return w ? w.executeJavaScript('window.__hev') : null; }), { message: 'high entropy values' });
+    const hv = JSON.parse(hev);
+    assert.equal(hv.platformVersion, prof.platformVersion);
+    assert.equal(hv.fullVersionList.find((b) => b.brand === 'Google Chrome').version, creq.ua.match(/Chrome\/([\d.]+)/)[1], 'full version in JS matches the UA');
   } finally {
     await app.close();
     google.close();

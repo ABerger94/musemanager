@@ -3,6 +3,7 @@
 // Never stores passwords or cookies: those live only in each slot's browser profile.
 const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
+const { MODES: IDENTITY_MODES } = require('./identity.cjs');
 
 const PANE_COUNTS = [1, 2, 3, 4, 6, 9];
 const SELECTOR_KEYS = ['reply', 'busy', 'composer', 'send', 'fileInput'];
@@ -179,7 +180,7 @@ const EDITABLE = {
   is_backup: (v) => (v ? 1 : 0),
   muse_url: (v) => normalizeUrl(v, true),
   role: (v) => String(v ?? '').slice(0, 4000),
-  identity: (v) => (['auto', 'firefox', 'chrome'].includes(v) ? v : 'auto'),
+  identity: (v) => (IDENTITY_MODES.includes(v) ? v : 'auto'),
   // { reply, busy, composer, send, fileInput }: blank = use Settings / the built-in site defaults
   selectors: (v) => {
     const out = {};

@@ -157,12 +157,13 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
         </div>
         <Field
           label="Sign-in browser"
-          hint="Google (and Gemini / YouTube sign-in) refuse browsers they think are embedded. “Auto” looks like Firefox only on Google’s sign-in pages, which gets past that, and stays normal everywhere else."
+          hint="Google (Gemini, YouTube) refuses browsers it thinks are embedded. For a Google/Gemini account, pick “Real Google Chrome”. “Auto” suits accounts that only use the Sign-in-with-Google button (Claude, ChatGPT)."
         >
           <select className={inputCls} value={form.identity} onChange={set('identity')} aria-label="Sign-in browser">
-            <option value="auto">Auto — normal, but Firefox on Google sign-in (recommended)</option>
+            <option value="auto">Auto — normal, Firefox on Google sign-in (for Sign-in-with-Google)</option>
+            <option value="google-chrome">Real Google Chrome — for a Google / Gemini account</option>
             <option value="firefox">Always look like Firefox</option>
-            <option value="chrome">Always normal (Chrome)</option>
+            <option value="chrome">Always normal, no disguise</option>
           </select>
         </Field>
         <Field label="Role" hint="A standing briefing for this agent, e.g. “You are the editor: tighten, never add facts.” Sent at the start of each new chat (Settings), or with Send role; also {{role}}.">

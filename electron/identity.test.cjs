@@ -25,3 +25,31 @@ test('Google sign-in hosts, modes, Firefox profile and headers', () => {
   const h = id.firefoxHeaders({ 'User-Agent': 'Chrome', 'sec-ch-ua': '"Chromium"', 'Sec-CH-UA-Platform': '"Windows"', Accept: '*/*' }, win);
   assert.deepEqual(h, { Accept: '*/*', 'User-Agent': win.userAgent });
 });
+
+test('genuine Google Chrome identity: version derived from the engine, headers match the preload', () => {
+  const p = id.chromeProfile('win32', '156.0.8078.109');
+  assert.equal(p.major, '156');
+  assert.match(p.userAgent, /^Mozilla\/5\.0 \(Windows NT 10\.0; Win64; x64\) AppleWebKit\/537\.36 \(KHTML, like Gecko\) Chrome\/156\.0\.8078\.109 Safari\/537\.36$/);
+  // UA major version must equal the Chromium major version
+  assert.equal(p.userAgent.match(/Chrome\/(\d+)/)[1], p.major);
+
+  // identityFor dispatch
+  assert.equal(id.identityFor('google-chrome', 'https://accounts.google.com/', ''), 'chrome');
+  assert.equal(id.identityFor('google-chrome', 'https://anything.example/', ''), 'chrome', 'chrome everywhere in that mode');
+  assert.equal(id.identityFor('firefox', 'https://x/', ''), 'firefox');
+  assert.equal(id.identityFor('chrome', 'https://accounts.google.com/', ''), null, 'no change');
+  assert.equal(id.identityFor('auto', 'https://gemini.google.com/', ''), 'firefox');
+  assert.equal(id.identityFor('auto', 'https://chatgpt.com/', ''), null);
+
+  // The Sec-CH-UA header brands/versions match what the preload reports (userAgentData.brands)
+  const h = id.chromeHeaders({ 'User-Agent': 'old', 'sec-ch-ua': 'junk', Accept: '*/*' }, p);
+  assert.equal(h['User-Agent'], p.userAgent);
+  assert.equal(h['sec-ch-ua'], '"Google Chrome";v="156", "Chromium";v="156", "Not-A.Brand";v="24"');
+  assert.equal(h['sec-ch-ua-mobile'], '?0');
+  assert.equal(h['sec-ch-ua-platform'], '"Windows"');
+  assert.equal(h.Accept, '*/*');
+  assert.equal(id.secChUa(p), h['sec-ch-ua']);
+  // brands exposed to JS line up with the header
+  assert.deepEqual(p.brands, [{ brand: 'Google Chrome', version: '156' }, { brand: 'Chromium', version: '156' }, { brand: 'Not-A.Brand', version: '24' }]);
+  assert.ok(id.MODES.includes('google-chrome'));
+});
