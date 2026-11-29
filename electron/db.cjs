@@ -155,8 +155,10 @@ const MIGRATIONS = [
   ALTER TABLE companion_devices ADD COLUMN push_sub TEXT;
   ALTER TABLE companion_devices ADD COLUMN push_prefs TEXT NOT NULL DEFAULT '{}';
   `,
-  // v9: browser identity per account ('auto' | 'firefox' | 'chrome'), for Google sign-in
+  // v9: browser identity per account ('auto' | 'firefox' | 'chrome' | 'google-chrome'), for Google sign-in
   `ALTER TABLE slots ADD COLUMN identity TEXT NOT NULL DEFAULT 'auto';`,
+  // v10: profile picture per account (an image data URL, downscaled by the editor)
+  `ALTER TABLE slots ADD COLUMN avatar TEXT NOT NULL DEFAULT '';`,
 ];
 
 const DEFAULT_SLOTS = [
@@ -179,7 +181,12 @@ const EDITABLE = {
   is_backup: (v) => (v ? 1 : 0),
   muse_url: (v) => normalizeUrl(v, true),
   role: (v) => String(v ?? '').slice(0, 4000),
-  identity: (v) => (['auto', 'firefox', 'chrome'].includes(v) ? v : 'auto'),
+  identity: (v) => (['auto', 'firefox', 'chrome', 'google-chrome'].includes(v) ? v : 'auto'),
+  // Profile picture: an image data URL only (the editor downscales to <=256px), capped so the DB stays lean.
+  avatar: (v) => {
+    const s = String(v ?? '');
+    return /^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(s) ? s.slice(0, 400_000) : '';
+  },
   // { reply, busy, composer, send, fileInput }: blank = use Settings / the built-in site defaults
   selectors: (v) => {
     const out = {};
@@ -244,6 +251,7 @@ function rowToSlot(r) {
     vpnHasPassword: !!r.vpn_secret,
     role: r.role ?? '',
     identity: r.identity ?? 'auto',
+    avatar: r.avatar ?? '',
     selectors: (() => {
       try {
         return JSON.parse(r.selectors || '{}');
@@ -256,7 +264,7 @@ function rowToSlot(r) {
 }
 
 // renderer uses camelCase; map to columns
-const CAMEL_TO_COL = { name: 'name', login: 'login', notes: 'notes', color: 'color', isBackup: 'is_backup', museUrl: 'muse_url', role: 'role', selectors: 'selectors', identity: 'identity' };
+const CAMEL_TO_COL = { name: 'name', login: 'login', notes: 'notes', color: 'color', isBackup: 'is_backup', museUrl: 'muse_url', role: 'role', selectors: 'selectors', identity: 'identity', avatar: 'avatar' };
 
 function openDb(file, { now = () => Date.now(), seed = true } = {}) {
   const db = new DatabaseSync(file);
@@ -364,11 +372,12 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         color: input.color ? EDITABLE.color(input.color) : COLORS[count.n % COLORS.length],
         is_backup: EDITABLE.is_backup(input.isBackup),
         muse_url: EDITABLE.muse_url(input.museUrl),
+        avatar: EDITABLE.avatar(input.avatar),
       };
       db.prepare(
-        `INSERT INTO slots (id, name, login, notes, color, is_backup, muse_url, sort_order, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(id, vals.name, vals.login, vals.notes, vals.color, vals.is_backup, vals.muse_url, count.m + 1, now());
+        `INSERT INTO slots (id, name, login, notes, color, is_backup, muse_url, avatar, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, vals.name, vals.login, vals.notes, vals.color, vals.is_backup, vals.muse_url, vals.avatar, count.m + 1, now());
       api.logActivity(id, 'slot_created', vals.name);
       return api.getSlot(id);
     },
@@ -812,6 +821,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
           role: s.role,
           selectors: s.selectors,
           identity: s.identity,
+          avatar: s.avatar,
         })),
         teams: api.listTeams(),
         templates: api.listTemplates(),
@@ -853,7 +863,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
                vpn_enabled = excluded.vpn_enabled, vpn_proxy = excluded.vpn_proxy,
                vpn_secret = CASE WHEN excluded.vpn_proxy = slots.vpn_proxy THEN slots.vpn_secret ELSE '' END`,
           ).run(s.id, ...vals, i, s.vpnEnabled && proxy ? 1 : 0, proxy, now());
-          db.prepare('UPDATE slots SET role = ?, selectors = ?, identity = ? WHERE id = ?').run(EDITABLE.role(s.role), EDITABLE.selectors(s.selectors), EDITABLE.identity(s.identity), s.id);
+          db.prepare('UPDATE slots SET role = ?, selectors = ?, identity = ?, avatar = ? WHERE id = ?').run(EDITABLE.role(s.role), EDITABLE.selectors(s.selectors), EDITABLE.identity(s.identity), EDITABLE.avatar(s.avatar), s.id);
         });
         const slotIds = new Set(data.slots.map((s) => s.id));
         (data.teams ?? []).forEach((t, i) => {

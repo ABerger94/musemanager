@@ -5,7 +5,7 @@
 const { BrowserWindow, session, shell, systemPreferences } = require('electron');
 const path = require('node:path');
 const { decide, popupAllowed } = require('./permissions.cjs');
-const { actsAsFirefox, firefoxProfile, firefoxHeaders } = require('./identity.cjs');
+const { actsAsFirefox, firefoxProfile, firefoxHeaders, actsAsChrome, chromeProfile, chromeHeaders } = require('./identity.cjs');
 
 // macOS also asks the user once, at the OS level, before any app can use the microphone.
 async function osAllowsMic() {
@@ -69,7 +69,12 @@ function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
         try {
           top = details.frame?.top?.url || '';
         } catch {}
-        if (mode !== 'chrome' && actsAsFirefox(mode, details.url, top)) cb({ requestHeaders: firefoxHeaders(details.requestHeaders, firefoxProfile()) });
+        if (mode === 'google-chrome') {
+          // Genuine-Chrome identity (see identity.cjs): for accounts where the Firefox disguise
+          // itself gets refused by Google's first-party sign-in.
+          if (actsAsChrome(mode, details.url, top)) cb({ requestHeaders: chromeHeaders(details.requestHeaders, chromeProfile()) });
+          else cb({});
+        } else if (mode !== 'chrome' && actsAsFirefox(mode, details.url, top)) cb({ requestHeaders: firefoxHeaders(details.requestHeaders, firefoxProfile()) });
         else cb({});
       });
       // ...and the pages' own scripts see the same (identity-preload.cjs runs first in every frame)
@@ -133,8 +138,12 @@ function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
   function webPreferencesFor(slotId) {
     sessionFor(slotId);
     return {
-      // Tells identity-preload.cjs this account's mode and what Firefox looks like on this computer
-      additionalArguments: [`--mm-identity=${identityOf(slotId)}`, `--mm-firefox=${encodeURIComponent(JSON.stringify(firefoxProfile()))}`],
+      // Tells identity-preload.cjs this account's mode and what Firefox / real Chrome look like here
+      additionalArguments: [
+        `--mm-identity=${identityOf(slotId)}`,
+        `--mm-firefox=${encodeURIComponent(JSON.stringify(firefoxProfile()))}`,
+        `--mm-chrome=${encodeURIComponent(JSON.stringify(chromeProfile()))}`,
+      ],
       partition: partitionFor(slotId),
       contextIsolation: true,
       sandbox: true,

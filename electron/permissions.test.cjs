@@ -4,7 +4,7 @@ const { decide, isMuseSite, popupAllowed } = require('./permissions.cjs');
 
 const muse = 'https://muse.example.com/app';
 
-test('microphone only for Muse site, never camera', () => {
+test('microphone only for Muse site; camera only for Google sign-in verification', () => {
   const base = { permission: 'media', museUrl: muse };
   assert.equal(decide({ ...base, requestingUrl: 'https://muse.example.com/chat', mediaTypes: ['audio'] }), true);
   assert.equal(decide({ ...base, requestingUrl: 'https://voice.example.com/', mediaTypes: ['audio'] }), true);
@@ -30,4 +30,13 @@ test('site matching and popups', () => {
   assert.equal(isMuseSite('file:///etc/passwd', muse), false);
   for (const u of ['https://accounts.google.com/o/oauth2', 'http://x.test/', 'about:blank', '']) assert.equal(popupAllowed(u), true, u);
   for (const u of ['javascript:alert(1)', 'file:///c:/x', 'data:text/html,hi', 'chrome://settings']) assert.equal(popupAllowed(u), false, u);
+});
+
+test('camera granted on Google auth hosts only', () => {
+  const base = { permission: 'media', museUrl: muse };
+  assert.equal(decide({ ...base, requestingUrl: 'https://accounts.google.com/v3/signin', mediaTypes: ['video'] }), true);
+  assert.equal(decide({ ...base, requestingUrl: 'https://accounts.youtube.com/', mediaTypes: ['audio', 'video'] }), true);
+  assert.equal(decide({ ...base, requestingUrl: 'https://gemini.google.com/', mediaTypes: ['video'] }), false, 'not the auth host itself');
+  assert.equal(decide({ ...base, requestingUrl: 'https://accounts.google.com.evil.com/', mediaTypes: ['video'] }), false);
+  assert.equal(decide({ ...base, requestingUrl: 'https://evil.com/', mediaTypes: ['video'] }), false);
 });

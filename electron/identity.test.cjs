@@ -25,3 +25,29 @@ test('Google sign-in hosts, modes, Firefox profile and headers', () => {
   const h = id.firefoxHeaders({ 'User-Agent': 'Chrome', 'sec-ch-ua': '"Chromium"', 'Sec-CH-UA-Platform': '"Windows"', Accept: '*/*' }, win);
   assert.deepEqual(h, { Accept: '*/*', 'User-Agent': win.userAgent });
 });
+
+test('Chrome identity: profile, scope and headers agree', () => {
+  const p = id.chromeProfile('win32', '140.0.7339.133');
+  assert.equal(p.major, '140');
+  assert.equal(p.fullVersion, '140.0.7339.133');
+  assert.equal(p.userAgent, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.7339.133 Safari/537.36');
+  assert.ok(!/Electron|Firefox/.test(p.userAgent));
+  assert.deepEqual(p.brands[0], { brand: 'Google Chrome', version: '140' });
+  assert.ok(p.secChUa.includes('"Google Chrome";v="140"'));
+  assert.equal(p.secChUaPlatform, '"Windows"');
+
+  assert.equal(id.actsAsChrome('google-chrome', 'https://gemini.google.com/app', ''), true);
+  assert.equal(id.actsAsChrome('google-chrome', 'https://accounts.google.com/v3/signin', ''), true);
+  assert.equal(id.actsAsChrome('google-chrome', 'https://chatgpt.com/', ''), false);
+  assert.equal(id.actsAsChrome('auto', 'https://gemini.google.com/app', ''), false);
+  assert.equal(id.actsAsFirefox('google-chrome', 'https://accounts.google.com/', ''), false, 'google-chrome never acts as Firefox');
+  assert.ok(id.MODES.includes('google-chrome'));
+
+  const h = id.chromeHeaders({ 'User-Agent': 'X', 'sec-ch-ua': '"Chromium";v="140"', 'Sec-CH-UA-Full-Version-List': '"Chromium";v="140.0.0.0"', Accept: '*/*' }, p);
+  assert.equal(h['User-Agent'], p.userAgent);
+  assert.equal(h['Sec-CH-UA'], p.secChUa);
+  assert.equal(h['Sec-CH-UA-Mobile'], '?0');
+  assert.equal(h['Sec-CH-UA-Platform'], '"Windows"');
+  assert.equal(h['Sec-CH-UA-Full-Version-List'], undefined, 'high-entropy hints are not sent unasked');
+  assert.equal(h.Accept, '*/*');
+});

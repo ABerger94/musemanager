@@ -13,6 +13,7 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
     notes: slot?.notes ?? '',
     role: slot?.role ?? '',
     identity: slot?.identity ?? 'auto',
+    avatar: slot?.avatar ?? '',
     selectors: { ...(slot?.selectors ?? {}) },
     teamIds: teams.filter((t) => slot && t.slotIds.includes(slot.id)).map((t) => t.id),
     vpnEnabled: slot?.vpnEnabled ?? false,
@@ -23,6 +24,29 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e }));
 
+
+  // Reads the chosen image and downscales it to at most 256px, stored as a data URL on the slot.
+  function pickAvatar(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, 256 / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      setForm((f) => ({ ...f, avatar: canvas.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.85) }));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      setError('That image could not be read.');
+    };
+    img.src = url;
+  }
   const toggleTeam = (id) =>
     setForm((f) => ({ ...f, teamIds: f.teamIds.includes(id) ? f.teamIds.filter((t) => t !== id) : [...f.teamIds, id] }));
 
@@ -100,6 +124,26 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
             ))}
           </div>
         </Field>
+        <Field label="Profile picture" hint="Shown on this account's dashboard card, at the right of the status row. Stored in the app and downscaled to 256px.">
+          <div className="flex items-center gap-3">
+            {form.avatar ? (
+              <img src={form.avatar} alt="" className="h-11 w-11 rounded-full object-cover ring-1 ring-zinc-700" />
+            ) : (
+              <span className={`flex h-11 w-11 items-center justify-center rounded-full text-base font-semibold text-zinc-950 ${DOT[form.color]}`}>
+                {(form.name || '?').trim().charAt(0).toUpperCase()}
+              </span>
+            )}
+            <label className={btn.outline}>
+              Choose image…
+              <input type="file" accept="image/*" className="hidden" onChange={pickAvatar} />
+            </label>
+            {form.avatar && (
+              <button type="button" className={btn.ghost} onClick={() => setForm((f) => ({ ...f, avatar: '' }))}>
+                Remove
+              </button>
+            )}
+          </div>
+        </Field>
         <Field label="Muse URL override" hint="Leave blank to use the URL from Settings.">
           <input className={inputCls} value={form.museUrl} onChange={set('museUrl')} placeholder="(uses default)" />
         </Field>
@@ -157,12 +201,13 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
         </div>
         <Field
           label="Sign-in browser"
-          hint="Google (and Gemini / YouTube sign-in) refuse browsers they think are embedded. “Auto” looks like Firefox only on Google’s sign-in pages, which gets past that, and stays normal everywhere else."
+          hint="Google (and Gemini / YouTube sign-in) refuse browsers they think are embedded. “Auto” looks like Firefox only on Google’s sign-in pages, which gets past that, and stays normal everywhere else. If Firefox still gets refused, “real Chrome” presents the browser as genuine Chrome instead."
         >
           <select className={inputCls} value={form.identity} onChange={set('identity')} aria-label="Sign-in browser">
             <option value="auto">Auto — normal, but Firefox on Google sign-in (recommended)</option>
             <option value="firefox">Always look like Firefox</option>
             <option value="chrome">Always normal (Chrome)</option>
+            <option value="google-chrome">Look like real Chrome (for Gemini / Google accounts)</option>
           </select>
         </Field>
         <Field label="Role" hint="A standing briefing for this agent, e.g. “You are the editor: tighten, never add facts.” Sent at the start of each new chat (Settings), or with Send role; also {{role}}.">

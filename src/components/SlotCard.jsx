@@ -51,6 +51,16 @@ export default function SlotCard({ slot, teams = [], now, canOpen, onOpen, onPop
           </span>
         )}
         <span className="text-zinc-500">Active {timeAgo(slot.lastActiveAt, now)}</span>
+        {slot.avatar ? (
+          <img src={slot.avatar} alt="" title={slot.name} className="ml-auto h-11 w-11 shrink-0 rounded-full object-cover ring-1 ring-zinc-700" />
+        ) : (
+          <span
+            title={slot.name}
+            className={`ml-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-base font-semibold text-zinc-950 ${DOT[slot.color]}`}
+          >
+            {(slot.name || '?').trim().charAt(0).toUpperCase()}
+          </span>
+        )}
       </div>
       {slot.role && (
         <div className="mt-2 flex items-center gap-1.5 text-xs text-zinc-400">
