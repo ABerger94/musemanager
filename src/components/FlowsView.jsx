@@ -269,13 +269,13 @@ function RunPanel({ api, runId, slots, active, version, onUseText, onSelectRun }
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function Automations({ api, slots, flows, triggers }) {
-  const blank = { kind: 'on_reply', from: 'any', action: 'send', to: [], prompt: 'Here is the latest reply:\n\n{{input}}', time: '09:00', days: [1, 2, 3, 4, 5], input: '', approval: true, enabled: true };
+  const blank = { kind: 'on_reply', from: 'any', action: 'send', to: [], prompt: 'Here is the latest reply:\n\n{{input}}', time: '09:00', days: [1, 2, 3, 4, 5], input: '', approval: true, enabled: true, contains: '' };
   const [draft, setDraft] = useState(blank);
   const [msg, setMsg] = useState('');
   const set = (p) => setDraft((d) => ({ ...d, ...p }));
   const name = (id) => (id === 'any' ? 'any account' : slots.find((s) => s.id === id)?.name ?? '?');
   const describe = (t) =>
-    `${t.kind === 'schedule' ? `Every ${t.days?.length === 7 || !t.days?.length ? 'day' : t.days.map((d) => DAYS[d]).join(', ')} at ${t.time}` : `When ${name(t.from)} replies`} → ${
+    `${t.kind === 'schedule' ? `Every ${t.days?.length === 7 || !t.days?.length ? 'day' : t.days.map((d) => DAYS[d]).join(', ')} at ${t.time}` : `When ${name(t.from)} replies${t.contains ? ` containing “${t.contains}”` : ''}`} → ${
       t.action === 'flow' ? `run “${flows.find((f) => f.id === t.flowId)?.name ?? 'deleted flow'}”` : `send to ${[].concat(t.to).map(name).join(', ')}`
     }${t.approval ? ' (asks first)' : ''}`;
 
@@ -329,6 +329,8 @@ function Automations({ api, slots, flows, triggers }) {
         </div>
         {draft.kind === 'on_reply' ? (
           <div>
+            <Label hint="blank = every reply">Only when the reply contains</Label>
+            <input value={draft.contains ?? ''} onChange={(e) => set({ contains: e.target.value })} placeholder="e.g. FOR REVIEW" className="mb-2 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-100" aria-label="Only when the reply contains" />
             <Label>When this account replies</Label>
             <div className="flex flex-wrap items-center gap-1.5">
               <button className={`rounded-full border px-2.5 py-0.5 text-xs ${draft.from === 'any' ? 'border-violet-500/60 bg-violet-500/10' : 'border-zinc-800 text-zinc-500'}`} onClick={() => set({ from: 'any' })}>

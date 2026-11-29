@@ -15,6 +15,7 @@ const { describe: describeFile } = require('./attach.cjs');
 const { createDelivery } = require('./delivery.cjs');
 const { fillFlowVars, findMentions, findProposals } = require('./text.cjs');
 const { createRunner } = require('./runner.cjs');
+const { replyMatches } = require('./trigger-match.cjs');
 const { createCompanionAuth } = require('./companion-auth.cjs');
 const { createCompanionServer, resolveTailscaleIPv4, PORT: COMPANION_PORT } = require('./companion-server.cjs');
 const webpush = require('./webpush.cjs');
@@ -528,6 +529,8 @@ function onReply(slotId, reply, broadcastId, meta) {
   if (!meta?.runId) {
     for (const t of db.listTriggers()) {
       if (!t.enabled || t.kind !== 'on_reply' || (t.from !== 'any' && t.from !== slotId)) continue;
+      // Optional keyword condition: fire only when the reply actually says it (e.g. FOR REVIEW, BLOCKED)
+      if (t.contains && !replyMatches(reply, t.contains)) continue;
       if (Date.now() - (triggerLastFired.get(t.id) ?? 0) < 30_000) continue; // at most every 30 s
       triggerLastFired.set(t.id, Date.now());
       fireTrigger(t, reply, 'trigger');
