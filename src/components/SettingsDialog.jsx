@@ -12,6 +12,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   const [popupMode, setPopupMode] = useState(settings.popupMode);
   const [replySelector, setReplySel] = useState(settings.replySelector);
   const [busySelector, setBusySel] = useState(settings.busySelector);
+  const [fileInputSelector, setFileSel] = useState(settings.fileInputSelector);
   const [notifyOnDone, setNotify] = useState(settings.notifyOnDone);
   const [sleepAfterMin, setSleep] = useState(settings.sleepAfterMin);
   const [autoUpdate, setAutoUpdate] = useState(settings.autoUpdate);
@@ -25,7 +26,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   async function save(e) {
     e?.preventDefault();
     try {
-      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, notifyOnDone, sleepAfterMin, autoUpdate });
+      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, fileInputSelector, notifyOnDone, sleepAfterMin, autoUpdate });
       onClose();
     } catch (err) {
       setError(errMsg(err));
@@ -93,6 +94,9 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
             </Field>
             <Field label="Send button selector" hint="Blank = press Enter to send.">
               <input className={inputCls} value={sendSelector} onChange={(e) => setSend(e.target.value)} placeholder="press Enter" />
+            </Field>
+            <Field label="File input selector" hint="Where files you attach go. Blank = the page's own upload input, then its attach button, then dropping onto the chat box.">
+              <input className={inputCls} value={fileInputSelector} onChange={(e) => setFileSel(e.target.value)} placeholder="auto" />
             </Field>
             <Field label="Reply selector" hint="CSS selector for Muse's reply bubbles. Blank = common chat patterns, then whatever appears after your prompt.">
               <input className={inputCls} value={replySelector} onChange={(e) => setReplySel(e.target.value)} placeholder="auto" />

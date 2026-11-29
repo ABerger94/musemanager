@@ -19,6 +19,12 @@ function composerScript(selector, mode) {
     const el = nodes.filter(ok).sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];
     if (!el) return { found: false };
     const text = 'value' in el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') ? el.value : el.innerText;
+    if (${JSON.stringify(mode)} === 'focus-end') {
+      // Keep what's there (e.g. attachment chips inside a rich editor); just put the cursor at the end
+      el.focus();
+      if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') { const n = el.value.length; el.setSelectionRange(n, n); }
+      else { const range = document.createRange(); range.selectNodeContents(el); range.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(range); }
+    }
     if (${JSON.stringify(mode)} === 'focus') {
       el.focus();
       if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') el.select();
@@ -62,22 +68,24 @@ async function waitForComposer(wc, selector, timeoutMs) {
 }
 
 // Sends to one webContents. Returns { status: 'sent' | 'unconfirmed' | 'failed', error? }
-async function sendTo(wc, prompt, { composerSelector, sendSelector, timeoutMs = 15000 } = {}) {
+async function sendTo(wc, prompt, { composerSelector, sendSelector, timeoutMs = 15000, keepContent = false } = {}) {
   const found = await waitForComposer(wc, composerSelector, timeoutMs);
   if (found.error === 'bad-selector') return { status: 'failed', error: 'Chat box selector in Settings is invalid' };
   if (!found.found) return { status: 'failed', error: 'Chat box not found (signed out, or page still loading?)' };
 
-  wc.focus();
-  await wc.executeJavaScript(composerScript(composerSelector, 'focus'));
-  // insertText produces real input events, so React/ProseMirror-style editors see it.
-  await wc.insertText(prompt);
-  await sleep(150);
-
-  // Make sure the text really landed before submitting; otherwise an empty box would look "sent".
   const norm = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
-  const typed = await wc.executeJavaScript(composerScript(composerSelector, 'read')).catch(() => null);
-  if (!typed?.found || !norm(typed.text).includes(norm(prompt).slice(0, 200))) {
-    return { status: 'failed', error: "Couldn't type into the chat box" };
+  const hasText = !!prompt.trim();
+  wc.focus();
+  await wc.executeJavaScript(composerScript(composerSelector, keepContent ? 'focus-end' : 'focus'));
+  if (hasText) {
+    // insertText produces real input events, so React/ProseMirror-style editors see it.
+    await wc.insertText(prompt);
+    await sleep(150);
+    // Make sure the text really landed before submitting; otherwise an empty box would look "sent".
+    const typed = await wc.executeJavaScript(composerScript(composerSelector, 'read')).catch(() => null);
+    if (!typed?.found || !norm(typed.text).includes(norm(prompt).slice(0, 200))) {
+      return { status: 'failed', error: "Couldn't type into the chat box" };
+    }
   }
 
   if (sendSelector) {
@@ -89,6 +97,10 @@ async function sendTo(wc, prompt, { composerSelector, sendSelector, timeoutMs = 
     wc.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
   }
 
+  if (!hasText) {
+    await sleep(1200);
+    return { status: 'unconfirmed', error: 'Files sent without a message; check the pane to be sure they went' };
+  }
   // A chat box that empties itself means the message went out.
   for (let i = 0; i < 10; i++) {
     await sleep(200);

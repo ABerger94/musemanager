@@ -78,6 +78,8 @@ const MIGRATIONS = [
     created_at INTEGER NOT NULL
   );
   `,
+  // v4: files sent with a broadcast (names and sizes only; the files themselves aren't kept)
+  `ALTER TABLE broadcasts ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]';`,
 ];
 
 const DEFAULT_SLOTS = [
@@ -201,6 +203,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         replySelector: api.getSetting('replySelector', ''),
         busySelector: api.getSetting('busySelector', ''),
         notifyOnDone: api.getSetting('notifyOnDone', true),
+        fileInputSelector: api.getSetting('fileInputSelector', ''),
         sleepAfterMin: api.getSetting('sleepAfterMin', 20), // 0 = never
         autoUpdate: api.getSetting('autoUpdate', true),
       };
@@ -213,7 +216,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       }
       if ('autoUpdate' in patch) api.setSetting('autoUpdate', !!patch.autoUpdate);
       if ('notifyOnDone' in patch) api.setSetting('notifyOnDone', !!patch.notifyOnDone);
-      for (const k of ['composerSelector', 'sendSelector', 'replySelector', 'busySelector']) {
+      for (const k of ['composerSelector', 'sendSelector', 'replySelector', 'busySelector', 'fileInputSelector']) {
         if (k in patch) api.setSetting(k, String(patch[k] ?? '').trim().slice(0, 500));
       }
       if ('micEnabled' in patch) api.setSetting('micEnabled', !!patch.micEnabled);
@@ -376,8 +379,9 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     },
 
     // ---- broadcast history
-    createBroadcast(prompt) {
-      return Number(db.prepare('INSERT INTO broadcasts (prompt, created_at) VALUES (?, ?)').run(String(prompt), now()).lastInsertRowid);
+    createBroadcast(prompt, attachments = []) {
+      const files = attachments.map((f) => ({ name: String(f.name), size: Number(f.size) || 0, type: String(f.type || '') }));
+      return Number(db.prepare('INSERT INTO broadcasts (prompt, created_at, attachments) VALUES (?, ?, ?)').run(String(prompt), now(), JSON.stringify(files)).lastInsertRowid);
     },
     setTarget(broadcastId, slotId, { sentPrompt, status, error = '' }) {
       db.prepare(
@@ -416,6 +420,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         id: b.id,
         prompt: b.prompt,
         createdAt: b.created_at,
+        attachments: JSON.parse(b.attachments || '[]'),
         targets: targets.map((t) => ({
           slotId: t.slot_id,
           sentPrompt: t.sent_prompt,
@@ -465,6 +470,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
           sendSelector: settings.sendSelector,
           replySelector: settings.replySelector,
           busySelector: settings.busySelector,
+          fileInputSelector: settings.fileInputSelector,
           micEnabled: settings.micEnabled,
           popupMode: settings.popupMode,
           notifyOnDone: settings.notifyOnDone,
@@ -532,7 +538,10 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
           if (String(t.body ?? '').trim()) db.prepare('INSERT INTO templates (id, name, body, created_at) VALUES (?, ?, ?, ?)').run(crypto.randomUUID(), EDITABLE.name(t.name), String(t.body).slice(0, 50_000), now());
         }
         for (const b of data.broadcasts ?? []) {
-          const bid = Number(db.prepare('INSERT INTO broadcasts (prompt, created_at) VALUES (?, ?)').run(String(b.prompt ?? ''), Number(b.createdAt) || now()).lastInsertRowid);
+          const files = Array.isArray(b.attachments) ? b.attachments.map((f) => ({ name: String(f.name ?? ''), size: Number(f.size) || 0, type: String(f.type ?? '') })) : [];
+          const bid = Number(
+            db.prepare('INSERT INTO broadcasts (prompt, created_at, attachments) VALUES (?, ?, ?)').run(String(b.prompt ?? ''), Number(b.createdAt) || now(), JSON.stringify(files)).lastInsertRowid,
+          );
           for (const t of b.targets ?? []) {
             if (!slotIds.has(t.slotId)) continue;
             db.prepare('INSERT INTO broadcast_targets (broadcast_id, slot_id, sent_prompt, status, error, reply, reply_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(

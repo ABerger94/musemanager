@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = (ch, ...args) => ipcRenderer.invoke(ch, ...args);
 
@@ -78,7 +78,21 @@ contextBridge.exposeInMainWorld('muse', {
     unload: (id) => invoke('panes:unload', id),
     mute: (id, muted) => invoke('panes:mute', id, muted),
   },
-  broadcast: (prompt, slotIds) => invoke('broadcast:send', { prompt, slotIds }),
+  broadcast: (prompt, slotIds, files = []) => invoke('broadcast:send', { prompt, slotIds, files }),
+  files: {
+    pick: () => invoke('files:pick'),
+    // A dropped file's real location on disk ('' for pasted ones, which have none)
+    pathFor: (file) => {
+      try {
+        return webUtils.getPathForFile(file) || '';
+      } catch {
+        return '';
+      }
+    },
+    grant: (paths) => invoke('files:grant', paths),
+    // Pasted files: saved to the app's outbox so they can be attached like any other file
+    stage: (name, data) => invoke('files:stage', { name, data }),
+  },
   broadcasts: {
     list: (opts) => invoke('broadcasts:list', opts),
     get: (id) => invoke('broadcasts:get', id),

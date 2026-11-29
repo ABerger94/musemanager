@@ -113,6 +113,15 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
                   </button>
                 </div>
               </div>
+              {current.attachments?.length > 0 && (
+                <ul className="mt-2 flex flex-wrap gap-1.5" title="Files aren't kept after sending; attach them again to resend">
+                  {current.attachments.map((f, i) => (
+                    <li key={i} className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-0.5 text-xs text-zinc-300">
+                      📎 {f.name}
+                    </li>
+                  ))}
+                </ul>
+              )}
               <p className="mt-2 text-xs text-zinc-500">{new Date(current.createdAt).toLocaleString()}</p>
               {error && <p className="mt-2 text-sm text-rose-400">{error}</p>}
             </div>
@@ -130,6 +139,9 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
                         {label}
                       </span>
                     </header>
+                    {t.error && t.status !== 'failed' && (
+                      <p className="border-b border-zinc-800/60 bg-amber-500/5 px-3 py-1.5 text-xs text-amber-200/80">{t.error}</p>
+                    )}
                     {t.sentPrompt && t.sentPrompt !== current.prompt && (
                       <p className="border-b border-zinc-800/60 px-3 py-1.5 text-xs text-zinc-500" title="This account's version of the prompt">
                         ↳ {t.sentPrompt}
