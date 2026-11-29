@@ -23,6 +23,10 @@ const { ensureCertificate } = require('./tailscale-tls.cjs');
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
 if (process.platform === 'win32') app.setAppUserModelId('app.musemanager.desktop'); // needed for Windows notifications
+// Turn off Chromium's "client hints" (the Sec-CH-UA request headers and navigator.userAgentData).
+// They announce Chromium even when a profile presents itself as Firefox for Google sign-in; with
+// them off there's nothing to contradict the Firefox identity. Sites fall back to the user agent.
+app.commandLine.appendSwitch('disable-features', 'UserAgentClientHint,UserAgentClientHintFullVersionList,UserAgentClientHintsGREASEUpdate');
 // Tests only: point real-looking hostnames at a local stand-in server, and accept its self-signed cert.
 if (process.env.MUSEMANAGER_TEST_HOST_RULES) {
   app.commandLine.appendSwitch('host-resolver-rules', process.env.MUSEMANAGER_TEST_HOST_RULES);
