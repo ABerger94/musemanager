@@ -42,6 +42,12 @@ const S = {
   briefDraft: null, // brief text being edited (null = untouched)
   briefInvite: null, // brief invite toggle being edited (null = untouched)
   tplDraft: null, // template being edited in the templates sheet { id?, name, body }
+  paneId: null, // agent whose chat page is open in the Panes tab
+  paneText: '',
+  paneSending: false,
+  paneTickets: {}, // slotId -> single-use ticket for the preview image
+  paneGone: {}, // slotId -> true when the laptop has no preview for it
+  paneTimer: null,
   search: '', // replies/history search filter
 };
 
@@ -322,6 +328,109 @@ async function decide(id, action) {
   } catch (e) {
     if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
   }
+}
+
+// ---------- Panes tab: live pane mirrors + per-agent chat ----------
+function syncPaneTimer() {
+  const want = !!S.token && S.tab === 'panes';
+  if (want && !S.paneTimer) {
+    refreshPaneTickets();
+    S.paneTimer = setInterval(refreshPaneTickets, 4000);
+  } else if (!want && S.paneTimer) {
+    clearInterval(S.paneTimer);
+    S.paneTimer = null;
+  }
+}
+async function refreshPaneTickets() {
+  try {
+    const r = await api('/api/panes/tickets', { method: 'POST' });
+    S.paneTickets = r.tickets || {};
+    S.paneGone = {};
+  } catch {}
+  if (S.paneId) await loadHistory(false);
+  const typing = ['TEXTAREA', 'INPUT'].includes(document.activeElement?.tagName);
+  if (S.tab === 'panes' && !typing) render();
+}
+function paneImg(slot, cls) {
+  const t = S.paneTickets[slot.id];
+  if (!t) return h('div', { class: `${cls} pane-none` }, 'Loading preview…');
+  return h('img', { class: cls, src: `/api/panes/${slot.id}.jpg?ticket=${t}`, alt: '', onerror: () => ((S.paneGone[slot.id] = true), render()) });
+}
+function panesView() {
+  const slots = S.state?.slots || [];
+  if (S.paneId) {
+    const slot = slots.find((x) => x.id === S.paneId);
+    if (slot) return paneChatView(slot);
+    S.paneId = null;
+  }
+  return h(
+    'div',
+    { class: 'wrap' },
+    h('h2', {}, 'Panes'),
+    h('p', { class: 'dim' }, 'Live mirrors of the chats on the laptop. Tap one to open it.'),
+    h(
+      'div',
+      { class: 'pane-grid' },
+      slots.map((slot) =>
+        h(
+          'button',
+          { class: 'card pane-card', onclick: () => ((S.paneId = slot.id), loadHistory(), render()) },
+          S.paneGone[slot.id] ? h('div', { class: 'pane-img pane-none' }, 'No preview — this pane isn’t open on the laptop') : paneImg(slot, 'pane-img'),
+          h('div', { class: 'row', style: 'margin-top:8px' }, avatarEl(slot), h('b', { class: 'grow' }, slot.name), h('span', { class: `pill ${slot.status}` }, STATUS[slot.status] || slot.status)),
+        ),
+      ),
+    ),
+  );
+}
+function paneChatView(slot) {
+  const thread = [...S.history].filter((b) => b.targets.some((t) => t.slotId === slot.id)).sort((a, b) => a.createdAt - b.createdAt);
+  return h(
+    'div',
+    { class: 'wrap' },
+    h(
+      'div',
+      { class: 'row' },
+      h('button', { class: 'btn ghost', onclick: () => ((S.paneId = null), render()) }, '← Panes'),
+      avatarEl(slot, 'avatar avatar-lg'),
+      h('b', { class: 'grow' }, slot.name),
+      h('span', { class: `pill ${slot.status}` }, STATUS[slot.status] || slot.status),
+    ),
+    S.paneGone[slot.id] ? h('div', { class: 'pane-img-lg pane-none' }, 'No preview — this pane isn’t open on the laptop') : paneImg(slot, 'pane-img-lg'),
+    h('h2', {}, 'Chat'),
+    thread.length ? null : h('p', { class: 'dim' }, 'No messages with this agent yet. Send the first one below.'),
+    h(
+      'div',
+      { class: 'thread' },
+      thread.flatMap((b) => {
+        const t = b.targets.find((x) => x.slotId === slot.id);
+        return [
+          h('div', { class: 'bub you' }, h('div', { class: 'bub-text' }, b.prompt), h('div', { class: 'bub-at' }, ago(b.createdAt))),
+          t?.reply
+            ? h('div', { class: 'bub agent' }, h('div', { class: 'bub-text' }, t.reply), h('div', { class: 'bub-at dim' }, ago(t.repliedAt || b.createdAt)))
+            : h('div', { class: 'bub agent dim' }, t?.status === 'failed' ? 'That send failed on the laptop.' : 'Waiting for a reply…'),
+        ];
+      }),
+    ),
+    h('textarea', { 'aria-label': `Message ${slot.name}`, placeholder: `Message ${slot.name}…`, value: S.paneText, oninput: (e) => (S.paneText = e.target.value), style: 'min-height:64px;margin-top:10px' }),
+    h('button', { class: 'btn big', style: 'margin-top:8px', disabled: S.paneSending, onclick: sendToPane }, S.paneSending ? 'Sending…' : `Send to ${slot.name}`),
+  );
+}
+async function sendToPane() {
+  const id = S.paneId;
+  const text = S.paneText.trim();
+  if (!id || !text || S.paneSending) return;
+  S.paneSending = true;
+  render();
+  try {
+    await api('/api/broadcast', { method: 'POST', headers: { 'Idempotency-Key': uuid() }, json: { targets: [id], text, attachmentIds: [] } });
+    S.paneText = '';
+    showToast('Sent');
+    await loadHistory(false);
+  } catch (e) {
+    if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
+  }
+  S.paneSending = false;
+  render();
 }
 
 // ---------- companion build-out: flow editor, brief editor, triggers, templates ----------
@@ -1206,6 +1315,7 @@ function unpairedView() {
 }
 
 function render() {
+  syncPaneTimer();
   const pairCode = new URLSearchParams(location.hash.slice(1)).get('pair');
   let main;
   if (pairCode && !S.token) main = pairView(pairCode);
@@ -1217,7 +1327,7 @@ function render() {
       {},
       banner(),
       strip(),
-      S.tab === 'send' ? sendView() : S.tab === 'replies' ? repliesView() : S.tab === 'more' ? moreView() : flowsView(),
+      S.tab === 'send' ? sendView() : S.tab === 'replies' ? repliesView() : S.tab === 'panes' ? panesView() : S.tab === 'more' ? moreView() : flowsView(),
       h(
         'nav',
         { class: 'tabs' },
@@ -1225,6 +1335,7 @@ function render() {
           ['send', 'Send'],
           ['replies', 'Replies'],
           ['flows', 'Flows'],
+          ['panes', 'Panes'],
           ['more', 'More'],
         ].map(([k, l]) =>
           h(

@@ -167,6 +167,17 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       return;
     }
 
+    // Pane previews: ticket-authenticated like the event stream (an <img> can't send headers).
+    const pm = p.match(/^\/api\/panes\/([\w-]+)\.jpg$/);
+    if (req.method === 'GET' && pm) {
+      const deviceId = auth.redeemTicket(url.searchParams.get('ticket'));
+      if (!deviceId) return send(res, 401, { error: 'ticket' });
+      const buf = await handlers.paneShot(pm[1]);
+      if (!buf) return send(res, 404, { error: 'No preview for that pane' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', ...SECURITY_HEADERS, 'Cache-Control': 'no-store' });
+      return res.end(buf);
+    }
+
     // Everything else needs a valid device token in the Authorization header.
     const c = auth.check(req.headers.authorization);
     if (!c.ok) return send(res, 401, { error: c.reason });
@@ -178,6 +189,11 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     let m;
 
     if (req.method === 'POST' && p === '/api/events/ticket') return send(res, 200, { ticket: auth.mintTicket(device.id) });
+    if (req.method === 'POST' && p === '/api/panes/tickets') {
+      const tickets = {};
+      for (const id of await handlers.paneIds()) tickets[id] = auth.mintTicket(device.id);
+      return send(res, 200, { tickets });
+    }
     if (req.method === 'GET' && p === '/api/state') return send(res, 200, await handlers.state());
     if (req.method === 'GET' && p === '/api/replies') return send(res, 200, await handlers.replies());
 

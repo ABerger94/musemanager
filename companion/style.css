@@ -44,6 +44,17 @@ select.sel { width: 100%; background: #0b0b0e; border: 1px solid #3f3f46; border
 input.num { width: 76px; background: #0b0b0e; border: 1px solid #3f3f46; border-radius: 10px; padding: 8px 10px; }
 .stepcard { margin-top: 10px; }
 .btn.sm { padding: 4px 10px; font-size: 13px; }
+.pane-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pane-card { text-align: left; width: 100%; }
+.pane-img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: #000; border-radius: 8px; display: block; }
+.pane-img-lg { width: 100%; aspect-ratio: 16 / 10; object-fit: contain; background: #000; border-radius: 10px; display: block; margin-top: 10px; }
+.pane-none { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; padding: 12px; text-align: center; }
+.thread { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.bub { max-width: 88%; padding: 8px 11px; border-radius: 14px; }
+.bub.you { align-self: flex-end; background: var(--accent); color: #fff; }
+.bub.agent { align-self: flex-start; background: var(--surface); border: 1px solid var(--line); }
+.bub-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.bub-at { font-size: 11px; margin-top: 3px; opacity: 0.75; }
 .avatar-lg { width: 30px; height: 30px; }
 .avatar-initial { display: inline-flex; align-items: center; justify-content: center; color: #09090b; font-size: 11px; font-weight: 700; }
 .avatar-lg.avatar-initial { font-size: 15px; }

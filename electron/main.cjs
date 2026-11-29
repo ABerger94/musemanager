@@ -328,6 +328,28 @@ function companionHandlers() {
       emitChanged();
       return { ok: true };
     },
+    // ---- pane previews for the phone's Panes tab ----
+    paneIds: () => db.listSlots().map((x) => x.id),
+    paneShot: (() => {
+      const cache = new Map(); // slotId -> { at, buf } — coalesces the phone's refresh cycle
+      return async (slotId) => {
+        const hit = cache.get(slotId);
+        if (hit && Date.now() - hit.at < 2500) return hit.buf;
+        const wc = panes?.contents(slotId);
+        if (!wc) return null;
+        try {
+          const img = await wc.capturePage();
+          const { width } = img.getSize();
+          if (!width) return null;
+          const buf = (width > 720 ? img.resize({ width: 720 }) : img).toJPEG(62);
+          if (!buf.length) return null;
+          cache.set(slotId, { at: Date.now(), buf });
+          return buf;
+        } catch {
+          return null;
+        }
+      };
+    })(),
     pushKey: () => vapidKeys().publicKey,
     pushSubscribe: (deviceId, sub, prefs) => {
       const endpoint = String(sub?.endpoint ?? '');
