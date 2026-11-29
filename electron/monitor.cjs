@@ -50,6 +50,110 @@ function pageProbe(o) {
       .join('\n')
       .trim();
 
+  // Reply text as Markdown, so structure survives when it's passed to another agent:
+  // numbered and bulleted lists (with their numbers), headings, code blocks, quotes, tables,
+  // bold/italic, links. (innerText drops list numbers and bullets.)
+  // range = { after, before }: only convert what lies between your prompt and the chat box.
+  const SKIP =
+    'script,style,svg,button,textarea,input,select,label,time,nav,header,footer,noscript,[role="button"],[role="toolbar"],[role="menu"],[role="tooltip"],[role="status"],[aria-hidden="true"],[contenteditable="true"],[contenteditable=""]';
+  const PUA = /[-​-‍﻿]|[\uDB80-\uDBFF][\uDC00-\uDFFF]/g;
+  function toMarkdown(root, range) {
+    const A = range?.after;
+    const C = range?.before;
+    const where = (n) => {
+      if (A) {
+        if (n === A || A.contains(n)) return 'skip';
+        if (n.contains?.(A)) return 'partial';
+        if (!(A.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) return 'skip';
+      }
+      if (C) {
+        if (n === C || C.contains(n)) return 'skip';
+        if (n.contains?.(C)) return 'partial';
+        if (C.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) return 'skip';
+      }
+      return 'full';
+    };
+    const block = (t) => (t.trim() ? `\n\n${t.trim()}\n\n` : '');
+    const kids = (el) => [...el.childNodes].map(walk).join('');
+    const indent = (text, pad) => text.split('\n').map((l, i) => (i && l ? pad + l : l)).join('\n');
+    function walk(n) {
+      if (range && where(n) === 'skip') return '';
+      if (n.nodeType === 3) {
+        const t = n.textContent.replace(PUA, '');
+        // Respect pages that keep line breaks through CSS (white-space: pre-wrap / pre-line / pre)
+        const ws = n.parentElement ? getComputedStyle(n.parentElement).whiteSpace : 'normal';
+        if (/^(pre|pre-wrap|break-spaces)$/.test(ws)) return t;
+        if (ws === 'pre-line') return t.replace(/[ \t]+/g, ' ');
+        return t.replace(/\s+/g, ' ');
+      }
+      if (n.nodeType !== 1) return '';
+      const el = n;
+      const tag = el.tagName;
+      if (tag === 'BR') return '\n';
+      if (el.matches(SKIP)) return '';
+      if (tag !== 'DETAILS' && el.getClientRects().length === 0 && getComputedStyle(el).display !== 'contents') return '';
+      if (/^H[1-6]$/.test(tag)) return block(`${'#'.repeat(Number(tag[1]))} ${kids(el).trim()}`);
+      if (tag === 'HR') return block('---');
+      if (tag === 'PRE') {
+        const code = el.querySelector('code') || el;
+        const lang = ((code.className || '').match(/language-([\w+#.-]+)/) || [])[1] || '';
+        return block('```' + lang + '\n' + code.textContent.replace(/\n$/, '') + '\n```');
+      }
+      if (tag === 'UL' || tag === 'OL') {
+        const start = tag === 'OL' ? Number(el.getAttribute('start')) || 1 : 0;
+        const items = [...el.children].filter((li) => li.tagName === 'LI' && (!range || where(li) !== 'skip'));
+        const lines = items.map((li, i) => {
+          const marker = tag === 'OL' ? `${start + i}. ` : '- ';
+          // A tight list: no blank (or whitespace-only) lines inside an item
+          const body = kids(li)
+            .split('\n')
+            .filter((l) => l.trim())
+            .join('\n')
+            .trim();
+          return marker + indent(body, ' '.repeat(marker.length));
+        });
+        return block(lines.join('\n'));
+      }
+      if (tag === 'BLOCKQUOTE') return block(kids(el).trim().replace(/\n{2,}/g, '\n\n').split('\n').map((l) => `> ${l}`.trimEnd()).join('\n'));
+      if (tag === 'TABLE') {
+        const rows = [...el.querySelectorAll('tr')].map((tr) => [...tr.children].map((c) => kids(c).replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()));
+        if (!rows.length) return '';
+        const w = Math.max(...rows.map((r) => r.length));
+        const line = (r) => `| ${Array.from({ length: w }, (_, i) => r[i] ?? '').join(' | ')} |`;
+        return block([line(rows[0]), `| ${Array(w).fill('---').join(' | ')} |`, ...rows.slice(1).map(line)].join('\n'));
+      }
+      if (tag === 'CODE') return '`' + el.textContent + '`';
+      if (tag === 'STRONG' || tag === 'B') {
+        const t = kids(el).trim();
+        return t ? `**${t}**` : '';
+      }
+      if (tag === 'EM' || tag === 'I') {
+        const t = kids(el).trim();
+        return t ? `*${t}*` : '';
+      }
+      if (tag === 'DEL' || tag === 'S') {
+        const t = kids(el).trim();
+        return t ? `~~${t}~~` : '';
+      }
+      if (tag === 'A') {
+        const t = kids(el).trim();
+        const href = el.getAttribute('href') || '';
+        return /^https?:/i.test(href) && t && t !== href ? `[${t}](${href})` : t;
+      }
+      if (tag === 'IMG') return el.alt ? `[image: ${el.alt}]` : '';
+      if (/^(P|DIV|SECTION|ARTICLE|MAIN|ASIDE|FIGURE|FIGCAPTION|DETAILS|SUMMARY|DL|DT|DD|LI|UL)$/.test(tag)) return block(kids(el));
+      return kids(el);
+    }
+    // Keep blank lines (they separate Markdown blocks); drop timestamp-only lines like "just now"
+    return walk(root)
+      .split('\n')
+      .map((l) => l.replace(/[ \t]+$/, ''))
+      .filter((l) => !/^\s*(just now|now|\d+\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)\s*ago|edited)\s*$/i.test(l))
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
   const site = o.sites.find((p) => new RegExp(p.host).test(location.hostname));
   const busySel = o.busySelector || site?.busy || '';
   let busy;
@@ -64,33 +168,27 @@ function pageProbe(o) {
   const replySel = o.replySelector || site?.reply || '';
   const els = all(replySel || o.guess);
   if (o.replySelector && els === null) return { error: 'bad-reply-selector', busy };
-  if (els && els.length) return { busy, method: o.replySelector ? 'selector' : site ? 'site' : 'auto', count: els.length, reply: clean(els[els.length - 1].innerText).slice(0, 50000) };
+  if (els && els.length) return { busy, method: o.replySelector ? 'selector' : site ? 'site' : 'auto', count: els.length, reply: toMarkdown(els[els.length - 1]).slice(0, 50000) };
   if (o.prompt) {
     // Fallback: find the bubble that holds exactly your prompt, and take the readable text after it,
     // skipping toolbars, buttons, hidden bits and timestamps.
     const norm = (t) => (t || '').trim().replace(/\s+/g, ' ');
     const want = norm(o.prompt);
-    const mine = [...document.querySelectorAll('body *')].filter((el) => vis(el) && !el.matches('textarea,[contenteditable],input') && norm(el.innerText) === want);
+    // The site may render your own message as Markdown too (list markers, bold...): match either way
+    const plain = norm(o.prompt.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s+/gm, '').replace(/[*_`~]/g, ''));
+    const mine = [...document.querySelectorAll('body *')].filter((el) => {
+      if (!vis(el) || el.matches('textarea,[contenteditable],input')) return false;
+      const t = norm(el.innerText);
+      return t === want || t === plain;
+    });
     const anchor = mine[mine.length - 1];
     if (anchor) {
-      const skip =
-        'textarea,[contenteditable],button,label,script,style,svg,time,nav,header,footer,[role="button"],[role="toolbar"],[role="menu"],[role="tooltip"],[role="status"],[aria-hidden="true"]';
       // The reply sits between your prompt and the chat box; what comes after the chat box is
       // the page's own interface (model pickers, disclaimers, attach buttons...).
       const composer = [...document.querySelectorAll('textarea,[contenteditable="true"],[contenteditable=""],[role="textbox"]')]
         .filter(vis)
         .sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];
-      const parts = [];
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        if (anchor.contains(n) || !(anchor.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-        if (composer && (composer.contains(n) || composer.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
-        const el = n.parentElement;
-        if (!el || !vis(el) || el.closest(skip)) continue;
-        const t = clean(n.textContent);
-        if (t) parts.push(t);
-      }
-      return { busy, method: 'after-prompt', count: 0, reply: parts.join('\n').slice(0, 50000) };
+      return { busy, method: 'after-prompt', count: 0, reply: toMarkdown(document.body, { after: anchor, before: composer }).slice(0, 50000) };
     }
   }
   return { busy, method: null, count: 0, reply: '' };
