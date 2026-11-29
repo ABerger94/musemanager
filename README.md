@@ -198,6 +198,7 @@ In a slot's **Edit** dialog, tick **VPN** and enter a proxy endpoint: `socks5://
 | Teams | `teams` + `slot_teams` tables |
 | Per-slot VPN | `electron/network.cjs`. Sets a proxy on the slot's own session before anything loads; answers proxy logins only with that slot's credentials. |
 | Files | `electron/attach.cjs`: hands files to the page's upload input (through the browser's DevTools protocol, like a file dialog), answers its file picker, or drops them onto the chat box. Only files you added through the app can be attached. |
+| Phone companion | `electron/companion-server.cjs` (HTTP server and API, built-in Node only), `electron/companion-auth.cjs` (pairing, hashed device tokens, tickets), `companion/` (the phone page). Devices are stored in `companion_devices`. |
 | Flows | `electron/runner.cjs` (the step engine and guardrails), `electron/delivery.cjs` (the one place messages are typed into Muse), `electron/text.cjs` (mentions, BRIEF+, similarity). Runs are stored in `runs` / `run_events`. |
 | Status and replies | `electron/monitor.cjs` reads each running pane every 1–4 s (generating? newest reply?). Replies and broadcasts are stored in `broadcasts` / `broadcast_targets`. |
 | App lock | `electron/lock.cjs`, with the PIN stored as a scrypt hash in `settings` |
