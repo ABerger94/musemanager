@@ -23,6 +23,8 @@ function siteServer(port) {
       vendor: navigator.vendor,
       platform: navigator.platform,
       hasChrome: typeof window.chrome !== 'undefined' && window.chrome !== undefined,
+      hasDeviceMemory: 'deviceMemory' in navigator && navigator.deviceMemory !== undefined,
+      hasConnection: 'connection' in navigator && navigator.connection !== undefined,
       oscpu: navigator.oscpu || '',
     };
   </script>ok</body>`;
@@ -62,6 +64,8 @@ test('accounts look like Firefox on Google sign-in only (auto), and everywhere w
     assert.match(gid.ua, /Firefox\/\d+/);
     assert.equal(gid.hasUAData, false, 'no navigator.userAgentData');
     assert.equal(gid.hasChrome, false, 'no window.chrome');
+    assert.equal(gid.hasDeviceMemory, false, 'no navigator.deviceMemory');
+    assert.equal(gid.hasConnection, false, 'no navigator.connection');
     assert.equal(gid.vendor, '');
 
     // 2. Milk (auto) on a normal site -> stays Chrome
@@ -73,6 +77,7 @@ test('accounts look like Firefox on Google sign-in only (auto), and everywhere w
     const oid = await waitFor(() => idOf(app, 'https://app.example.com'), { message: 'other page id' });
     assert.match(oid.ua, /Chrome\/\d+/);
     assert.equal(oid.hasUAData, true, 'Chrome client hints present on a normal site');
+    assert.equal(oid.hasDeviceMemory, true, 'Chrome properties intact on a normal site');
 
     // 3. Boo (firefox) on the same normal site -> Firefox everywhere
     await win.evaluate((b) => window.muse.slots.update(b, { museUrl: 'https://app.example.com/' }), id.Boo);

@@ -11,6 +11,10 @@
 
 const GOOGLE_AUTH_HOST = /^(accounts\.google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})|accounts\.youtube\.com)$/i;
 const isGoogleAuthHost = (host) => GOOGLE_AUTH_HOST.test(String(host || ''));
+// Any Google property that may host or embed a Google sign-in (accounts, Gemini, YouTube, Docs...).
+// Infrastructure hosts (gstatic.com, googleapis.com, googleusercontent.com) are deliberately not here.
+const GOOGLE_HOST = /(^|\.)(google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})|youtube\.com|google)$/i;
+const isGoogleHost = (host) => GOOGLE_HOST.test(String(host || ''));
 const hostOf = (url) => {
   try {
     return new URL(url).hostname;
@@ -47,7 +51,8 @@ function firefoxProfile(platform = process.platform, now = Date.now()) {
 function actsAsFirefox(mode, url, topUrl) {
   if (mode === 'firefox') return true;
   if (mode === 'chrome') return false;
-  return isGoogleAuthHost(hostOf(url)) || isGoogleAuthHost(hostOf(topUrl));
+  // auto: any Google property (so the whole sign-in flow — Gemini's page and the sign-in page — matches)
+  return isGoogleHost(hostOf(url)) || isGoogleHost(hostOf(topUrl));
 }
 
 // Request headers rewritten to Firefox's: its user agent, and no Chrome client hints.
@@ -64,4 +69,4 @@ function firefoxHeaders(headers, profile) {
 
 const MODES = ['auto', 'firefox', 'chrome'];
 
-module.exports = { isGoogleAuthHost, firefoxVersion, firefoxProfile, actsAsFirefox, firefoxHeaders, MODES };
+module.exports = { isGoogleAuthHost, isGoogleHost, firefoxVersion, firefoxProfile, actsAsFirefox, firefoxHeaders, MODES };

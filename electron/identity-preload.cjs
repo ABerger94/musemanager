@@ -13,8 +13,8 @@ try {
   profile = JSON.parse(decodeURIComponent(arg('firefox')));
 } catch {}
 
-// Same rule as identity.cjs (a sandboxed preload can't load the app's own modules)
-const AUTH = /^(accounts\.google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})|accounts\.youtube\.com)$/i;
+// Same rule as identity.cjs isGoogleHost (a sandboxed preload can't load the app's own modules)
+const AUTH = /(^|\.)(google\.(com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})|youtube\.com|google)$/i;
 function topHost() {
   try {
     return window.top.location.hostname;
@@ -35,6 +35,14 @@ function actAsFirefox(p) {
       Object.defineProperty(obj, prop, { get: () => value, configurable: true, enumerable: true });
     } catch {}
   };
+  const undef = (obj, prop) => {
+    try {
+      Object.defineProperty(obj, prop, { get: () => undefined, configurable: true, enumerable: false });
+    } catch {}
+    try {
+      delete obj[prop];
+    } catch {}
+  };
   const N = Navigator.prototype;
   def(N, 'userAgent', p.userAgent);
   def(N, 'appVersion', p.appVersion);
@@ -44,16 +52,18 @@ function actAsFirefox(p) {
   def(N, 'productSub', '20100101');
   def(N, 'oscpu', p.oscpu);
   def(N, 'buildID', '20181001000000');
-  try {
-    delete N.userAgentData; // Chrome's client hints: Firefox has none
-  } catch {}
-  try {
-    delete window.chrome; // Chrome-only object
-  } catch {}
-  if ('chrome' in window) {
-    try {
-      Object.defineProperty(window, 'chrome', { value: undefined, configurable: true, writable: true });
-    } catch {}
+  // Chrome-only things that would betray Chromium behind a Firefox user agent. Firefox has none of
+  // these, so a "Firefox" that exposes them is an obvious mismatch.
+  undef(N, 'userAgentData'); // Chrome client hints
+  undef(N, 'deviceMemory');
+  undef(N, 'connection'); // NetworkInformation (Chrome-only on desktop)
+  undef(N, 'bluetooth');
+  undef(N, 'usb');
+  undef(N, 'hid');
+  undef(N, 'serial');
+  undef(N, 'managed');
+  for (const prop of ['chrome', 'chromium']) {
+    undef(window, prop);
   }
 }
 
