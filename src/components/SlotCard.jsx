@@ -3,7 +3,7 @@ import { CHIP, DOT, RING, proxyHost, timeAgo } from '../lib/ui.js';
 import { btn } from './Modal.jsx';
 import StatusChip from './StatusChip.jsx';
 
-export default function SlotCard({ slot, teams = [], now, canOpen, onOpen, onPopOut, onStop, onEdit, onClear, onNotes, dragProps }) {
+export default function SlotCard({ slot, teams = [], now, canOpen, onOpen, onPopOut, onSendRole, onStop, onEdit, onClear, onNotes, dragProps }) {
   const [notes, setNotes] = useState(slot.notes);
   useEffect(() => setNotes(slot.notes), [slot.notes]);
 
@@ -52,6 +52,16 @@ export default function SlotCard({ slot, teams = [], now, canOpen, onOpen, onPop
         )}
         <span className="text-zinc-500">Active {timeAgo(slot.lastActiveAt, now)}</span>
       </div>
+      {slot.role && (
+        <div className="mt-2 flex items-center gap-1.5 text-xs text-zinc-400">
+          <span className="min-w-0 flex-1 truncate" title={slot.role}>
+            🎭 {slot.role}
+          </span>
+          <button className="shrink-0 rounded px-1.5 py-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200" onClick={onSendRole} disabled={!canOpen} title="Send this role to the agent now">
+            Send role
+          </button>
+        </div>
+      )}
       {teams.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1">
           {teams.map((t) => (

@@ -1,0 +1,61 @@
+// Delivers one message (and any files) to one account's Muse page, the way you would by hand.
+// Shared by broadcasts, flows, @mention hand-offs and triggers. Typing needs keyboard focus,
+// which only one page can have, so deliveries queue behind each other.
+const { sendTo } = require('./broadcast.cjs');
+const { attachFiles } = require('./attach.cjs');
+
+function createDelivery({ db, panes, monitor, profiles }) {
+  let queue = Promise.resolve();
+  const rolesSent = new Set(); // accounts given their role this session
+
+  // Returns { status: 'sent' | 'unconfirmed' | 'failed', error?, sentText }
+  function deliver(slotId, text, { files = [], broadcastId = null, meta = null, withRole = true } = {}) {
+    const job = queue.then(() => deliverNow(slotId, text, { files, broadcastId, meta, withRole }));
+    queue = job.catch(() => {});
+    return job;
+  }
+
+  async function deliverNow(slotId, text, { files, broadcastId, meta, withRole }) {
+    const slot = db.getSlot(slotId);
+    if (!slot) return { status: 'failed', error: 'Account no longer exists', sentText: text };
+    const { composerSelector, sendSelector, fileInputSelector, roleMode } = db.getSettings();
+    let sentText = text;
+    let r;
+    try {
+      r = await panes.withInput(slotId, async (wc) => {
+        const { newChat } = await monitor.beginTurn(slotId, { broadcastId, prompt: text, meta });
+        // Standing role: re-introduced at the start of a new chat (and the first message each session)
+        if (withRole && slot.role.trim() && roleMode !== 'off' && (newChat || !rolesSent.has(slotId))) {
+          sentText = `Your role: ${slot.role.trim()}\n\n${text}`;
+          await monitor.beginTurn(slotId, { broadcastId, prompt: sentText, meta });
+        }
+        let note = '';
+        if (files.length) {
+          const a = await attachFiles(wc, files, { composerSelector, fileInputSelector });
+          if (!a.ok) return { status: 'failed', error: a.error };
+          if (a.partial) note = 'This page only took the first file. ';
+          else if (!a.confirmed) note = "Files attached, but the page didn't show them; check the pane. ";
+        }
+        const sent = await sendTo(wc, sentText, { composerSelector, sendSelector, keepContent: files.length > 0 });
+        return note && sent.status !== 'failed' ? { ...sent, error: (note + (sent.error || '')).trim() } : sent;
+      });
+    } catch (e) {
+      r = { status: 'failed', error: e.message };
+    }
+    if (broadcastId) db.setTarget(broadcastId, slotId, { sentPrompt: sentText, status: r.status, error: r.error || '' });
+    if (r.status !== 'failed') {
+      if (sentText !== text) rolesSent.add(slotId);
+      db.logActivity(slotId, 'prompt_sent', `${files.length ? `📎${files.length} ` : ''}${sentText}`.slice(0, 200));
+      profiles.touch(slotId);
+      monitor.markSent(slotId);
+    } else {
+      db.logActivity(slotId, 'prompt_failed', r.error);
+      monitor.markFailed(slotId, r.error);
+    }
+    return { ...r, sentText };
+  }
+
+  return { deliver };
+}
+
+module.exports = { createDelivery };

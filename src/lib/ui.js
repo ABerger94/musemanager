@@ -41,6 +41,8 @@ export const ACTIVITY_LABEL = {
   pane_crashed: 'Page crashed (reloaded)',
   mic_allowed: 'Microphone allowed',
   reply_received: 'Replied',
+  mention_blocked: 'Hand-off limit reached',
+  trigger_failed: 'Trigger failed',
   pane_slept: 'Pane put to sleep',
   signed_out_alert: 'Signed out unexpectedly',
   vpn_off: 'VPN off',

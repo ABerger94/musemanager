@@ -80,6 +80,61 @@ const MIGRATIONS = [
   `,
   // v4: files sent with a broadcast (names and sizes only; the files themselves aren't kept)
   `ALTER TABLE broadcasts ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]';`,
+  // v5: agents working together: roles, flows and their runs, triggers/routines,
+  //     brief proposals from agents, and a shared shelf of files
+  `
+  ALTER TABLE slots ADD COLUMN role TEXT NOT NULL DEFAULT '';
+  ALTER TABLE broadcasts ADD COLUMN run_id INTEGER;
+  CREATE TABLE flows (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    spec       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE runs (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    flow_id    TEXT,
+    name       TEXT NOT NULL,
+    origin     TEXT NOT NULL DEFAULT 'manual',
+    status     TEXT NOT NULL DEFAULT 'running',
+    reason     TEXT NOT NULL DEFAULT '',
+    input      TEXT NOT NULL DEFAULT '',
+    messages   INTEGER NOT NULL DEFAULT 0,
+    started_at INTEGER NOT NULL,
+    ended_at   INTEGER
+  );
+  CREATE TABLE run_events (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id  INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    kind    TEXT NOT NULL,
+    slot_id TEXT,
+    text    TEXT NOT NULL DEFAULT '',
+    at      INTEGER NOT NULL
+  );
+  CREATE INDEX run_events_run ON run_events(run_id, id);
+  CREATE TABLE triggers (
+    id       TEXT PRIMARY KEY,
+    kind     TEXT NOT NULL,
+    spec     TEXT NOT NULL,
+    enabled  INTEGER NOT NULL DEFAULT 1,
+    last_run INTEGER
+  );
+  CREATE TABLE brief_proposals (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    slot_id TEXT,
+    text    TEXT NOT NULL,
+    status  TEXT NOT NULL DEFAULT 'pending',
+    at      INTEGER NOT NULL
+  );
+  CREATE TABLE shared_files (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    name   TEXT NOT NULL,
+    path   TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT '',
+    at     INTEGER NOT NULL
+  );
+  `,
 ];
 
 const DEFAULT_SLOTS = [
@@ -101,6 +156,7 @@ const EDITABLE = {
   color: (v) => (COLORS.includes(v) ? v : 'violet'),
   is_backup: (v) => (v ? 1 : 0),
   muse_url: (v) => normalizeUrl(v, true),
+  role: (v) => String(v ?? '').slice(0, 4000),
 };
 
 function normalizeUrl(v, allowEmpty) {
@@ -154,12 +210,13 @@ function rowToSlot(r) {
     vpnEnabled: !!r.vpn_enabled,
     vpnProxy: r.vpn_proxy,
     vpnHasPassword: !!r.vpn_secret,
+    role: r.role ?? '',
     createdAt: r.created_at,
   };
 }
 
 // renderer uses camelCase; map to columns
-const CAMEL_TO_COL = { name: 'name', login: 'login', notes: 'notes', color: 'color', isBackup: 'is_backup', museUrl: 'muse_url' };
+const CAMEL_TO_COL = { name: 'name', login: 'login', notes: 'notes', color: 'color', isBackup: 'is_backup', museUrl: 'muse_url', role: 'role' };
 
 function openDb(file, { now = () => Date.now(), seed = true } = {}) {
   const db = new DatabaseSync(file);
@@ -204,6 +261,12 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         busySelector: api.getSetting('busySelector', ''),
         notifyOnDone: api.getSetting('notifyOnDone', true),
         fileInputSelector: api.getSetting('fileInputSelector', ''),
+        brief: api.getSetting('brief', ''),
+        briefInvite: api.getSetting('briefInvite', true), // ask agents to suggest additions (BRIEF+: lines)
+        roleMode: api.getSetting('roleMode', 'new-chat'), // 'new-chat' | 'off'
+        relayMentions: api.getSetting('relayMentions', false),
+        mentionApproval: api.getSetting('mentionApproval', true),
+        mentionMaxHops: api.getSetting('mentionMaxHops', 3),
         sleepAfterMin: api.getSetting('sleepAfterMin', 20), // 0 = never
         autoUpdate: api.getSetting('autoUpdate', true),
       };
@@ -214,6 +277,10 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         const m = Number(patch.sleepAfterMin);
         api.setSetting('sleepAfterMin', Number.isFinite(m) && m >= 0 ? Math.min(m, 24 * 60) : 20);
       }
+      if ('brief' in patch) api.setSetting('brief', String(patch.brief ?? '').slice(0, 100_000));
+      for (const k of ['briefInvite', 'relayMentions', 'mentionApproval']) if (k in patch) api.setSetting(k, !!patch[k]);
+      if ('roleMode' in patch) api.setSetting('roleMode', patch.roleMode === 'off' ? 'off' : 'new-chat');
+      if ('mentionMaxHops' in patch) api.setSetting('mentionMaxHops', Math.max(1, Math.min(10, Number(patch.mentionMaxHops) || 3)));
       if ('autoUpdate' in patch) api.setSetting('autoUpdate', !!patch.autoUpdate);
       if ('notifyOnDone' in patch) api.setSetting('notifyOnDone', !!patch.notifyOnDone);
       for (const k of ['composerSelector', 'sendSelector', 'replySelector', 'busySelector', 'fileInputSelector']) {
@@ -379,9 +446,11 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     },
 
     // ---- broadcast history
-    createBroadcast(prompt, attachments = []) {
+    createBroadcast(prompt, attachments = [], runId = null) {
       const files = attachments.map((f) => ({ name: String(f.name), size: Number(f.size) || 0, type: String(f.type || '') }));
-      return Number(db.prepare('INSERT INTO broadcasts (prompt, created_at, attachments) VALUES (?, ?, ?)').run(String(prompt), now(), JSON.stringify(files)).lastInsertRowid);
+      return Number(
+        db.prepare('INSERT INTO broadcasts (prompt, created_at, attachments, run_id) VALUES (?, ?, ?, ?)').run(String(prompt), now(), JSON.stringify(files), runId).lastInsertRowid,
+      );
     },
     setTarget(broadcastId, slotId, { sentPrompt, status, error = '' }) {
       db.prepare(
@@ -421,6 +490,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         prompt: b.prompt,
         createdAt: b.created_at,
         attachments: JSON.parse(b.attachments || '[]'),
+        runId: b.run_id ?? null,
         targets: targets.map((t) => ({
           slotId: t.slot_id,
           sentPrompt: t.sent_prompt,
@@ -455,6 +525,138 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       db.prepare('DELETE FROM templates WHERE id = ?').run(id);
     },
 
+    // ---- flows (saved multi-agent workflows)
+    listFlows() {
+      return db.prepare('SELECT * FROM flows ORDER BY name COLLATE NOCASE').all().map((f) => ({ id: f.id, name: f.name, ...JSON.parse(f.spec) }));
+    },
+    getFlow(id) {
+      const f = db.prepare('SELECT * FROM flows WHERE id = ?').get(id);
+      return f ? { id: f.id, name: f.name, ...JSON.parse(f.spec) } : null;
+    },
+    saveFlow({ id, name, steps, options }) {
+      const n = EDITABLE.name(name);
+      if (!Array.isArray(steps) || !steps.length) throw new Error('A flow needs at least one step');
+      const spec = JSON.stringify({ steps, options: options ?? {} });
+      if (spec.length > 200_000) throw new Error('Flow is too big');
+      if (id && db.prepare('SELECT 1 FROM flows WHERE id = ?').get(id)) {
+        db.prepare('UPDATE flows SET name = ?, spec = ?, updated_at = ? WHERE id = ?').run(n, spec, now(), id);
+      } else {
+        id = crypto.randomUUID();
+        db.prepare('INSERT INTO flows (id, name, spec, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(id, n, spec, now(), now());
+      }
+      return api.getFlow(id);
+    },
+    deleteFlow(id) {
+      db.prepare('DELETE FROM flows WHERE id = ?').run(id);
+    },
+
+    // ---- runs (one execution of a flow, a mention hand-off, a trigger...)
+    createRun({ flowId = null, name, origin = 'manual', input = '' }) {
+      return Number(
+        db.prepare('INSERT INTO runs (flow_id, name, origin, input, started_at) VALUES (?, ?, ?, ?, ?)').run(flowId, String(name), origin, String(input).slice(0, 100_000), now()).lastInsertRowid,
+      );
+    },
+    updateRun(id, { status, reason, messages }) {
+      if (status !== undefined) db.prepare('UPDATE runs SET status = ?, ended_at = CASE WHEN ? IN (\'running\', \'waiting\') THEN NULL ELSE ? END WHERE id = ?').run(status, status, now(), id);
+      if (reason !== undefined) db.prepare('UPDATE runs SET reason = ? WHERE id = ?').run(String(reason), id);
+      if (messages !== undefined) db.prepare('UPDATE runs SET messages = ? WHERE id = ?').run(messages, id);
+    },
+    addRunEvent(runId, kind, slotId = null, text = '') {
+      db.prepare('INSERT INTO run_events (run_id, kind, slot_id, text, at) VALUES (?, ?, ?, ?, ?)').run(runId, kind, slotId, String(text).slice(0, 100_000), now());
+    },
+    getRun(id) {
+      const r = db.prepare('SELECT * FROM runs WHERE id = ?').get(id);
+      if (!r) return null;
+      const events = db.prepare('SELECT * FROM run_events WHERE run_id = ? ORDER BY id').all(id);
+      return {
+        id: r.id,
+        flowId: r.flow_id,
+        name: r.name,
+        origin: r.origin,
+        status: r.status,
+        reason: r.reason,
+        input: r.input,
+        messages: r.messages,
+        startedAt: r.started_at,
+        endedAt: r.ended_at,
+        events: events.map((e) => ({ id: e.id, kind: e.kind, slotId: e.slot_id, text: e.text, at: e.at })),
+      };
+    },
+    listRuns({ limit = 50 } = {}) {
+      return db
+        .prepare('SELECT * FROM runs ORDER BY id DESC LIMIT ?')
+        .all(Math.max(1, Math.min(500, Number(limit) || 50)))
+        .map((r) => ({ id: r.id, flowId: r.flow_id, name: r.name, origin: r.origin, status: r.status, reason: r.reason, messages: r.messages, startedAt: r.started_at, endedAt: r.ended_at }));
+    },
+    deleteRun(id) {
+      db.prepare('DELETE FROM runs WHERE id = ?').run(id);
+    },
+    // Runs left "running" by a crash or quit can't continue.
+    closeStaleRuns() {
+      db.prepare("UPDATE runs SET status = 'stopped', reason = 'The app was closed while this was running', ended_at = ? WHERE status IN ('running', 'waiting')").run(now());
+    },
+
+    // ---- triggers ("when Milk replies, ...") and routines ("every weekday at 9:00, ...")
+    listTriggers() {
+      return db.prepare('SELECT * FROM triggers ORDER BY rowid').all().map((t) => ({ id: t.id, kind: t.kind, enabled: !!t.enabled, lastRun: t.last_run, ...JSON.parse(t.spec) }));
+    },
+    saveTrigger({ id, kind, enabled = true, lastRun, ...spec }) {
+      if (!['on_reply', 'schedule'].includes(kind)) throw new Error('Unknown trigger type');
+      const json = JSON.stringify(spec);
+      if (id && db.prepare('SELECT 1 FROM triggers WHERE id = ?').get(id)) {
+        db.prepare('UPDATE triggers SET kind = ?, spec = ?, enabled = ? WHERE id = ?').run(kind, json, enabled ? 1 : 0, id);
+      } else {
+        id = crypto.randomUUID();
+        db.prepare('INSERT INTO triggers (id, kind, spec, enabled) VALUES (?, ?, ?, ?)').run(id, kind, json, enabled ? 1 : 0);
+      }
+      return api.listTriggers().find((t) => t.id === id);
+    },
+    markTriggerRun(id, at = now()) {
+      db.prepare('UPDATE triggers SET last_run = ? WHERE id = ?').run(at, id);
+    },
+    deleteTrigger(id) {
+      db.prepare('DELETE FROM triggers WHERE id = ?').run(id);
+    },
+
+    // ---- brief proposals (agents suggest additions with "BRIEF+:" lines; you approve)
+    addProposal(slotId, text) {
+      const t = String(text).trim().slice(0, 2000);
+      if (!t) return;
+      if (db.prepare("SELECT 1 FROM brief_proposals WHERE text = ? AND status = 'pending'").get(t)) return;
+      db.prepare('INSERT INTO brief_proposals (slot_id, text, at) VALUES (?, ?, ?)').run(slotId, t, now());
+    },
+    listProposals() {
+      return db
+        .prepare("SELECT * FROM brief_proposals WHERE status = 'pending' ORDER BY id")
+        .all()
+        .map((p) => ({ id: p.id, slotId: p.slot_id, text: p.text, at: p.at }));
+    },
+    decideProposal(id, accept) {
+      const p = db.prepare('SELECT * FROM brief_proposals WHERE id = ?').get(id);
+      if (!p || p.status !== 'pending') return api.getSettings().brief;
+      db.prepare('UPDATE brief_proposals SET status = ? WHERE id = ?').run(accept ? 'accepted' : 'rejected', id);
+      if (accept) {
+        const brief = api.getSettings().brief.trimEnd();
+        api.setSetting('brief', `${brief}${brief ? '\n' : ''}- ${p.text}`);
+      }
+      return api.getSettings().brief;
+    },
+
+    // ---- shared shelf of files (saved replies etc.)
+    addSharedFile({ name, path, source = '' }) {
+      return Number(db.prepare('INSERT INTO shared_files (name, path, source, at) VALUES (?, ?, ?, ?)').run(name, path, source, now()).lastInsertRowid);
+    },
+    listSharedFiles() {
+      return db.prepare('SELECT * FROM shared_files ORDER BY id DESC').all().map((f) => ({ id: f.id, name: f.name, path: f.path, source: f.source, at: f.at }));
+    },
+    getSharedFile(id) {
+      const f = db.prepare('SELECT * FROM shared_files WHERE id = ?').get(id);
+      return f ? { id: f.id, name: f.name, path: f.path, source: f.source, at: f.at } : null;
+    },
+    deleteSharedFile(id) {
+      db.prepare('DELETE FROM shared_files WHERE id = ?').run(id);
+    },
+
     // ---- backup / restore
     // Everything you set up, as plain JSON. Never includes sign-ins (those live in each browser
     // profile), the app-lock PIN, or proxy passwords.
@@ -471,6 +673,12 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
           replySelector: settings.replySelector,
           busySelector: settings.busySelector,
           fileInputSelector: settings.fileInputSelector,
+          brief: settings.brief,
+          briefInvite: settings.briefInvite,
+          roleMode: settings.roleMode,
+          relayMentions: settings.relayMentions,
+          mentionApproval: settings.mentionApproval,
+          mentionMaxHops: settings.mentionMaxHops,
           micEnabled: settings.micEnabled,
           popupMode: settings.popupMode,
           notifyOnDone: settings.notifyOnDone,
@@ -488,9 +696,12 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
           isBackup: s.isBackup,
           vpnEnabled: s.vpnEnabled,
           vpnProxy: s.vpnProxy,
+          role: s.role,
         })),
         teams: api.listTeams(),
         templates: api.listTemplates(),
+        flows: api.listFlows(),
+        triggers: api.listTriggers().map(({ lastRun, ...t }) => t),
         broadcasts: includeHistory ? api.listBroadcasts({ limit: 500 }) : [],
       };
     },
@@ -503,7 +714,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       const removed = api.listSlots().map((s) => s.id).filter((id) => !data.slots.some((s) => s.id === id));
       db.exec('BEGIN');
       try {
-        db.exec('DELETE FROM broadcasts; DELETE FROM slot_teams; DELETE FROM teams; DELETE FROM templates;');
+        db.exec('DELETE FROM broadcasts; DELETE FROM slot_teams; DELETE FROM teams; DELETE FROM templates; DELETE FROM flows; DELETE FROM triggers;');
         for (const id of removed) db.prepare('DELETE FROM slots WHERE id = ?').run(id);
         data.slots.forEach((s, i) => {
           if (typeof s.id !== 'string' || !/^[\w-]{1,64}$/.test(s.id)) throw new Error('Backup has an invalid account id');
@@ -527,6 +738,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
                vpn_enabled = excluded.vpn_enabled, vpn_proxy = excluded.vpn_proxy,
                vpn_secret = CASE WHEN excluded.vpn_proxy = slots.vpn_proxy THEN slots.vpn_secret ELSE '' END`,
           ).run(s.id, ...vals, i, s.vpnEnabled && proxy ? 1 : 0, proxy, now());
+          db.prepare('UPDATE slots SET role = ? WHERE id = ?').run(EDITABLE.role(s.role), s.id);
         });
         const slotIds = new Set(data.slots.map((s) => s.id));
         (data.teams ?? []).forEach((t, i) => {
@@ -536,6 +748,16 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         });
         for (const t of data.templates ?? []) {
           if (String(t.body ?? '').trim()) db.prepare('INSERT INTO templates (id, name, body, created_at) VALUES (?, ?, ?, ?)').run(crypto.randomUUID(), EDITABLE.name(t.name), String(t.body).slice(0, 50_000), now());
+        }
+        for (const f of data.flows ?? []) {
+          if (Array.isArray(f.steps) && f.steps.length)
+            db.prepare('INSERT INTO flows (id, name, spec, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(
+              crypto.randomUUID(), EDITABLE.name(f.name), JSON.stringify({ steps: f.steps, options: f.options ?? {} }), now(), now(),
+            );
+        }
+        for (const { id: _old, kind, enabled, ...spec } of data.triggers ?? []) {
+          if (['on_reply', 'schedule'].includes(kind))
+            db.prepare('INSERT INTO triggers (id, kind, spec, enabled) VALUES (?, ?, ?, ?)').run(crypto.randomUUID(), kind, JSON.stringify(spec), enabled ? 1 : 0);
         }
         for (const b of data.broadcasts ?? []) {
           const files = Array.isArray(b.attachments) ? b.attachments.map((f) => ({ name: String(f.name ?? ''), size: Number(f.size) || 0, type: String(f.type ?? '') })) : [];

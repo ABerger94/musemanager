@@ -4,7 +4,6 @@ const path = require('node:path');
 const { openDb } = require('./db.cjs');
 const { createProfiles } = require('./profiles.cjs');
 const { createPanes } = require('./panes.cjs');
-const { sendTo } = require('./broadcast.cjs');
 const { createNetwork } = require('./network.cjs');
 const { buildMenu } = require('./menu.cjs');
 const { createMonitor } = require('./monitor.cjs');
@@ -12,7 +11,10 @@ const { renderPrompt } = require('./template.cjs');
 const { toCsv } = require('./csv.cjs');
 const { createLock } = require('./lock.cjs');
 const { createUpdater } = require('./updater.cjs');
-const { attachFiles, describe: describeFile } = require('./attach.cjs');
+const { describe: describeFile } = require('./attach.cjs');
+const { createDelivery } = require('./delivery.cjs');
+const { fillFlowVars, findMentions, findProposals } = require('./text.cjs');
+const { createRunner } = require('./runner.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -27,6 +29,8 @@ let network;
 let monitor;
 let lock;
 let updater;
+let delivery;
+let runner;
 
 // Files you've added to the broadcast box. Only these can be attached to a Muse page:
 // ones you picked, dropped or pasted (pasted ones are saved to a temporary outbox first).
@@ -87,6 +91,93 @@ function notifySignedOut(slotId) {
   n.show();
 }
 
+// The project brief as it goes into a prompt ({{brief}}), with the invitation to suggest additions.
+function briefText() {
+  const { brief, briefInvite } = db.getSettings();
+  if (!brief.trim()) return '';
+  return briefInvite
+    ? `${brief.trim()}\n\n(If you learn something everyone on the project should know, add a line starting with "BRIEF+: ".)`
+    : brief.trim();
+}
+
+// Every finished reply passes through here.
+const triggerLastFired = new Map();
+function onReply(slotId, reply, broadcastId, meta) {
+  notifyReply(slotId, reply, broadcastId);
+  const settings = db.getSettings();
+  const from = db.getSlot(slotId);
+  if (!from) return;
+
+  // Agents suggest additions to the shared brief with "BRIEF+:" lines; you approve them.
+  for (const text of findProposals(reply)) db.addProposal(slotId, text);
+
+  // "@Boo: ..." hands a message to Boo and brings the answer back, up to a few hops.
+  // Only for replies outside a flow (or inside an earlier hand-off), so flows stay predictable.
+  if (settings.relayMentions && (!meta?.runId || meta.origin === 'mention')) {
+    const hop = (meta?.hop ?? 0) + 1;
+    for (const m of findMentions(reply, db.listSlots(), slotId)) {
+      if (hop > settings.mentionMaxHops) {
+        db.logActivity(slotId, 'mention_blocked', `@${m.to.name}: more than ${settings.mentionMaxHops} hand-offs in a row`);
+        continue;
+      }
+      runner.start(
+        {
+          name: `${from.name} → ${m.to.name}`,
+          steps: [
+            { type: 'ask', agents: [m.to.id], prompt: `Message from ${from.name}:\n\n{{input}}\n\n(Your reply goes back to ${from.name}.)` },
+            { type: 'ask', agents: [from.id], prompt: `Reply from ${m.to.name}:\n\n{{previous}}` },
+          ],
+          options: { approval: settings.mentionApproval ? 'each' : 'auto', maxMessages: 2 },
+        },
+        { input: m.text, origin: 'mention', meta: { origin: 'mention', hop } },
+      );
+    }
+  }
+
+  // "When Milk replies, ..." triggers (not for replies that are part of a flow)
+  if (!meta?.runId) {
+    for (const t of db.listTriggers()) {
+      if (!t.enabled || t.kind !== 'on_reply' || (t.from !== 'any' && t.from !== slotId)) continue;
+      if (Date.now() - (triggerLastFired.get(t.id) ?? 0) < 30_000) continue; // at most every 30 s
+      triggerLastFired.set(t.id, Date.now());
+      fireTrigger(t, reply, 'trigger');
+    }
+  }
+  emitChanged();
+}
+
+// Start whatever a trigger or routine does: run a saved flow, or send to some agents.
+function fireTrigger(t, input, origin) {
+  db.markTriggerRun(t.id);
+  try {
+    if (t.action === 'flow') {
+      const flow = db.getFlow(t.flowId);
+      if (!flow) throw new Error('Its flow was deleted');
+      return runner.start(flow, { input, origin });
+    }
+    const agents = [].concat(t.to ?? []).filter((id) => db.getSlot(id));
+    if (!agents.length) throw new Error('No agent to send to');
+    return runner.start(
+      { name: t.name || (origin === 'routine' ? 'Routine' : 'Trigger'), steps: [{ type: 'ask', agents, prompt: t.prompt || '{{input}}' }], options: { approval: t.approval ? 'each' : 'auto' } },
+      { input, origin },
+    );
+  } catch (e) {
+    db.logActivity(null, 'trigger_failed', `${t.name || 'Trigger'}: ${e.message}`);
+  }
+}
+
+// Routines: "every weekday at 09:00, ..." (only while the app is running)
+function checkRoutines(now = new Date()) {
+  const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const minuteStart = new Date(now).setSeconds(0, 0);
+  for (const t of db.listTriggers()) {
+    if (!t.enabled || t.kind !== 'schedule' || t.time !== hhmm) continue;
+    if (Array.isArray(t.days) && t.days.length && !t.days.includes(now.getDay())) continue;
+    if ((t.lastRun ?? 0) >= minuteStart) continue;
+    fireTrigger(t, t.input ?? '', 'routine');
+  }
+}
+
 const sendMenu = (action) => {
   if (!mainWindow) return;
   mainWindow.webContents.focus(); // pull keyboard focus out of a Muse pane
@@ -123,6 +214,11 @@ function snapshot() {
       status: monitor.statusOf(s.id),
     })),
     templates: db.listTemplates(),
+    flows: db.listFlows(),
+    triggers: db.listTriggers(),
+    activeRuns: runner.active(),
+    proposals: db.listProposals(),
+    sharedFiles: db.listSharedFiles(),
     teams: db.listTeams(),
     settings: db.getSettings(),
     stats: {
@@ -312,44 +408,17 @@ function registerIpc() {
     if (!ids.length) throw new Error('Pick at least one account');
     if (broadcasting) throw new Error('A broadcast is already running');
     broadcasting = true;
-    const { composerSelector, sendSelector, fileInputSelector } = db.getSettings();
     const teams = db.listTeams();
     const broadcastId = db.createBroadcast(text, files);
     const results = [];
     try {
       for (const id of ids) db.setTarget(broadcastId, id, { sentPrompt: '', status: 'pending' });
       emitChanged();
-      // One at a time: typing needs keyboard focus, which only one page can have.
       for (const id of ids) {
         const slot = db.getSlot(id);
-        const sentPrompt = renderPrompt(text, slot, teams.filter((t) => t.slotIds.includes(id)).map((t) => t.name));
-        let r;
-        try {
-          r = await panes.withInput(id, async (wc) => {
-            await monitor.beginTurn(id, { broadcastId, prompt: sentPrompt });
-            let note = '';
-            if (files.length) {
-              // Wait for the chat box first, so the page is ready to take files
-              const a = await attachFiles(wc, files, { composerSelector, fileInputSelector });
-              if (!a.ok) return { status: 'failed', error: a.error };
-              if (a.partial) note = 'This page only took the first file. ';
-              else if (!a.confirmed) note = "Files attached, but the page didn't show them; check the pane. ";
-            }
-            const sent = await sendTo(wc, sentPrompt, { composerSelector, sendSelector, keepContent: files.length > 0 });
-            return note && sent.status !== 'failed' ? { ...sent, error: (note + (sent.error || '')).trim() } : sent;
-          });
-        } catch (e) {
-          r = { status: 'failed', error: e.message };
-        }
-        db.setTarget(broadcastId, id, { sentPrompt, status: r.status, error: r.error || '' });
-        if (r.status !== 'failed') {
-          db.logActivity(id, 'prompt_sent', `${files.length ? `📎${files.length} ` : ''}${sentPrompt}`.slice(0, 200));
-          profiles.touch(id);
-          monitor.markSent(id);
-        } else {
-          db.logActivity(id, 'prompt_failed', r.error);
-          monitor.markFailed(id, r.error);
-        }
+        const withBrief = fillFlowVars(text, { brief: briefText() });
+        const sentPrompt = renderPrompt(withBrief, slot, teams.filter((t) => t.slotIds.includes(id)).map((t) => t.name));
+        const r = await delivery.deliver(id, sentPrompt, { files, broadcastId });
         results.push({ slotId: id, ...r });
         emitChanged();
       }
@@ -358,6 +427,101 @@ function registerIpc() {
       mainWindow?.webContents.focus();
     }
     return { broadcastId, results };
+  });
+
+  // Flows and their runs
+  handle('flows:save', (f) => {
+    const saved = db.saveFlow(f ?? {});
+    emitChanged();
+    return saved;
+  });
+  handle('flows:delete', (id) => {
+    db.deleteFlow(id);
+    emitChanged();
+  });
+  // Run a saved flow (flowId) or one built on the spot (flow), with an input and optional files
+  handle('runs:start', ({ flowId, flow, input = '', files: filePaths = [] } = {}) => {
+    const spec = flowId ? db.getFlow(flowId) : flow;
+    if (!spec) throw new Error('That flow no longer exists');
+    const files = (Array.isArray(filePaths) ? filePaths : []).map((p) => {
+      if (!granted.has(p)) throw new Error('Add files with the Attach button, or by dropping or pasting them');
+      return describeFile(p);
+    });
+    return runner.start(spec, { input: String(input).slice(0, 50_000), files, origin: 'manual' });
+  });
+  handle('runs:list', (opts) => db.listRuns(opts));
+  handle('runs:get', (id) => db.getRun(id));
+  handle('runs:stop', (id) => runner.stop(id));
+  handle('runs:decide', (id, decision) => runner.decide(id, decision));
+  handle('runs:delete', (id) => {
+    db.deleteRun(id);
+    emitChanged();
+  });
+
+  // Triggers and routines
+  handle('triggers:save', (t) => {
+    const saved = db.saveTrigger(t ?? {});
+    emitChanged();
+    return saved;
+  });
+  handle('triggers:delete', (id) => {
+    db.deleteTrigger(id);
+    emitChanged();
+  });
+  handle('triggers:runNow', (id) => {
+    const t = db.listTriggers().find((x) => x.id === id);
+    if (!t) throw new Error('That trigger no longer exists');
+    return fireTrigger(t, t.kind === 'schedule' ? (t.input ?? '') : '', t.kind === 'schedule' ? 'routine' : 'trigger');
+  });
+
+  // Brief proposals from agents
+  handle('proposals:decide', (id, accept) => {
+    const brief = db.decideProposal(id, !!accept);
+    emitChanged();
+    return brief;
+  });
+
+  // Shared shelf: save text (e.g. a reply) as a file other agents can be sent
+  handle('shared:saveText', ({ name, text, source = '' } = {}) => {
+    const body = String(text ?? '');
+    if (!body.trim()) throw new Error('Nothing to save');
+    const base = String(name || 'reply').replace(/[^\w .-]+/g, '-').replace(/\s+/g, '-').slice(0, 60) || 'reply';
+    const dir = path.join(app.getPath('userData'), 'shared');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${base}-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.md`);
+    fs.writeFileSync(file, body);
+    grant(file);
+    db.addSharedFile({ name: path.basename(file), path: file, source });
+    emitChanged();
+    return describeFile(file);
+  });
+  handle('shared:delete', (id) => {
+    const f = db.getSharedFile(id);
+    if (f) {
+      fs.rmSync(f.path, { force: true });
+      granted.delete(f.path);
+      db.deleteSharedFile(id);
+    }
+    emitChanged();
+  });
+  handle('shared:open', (id) => {
+    const f = db.getSharedFile(id);
+    if (f) shell.openPath(f.path);
+  });
+  handle('shared:files', (ids) =>
+    (Array.isArray(ids) ? ids : [])
+      .map((id) => db.getSharedFile(id))
+      .filter((f) => f && fs.existsSync(f.path))
+      .map((f) => grant(f.path)),
+  );
+
+  // Standing role: send it to the account now
+  handle('slots:sendRole', async (id) => {
+    const slot = db.getSlot(id);
+    if (!slot?.role.trim()) throw new Error('This account has no role yet (Edit → Role)');
+    const r = await delivery.deliver(id, `Your role from now on:\n\n${slot.role.trim()}`, { withRole: false });
+    emitChanged();
+    return r;
   });
 
   handle('broadcasts:list', (opts) => db.listBroadcasts(opts));
@@ -509,7 +673,20 @@ app.whenReady().then(async () => {
   });
   network = createNetwork({ db, sessionFor: (id) => profiles.sessionFor(id), slotForSession: (ses) => profiles.slotForSession(ses) });
   panes = createPanes({ db, profiles, getWindow: () => mainWindow, onChange: emitChanged, onFocus: (id) => monitor.seen(id) });
-  monitor = createMonitor({ db, panes, onChange: emitChanged, onReplyReady: notifyReply });
+  monitor = createMonitor({ db, panes, onChange: emitChanged, onReplyReady: (...a) => onReply(...a) });
+  delivery = createDelivery({ db, panes, monitor, profiles });
+  db.closeStaleRuns();
+  runner = createRunner({
+    db,
+    deliver: delivery.deliver,
+    waitForReply: monitor.waitForReply,
+    isBusy: monitor.isBusy,
+    briefText,
+    onChange: emitChanged,
+  });
+  setInterval(() => checkRoutines(), 20_000);
+  // Files on the shared shelf can be attached like any file you added yourself
+  for (const f of db.listSharedFiles()) if (fs.existsSync(f.path)) granted.set(f.path, describeFile(f.path));
   panes.setLocked(lock.isLocked());
   lock.onChange((locked) => {
     panes.setLocked(locked);

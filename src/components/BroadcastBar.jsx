@@ -81,7 +81,12 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
   // Text handed over from elsewhere ("Use as prompt", "Edit & resend")
   useEffect(() => {
     if (!draft) return;
-    setPrompt(draft.text);
+    if (draft.text != null) setPrompt(draft.text);
+    if (draft.files?.length)
+      setFiles((cur) => {
+        const have = new Set(cur.map((f) => f.path));
+        return [...cur, ...draft.files.filter((f) => !have.has(f.path))].slice(0, 20);
+      });
     inputRef.current?.focus();
   }, [draft]);
 

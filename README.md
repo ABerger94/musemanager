@@ -41,6 +41,7 @@ These work even while you're typing in a Muse pane. On a Mac, use ⌘ instead of
 | | |
 |---|---|
 | Ctrl+Shift+D / Ctrl+Shift+P | Dashboard / Panes |
+| Ctrl+Shift+F | Flows |
 | Ctrl+Shift+B | Jump to the broadcast box (Ctrl+Enter sends) |
 | Ctrl+Shift+N | Add an account slot |
 | Ctrl+Shift+R | Refresh sign-in status |
@@ -106,6 +107,38 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 - **Backup & restore** (Settings): saves accounts, teams, notes, templates, settings and broadcast history to a JSON file. Sign-ins, the PIN and proxy passwords are never included. Restoring on the same computer keeps every sign-in.
 - **Code signing:** add the signing secrets listed at the top of `.github/workflows/build.yml` and release builds are signed automatically. That removes the SmartScreen prompt.
 
+### Agents working together
+
+![Flows](docs/flows.png)
+
+- **Flows tab:** one agent's reply becomes the next agent's input. Start from a ready-made flow, change the agents and prompts, then save it:
+  - **Relay chain:** draft → edit → fact-check → polish.
+  - **Draft, critique, revise:** the writer revises until the critic replies just `APPROVED`, or until a round limit.
+  - **Lead and helpers:** the lead splits the task into a numbered list, helpers do the parts in parallel, then the lead combines them.
+  - **Everyone answers, a judge picks**, and **Agreement check**.
+  - **Round table:** agents take turns, then a moderator sums up.
+
+  You can build your own from four step types (ask, critique loop, split, round table). Prompts can use `{{input}}`, `{{previous}}` (the last reply), `{{replies}}` (all replies from the last step, labelled), `{{brief}}`, `{{draft}}`, `{{critique}}`, `{{parts}}`, `{{discussion}}`, plus each account's `{{name}}`, `{{role}}` and `{{notes}}`.
+- **Guardrails on every run:**
+  - **Ask me before each message:** edit, send, skip or stop.
+  - **A message limit.**
+  - **Stops automatically** when an agent repeats itself.
+  - **A time limit** for each reply.
+  - **A live timeline** with **Stop**.
+
+  Every message also appears in the Replies tab, linked to its run.
+- **Judge and agreement:** the Replies tab shows how much the answers agree and who stands out, and **Ask a judge** hands all the answers to one agent.
+- **Brief tab:**
+  - **Project brief:** a shared brief that goes into any prompt with `{{brief}}`. Agents can suggest additions on a line starting `BRIEF+:`, and those wait for your **Add**.
+  - **Shared shelf:** files saved from replies (**Save to shelf**), ready to attach to any agent.
+- **Roles:** each account can have a standing role (Edit → Role). It's put in front of the first message of a new chat, or you can send it any time with **Send role**.
+- **@mentions** (Settings → Agents working together): a reply line like `@Boo: check these numbers` goes to Boo, and Boo's answer goes back to the sender. A hand-off asks you first by default, and chains are capped at a few hops.
+- **Triggers and routines** (Flows → Triggers & routines):
+  - **Triggers:** "when Milk replies, send it to Aeva" or "run this flow".
+  - **Routines:** "every weekday at 09:00, ask everyone for a standup". Routines only run while the app is open.
+
+  Either can ask before each message.
+
 ### Voice and pop-ups
 
 - **Microphone:** Muse can use the mic for voice chat. Only Muse's own site (and its subdomains) gets it; other sites and embedded frames are refused, and the camera is never granted. The first time an account uses the mic it's noted in the activity log. To turn it off for every account, untick **Settings → Microphone for voice chat**.
@@ -144,6 +177,7 @@ In a slot's **Edit** dialog, tick **VPN** and enter a proxy endpoint: `socks5://
 | Teams | `teams` + `slot_teams` tables |
 | Per-slot VPN | `electron/network.cjs`. Sets a proxy on the slot's own session before anything loads; answers proxy logins only with that slot's credentials. |
 | Files | `electron/attach.cjs`: hands files to the page's upload input (through the browser's DevTools protocol, like a file dialog), answers its file picker, or drops them onto the chat box. Only files you added through the app can be attached. |
+| Flows | `electron/runner.cjs` (the step engine and guardrails), `electron/delivery.cjs` (the one place messages are typed into Muse), `electron/text.cjs` (mentions, BRIEF+, similarity). Runs are stored in `runs` / `run_events`. |
 | Status and replies | `electron/monitor.cjs` reads each running pane every 1–4 s (generating? newest reply?). Replies and broadcasts are stored in `broadcasts` / `broadcast_targets`. |
 | App lock | `electron/lock.cjs`, with the PIN stored as a scrypt hash in `settings` |
 | Updates | `electron/updater.cjs` (electron-updater, GitHub Releases) |
@@ -177,3 +211,6 @@ The app never sees or stores passwords. **Clear session** wipes a profile's cook
    - backup and restore
    - code-signing hooks
    - end-to-end tests in CI
+
+6. ✅ Files in broadcasts
+7. ✅ Agents working together: flows, judge/agreement, brief and shelf, roles, @mentions, triggers and routines, guardrails

@@ -10,6 +10,8 @@ import StatsStrip from './components/StatsStrip.jsx';
 import RepliesView from './components/RepliesView.jsx';
 import SendsChart from './components/SendsChart.jsx';
 import LockScreen from './components/LockScreen.jsx';
+import FlowsView from './components/FlowsView.jsx';
+import BriefView from './components/BriefView.jsx';
 import { btn } from './components/Modal.jsx';
 import { DOT, errMsg } from './lib/ui.js';
 
@@ -27,7 +29,8 @@ export default function App() {
   const [teamFilter, setTeamFilter] = useState(null);
   const [activityFilter, setActivityFilter] = useState(null);
   const [selectedBroadcast, setSelectedBroadcast] = useState(null);
-  const [draft, setDraft] = useState(null); // { text } handed to the broadcast box
+  const [draft, setDraft] = useState(null); // { text?, files? } handed to the broadcast box
+  const [focusRun, setFocusRun] = useState(null); // run to show in the Flows tab
   const [version, setVersion] = useState(0); // bumps on every change so lists refetch
   const [toast, setToast] = useState('');
   const [now, setNow] = useState(Date.now());
@@ -85,6 +88,7 @@ export default function App() {
         else if (action === 'refresh') api.profile.refresh();
         else if (action === 'lock') api.lock.state().then((st) => (st.enabled ? api.lock.now() : setShowSettings(true)));
         else if (action === 'tab:replies') setTab('replies');
+        else if (action === 'tab:flows') setTab('flows');
         else if (action.startsWith('broadcast:')) {
           setSelectedBroadcast(Number(action.slice(10)));
           setTab('replies');
@@ -170,6 +174,7 @@ export default function App() {
       canOpen={!!(slot.museUrl || defaultUrl)}
       onOpen={() => openInPane(slot.id)}
       onPopOut={run(() => api.profile.open(slot.id))}
+      onSendRole={run(() => api.slots.sendRole(slot.id))}
       onStop={run(() => api.panes.unload(slot.id))}
       onEdit={() => setEditing(slot)}
       onNotes={run((notes) => api.slots.update(slot.id, { notes }))}
@@ -200,6 +205,14 @@ export default function App() {
           </button>
           <button className={tabCls(tab === 'panes')} onClick={() => setTab('panes')}>
             Panes
+          </button>
+          <button className={tabCls(tab === 'flows')} onClick={() => setTab('flows')}>
+            Flows
+            {state.activeRuns.some((r) => r.pending) && <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-amber-400" title="A flow is waiting for your OK" />}
+          </button>
+          <button className={tabCls(tab === 'brief')} onClick={() => setTab('brief')}>
+            Brief
+            {state.proposals.length > 0 && <span className="ml-1.5 rounded-full bg-violet-500/30 px-1.5 text-[10px] text-violet-200">{state.proposals.length}</span>}
           </button>
           <button className={tabCls(tab === 'replies')} onClick={() => setTab('replies')}>
             Replies
@@ -251,7 +264,37 @@ export default function App() {
         </div>
       </header>
 
-      {tab === 'replies' ? (
+      {tab === 'flows' ? (
+        <main className="flex min-h-0 flex-1 flex-col">
+          <FlowsView
+            api={api}
+            slots={slots}
+            flows={state.flows}
+            triggers={state.triggers}
+            activeRuns={state.activeRuns}
+            version={version}
+            initialRun={focusRun}
+            onUseText={(text) => {
+              setDraft({ text });
+              setTab('panes');
+            }}
+          />
+        </main>
+      ) : tab === 'brief' ? (
+        <main className="flex min-h-0 flex-1 flex-col">
+          <BriefView
+            api={api}
+            slots={slots}
+            settings={state.settings}
+            proposals={state.proposals}
+            sharedFiles={state.sharedFiles}
+            onAttach={(files) => {
+              setDraft({ files });
+              setTab('panes');
+            }}
+          />
+        </main>
+      ) : tab === 'replies' ? (
         <main className="flex min-h-0 flex-1 flex-col">
           <RepliesView
             api={api}
@@ -265,6 +308,10 @@ export default function App() {
               setTab('panes');
             }}
             onOpenPane={openInPane}
+            onOpenRun={(id) => {
+              setFocusRun(id);
+              setTab('flows');
+            }}
             onResend={async (text, ids) => {
               const { broadcastId } = await api.broadcast(text, ids);
               setSelectedBroadcast(broadcastId);
@@ -358,6 +405,7 @@ export default function App() {
           api={api}
           onClose={() => setEditing(null)}
           onSave={async ({ teamIds, vpnEnabled, vpnProxy, ...fields }) => {
+            // fields includes role
             const slotBefore = editing === 'new' ? null : editing;
             const saved = slotBefore ? await api.slots.update(slotBefore.id, fields) : await api.slots.create(fields);
             // From here on it exists: a later error leaves the dialog editing it, so saving again won't duplicate it.

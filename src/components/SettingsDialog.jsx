@@ -16,6 +16,10 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   const [notifyOnDone, setNotify] = useState(settings.notifyOnDone);
   const [sleepAfterMin, setSleep] = useState(settings.sleepAfterMin);
   const [autoUpdate, setAutoUpdate] = useState(settings.autoUpdate);
+  const [roleMode, setRoleMode] = useState(settings.roleMode);
+  const [relayMentions, setRelay] = useState(settings.relayMentions);
+  const [mentionApproval, setMentionApproval] = useState(settings.mentionApproval);
+  const [mentionMaxHops, setHops] = useState(settings.mentionMaxHops);
   const [error, setError] = useState('');
   const [info, setInfo] = useState(null);
   useEffect(() => {
@@ -26,7 +30,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   async function save(e) {
     e?.preventDefault();
     try {
-      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, fileInputSelector, notifyOnDone, sleepAfterMin, autoUpdate });
+      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, fileInputSelector, notifyOnDone, sleepAfterMin, autoUpdate, roleMode, relayMentions, mentionApproval, mentionMaxHops });
       onClose();
     } catch (err) {
       setError(errMsg(err));
@@ -69,6 +73,38 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
               <span className="block text-xs text-zinc-500">A desktop notification, only while you're in another app.</span>
             </span>
           </label>
+          <details className="rounded-md border border-zinc-800 px-3 py-2">
+            <summary className="cursor-pointer text-sm text-zinc-300">Agents working together</summary>
+            <div className="mt-3 space-y-3">
+              <label className="flex items-start gap-2 text-sm text-zinc-200">
+                <input type="checkbox" checked={roleMode !== 'off'} onChange={(e) => setRoleMode(e.target.checked ? 'new-chat' : 'off')} className="mt-0.5 accent-violet-500" />
+                <span>
+                  Re-introduce each agent’s role in a new chat
+                  <span className="block text-xs text-zinc-500">Put in front of the first message of a new conversation (and the first one each session).</span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-sm text-zinc-200">
+                <input type="checkbox" checked={relayMentions} onChange={(e) => setRelay(e.target.checked)} className="mt-0.5 accent-violet-500" />
+                <span>
+                  Let agents hand off with @mentions
+                  <span className="block text-xs text-zinc-500">A reply line like “@Boo: check these numbers” is sent to Boo, and Boo’s answer comes back. Shown in Flows.</span>
+                </span>
+              </label>
+              {relayMentions && (
+                <div className="ml-6 space-y-2 text-sm text-zinc-300">
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={mentionApproval} onChange={(e) => setMentionApproval(e.target.checked)} className="accent-violet-500" />
+                    Ask me before each hand-off
+                  </label>
+                  <label className="flex items-center gap-2">
+                    At most
+                    <input type="number" min={1} max={10} value={mentionMaxHops} onChange={(e) => setHops(Number(e.target.value))} className="w-14 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5" aria-label="Hand-off limit" />
+                    hand-offs in a row
+                  </label>
+                </div>
+              )}
+            </div>
+          </details>
           <Field label="Sleep idle panes after" hint="Accounts you aren't looking at are unloaded to save memory (each uses a few hundred MB). Never while working or playing audio; they reload when shown or broadcast to.">
             <select className={inputCls} value={sleepAfterMin} onChange={(e) => setSleep(Number(e.target.value))}>
               {[5, 10, 20, 30, 60, 120].map((m) => (
