@@ -29,7 +29,10 @@ test('broadcast reaches exactly the chosen accounts, including ones not in a pan
     await win.click('button:has-text("Send to 1")');
     await waitFor(async () => !(await win.locator('text=Sending…').count()), { timeout: 60000, message: 'background broadcast' });
 
-    const inboxes = muse.inboxes().map((m) => m.join('|')).sort();
+    const inboxes = muse
+      .inboxes()
+      .map((m) => m.join('|'))
+      .sort();
     assert.deepEqual(inboxes, ['Cereal only', ...Array(3).fill('Draft three hook lines\nfor the launch post')].sort());
   } finally {
     await app.close();

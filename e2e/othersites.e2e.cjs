@@ -25,7 +25,10 @@ test('a Claude-style page: no icon glyphs or timestamps in replies; per-account 
     // While "thinking", the toolbar junk must not be taken as the reply
     await win.waitForTimeout(3500);
     assert.notEqual((await replyOf(win, 'Milk')).status, 'replied', 'did not settle for the toolbar');
-    await waitFor(async () => (await replyOf(win, 'Milk')).status === 'replied' && (await replyOf(win, 'Boo')).status === 'replied', { timeout: 40000, message: 'both replied' });
+    await waitFor(async () => (await replyOf(win, 'Milk')).status === 'replied' && (await replyOf(win, 'Boo')).status === 'replied', {
+      timeout: 40000,
+      message: 'both replied',
+    });
     const milk = await replyOf(win, 'Milk');
     const boo = await replyOf(win, 'Boo');
     assert.equal(boo.reply, 'Answer #1 to "Test message."');

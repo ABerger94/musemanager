@@ -23,8 +23,7 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e }));
 
-  const toggleTeam = (id) =>
-    setForm((f) => ({ ...f, teamIds: f.teamIds.includes(id) ? f.teamIds.filter((t) => t !== id) : [...f.teamIds, id] }));
+  const toggleTeam = (id) => setForm((f) => ({ ...f, teamIds: f.teamIds.includes(id) ? f.teamIds.filter((t) => t !== id) : [...f.teamIds, id] }));
 
   // Applies the network settings as typed, then checks which IP this account appears from.
   async function testNetwork() {
@@ -166,7 +165,10 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
             <option value="chrome">Always normal, no disguise</option>
           </select>
         </Field>
-        <Field label="Role" hint="A standing briefing for this agent, e.g. “You are the editor: tighten, never add facts.” Sent at the start of each new chat (Settings), or with Send role; also {{role}}.">
+        <Field
+          label="Role"
+          hint="A standing briefing for this agent, e.g. “You are the editor: tighten, never add facts.” Sent at the start of each new chat (Settings), or with Send role; also {{role}}."
+        >
           <textarea className={`${inputCls} resize-y`} rows={2} value={form.role} onChange={set('role')} aria-label="Role" />
         </Field>
         <details className="rounded-md border border-zinc-800 px-3 py-2">

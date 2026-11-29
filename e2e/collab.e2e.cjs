@@ -5,10 +5,13 @@ const { launchApp, slotIds, state, waitFor } = require('./helpers.cjs');
 
 const getRun = (win, id) => win.evaluate((i) => window.muse.runs.get(i), id);
 const finished = (win, id, timeout = 90000) =>
-  waitFor(async () => {
-    const r = await getRun(win, id);
-    return !['running', 'waiting'].includes(r.status) && r;
-  }, { timeout, message: `run ${id} to finish` });
+  waitFor(
+    async () => {
+      const r = await getRun(win, id);
+      return !['running', 'waiting'].includes(r.status) && r;
+    },
+    { timeout, message: `run ${id} to finish` },
+  );
 const sentTo = (run, name, ids) => run.events.filter((e) => e.kind === 'sent' && e.slotId === ids[name]).map((e) => e.text);
 const replies = (run) => run.events.filter((e) => e.kind === 'reply').map((e) => e.text);
 
@@ -26,7 +29,13 @@ test('agents working together: flows, approvals, mentions, brief, triggers, role
     let runId = await win.evaluate(
       ([m, b]) =>
         window.muse.runs.start({
-          flow: { name: 'Relay', steps: [{ type: 'ask', agents: [m], prompt: 'Draft: {{input}}' }, { type: 'ask', agents: [b], prompt: 'Edit this: {{previous}}' }] },
+          flow: {
+            name: 'Relay',
+            steps: [
+              { type: 'ask', agents: [m], prompt: 'Draft: {{input}}' },
+              { type: 'ask', agents: [b], prompt: 'Edit this: {{previous}}' },
+            ],
+          },
           input: 'a tagline',
         }),
       [id.Milk, id.Boo],
@@ -54,7 +63,14 @@ test('agents working together: flows, approvals, mentions, brief, triggers, role
     runId = await win.evaluate(
       ([m, b]) =>
         window.muse.runs.start({
-          flow: { name: 'Careful', steps: [{ type: 'ask', agents: [m], prompt: 'first' }, { type: 'ask', agents: [b], prompt: 'second {{previous}}' }], options: { approval: 'each' } },
+          flow: {
+            name: 'Careful',
+            steps: [
+              { type: 'ask', agents: [m], prompt: 'first' },
+              { type: 'ask', agents: [b], prompt: 'second {{previous}}' },
+            ],
+            options: { approval: 'each' },
+          },
         }),
       [id.Milk, id.Boo],
     );
@@ -69,7 +85,10 @@ test('agents working together: flows, approvals, mentions, brief, triggers, role
     await win.click('button:text-is("Stop run")');
     run = await finished(win, runId);
     assert.equal(run.status, 'stopped');
-    assert.deepEqual(run.events.filter((e) => e.kind === 'sent').map((e) => e.text), ['first, edited by me']);
+    assert.deepEqual(
+      run.events.filter((e) => e.kind === 'sent').map((e) => e.text),
+      ['first, edited by me'],
+    );
 
     // 4. Roles: Boo's first message in a new chat carries its role
     await win.evaluate((b) => window.muse.slots.update(b, { role: 'You are the editor.' }), id.Aeva);
@@ -80,7 +99,9 @@ test('agents working together: flows, approvals, mentions, brief, triggers, role
     // 5. @mention hand-off: Milk's reply mentions Boo -> Boo gets it -> answer back to Milk
     await win.evaluate(() => window.muse.settings.update({ relayMentions: true, mentionApproval: false }));
     await win.evaluate((m) => window.muse.broadcast('Plan the launch\nECHO @Boo: please check the numbers', [m]), id.Milk);
-    const mention = await waitFor(async () => (await win.evaluate(() => window.muse.runs.list({}))).find((r) => r.origin === 'mention'), { message: 'mention run' });
+    const mention = await waitFor(async () => (await win.evaluate(() => window.muse.runs.list({}))).find((r) => r.origin === 'mention'), {
+      message: 'mention run',
+    });
     run = await finished(win, mention.id);
     assert.equal(run.status, 'done');
     assert.equal(run.name, 'Milk → Boo');
@@ -95,14 +116,32 @@ test('agents working together: flows, approvals, mentions, brief, triggers, role
     await waitFor(async () => /- Launch is March 3/.test((await state(win)).settings.brief), { message: 'brief updated' });
 
     // 7. Trigger: when Cereal replies, Aeva gets it
-    await win.evaluate(([c, a]) => window.muse.triggers.save({ kind: 'on_reply', from: c, action: 'send', to: [a], prompt: 'Cereal said: {{input}}', approval: false }), [id.Cereal, id.Aeva]);
+    await win.evaluate(
+      ([c, a]) => window.muse.triggers.save({ kind: 'on_reply', from: c, action: 'send', to: [a], prompt: 'Cereal said: {{input}}', approval: false }),
+      [id.Cereal, id.Aeva],
+    );
     await win.evaluate((c) => window.muse.broadcast('status?', [c]), id.Cereal);
-    const trig = await waitFor(async () => (await win.evaluate(() => window.muse.runs.list({}))).find((r) => r.origin === 'trigger'), { timeout: 60000, message: 'trigger run' });
+    const trig = await waitFor(async () => (await win.evaluate(() => window.muse.runs.list({}))).find((r) => r.origin === 'trigger'), {
+      timeout: 60000,
+      message: 'trigger run',
+    });
     run = await finished(win, trig.id);
     assert.match(sentTo(run, 'Aeva', id)[0], /^Cereal said: Answer #\d+ to "status\?"/);
 
     // 8. Routine (run now)
-    const routine = await win.evaluate((m) => window.muse.triggers.save({ kind: 'schedule', time: '09:00', days: [1, 2, 3, 4, 5], action: 'send', to: [m], prompt: 'Standup: {{input}}', input: 'yesterday/today/blockers' }), id.Milk);
+    const routine = await win.evaluate(
+      (m) =>
+        window.muse.triggers.save({
+          kind: 'schedule',
+          time: '09:00',
+          days: [1, 2, 3, 4, 5],
+          action: 'send',
+          to: [m],
+          prompt: 'Standup: {{input}}',
+          input: 'yesterday/today/blockers',
+        }),
+      id.Milk,
+    );
     const rid = await win.evaluate((t) => window.muse.triggers.runNow(t), routine.id);
     run = await finished(win, rid);
     assert.equal(run.origin, 'routine');
@@ -117,7 +156,10 @@ test('agents working together: flows, approvals, mentions, brief, triggers, role
 
     // 10. Replies tab: agreement and asking a judge
     await win.evaluate(([b, c]) => window.muse.broadcast('Name our product', [b, c]), [id.Boo, id.Cereal]);
-    await waitFor(async () => (await win.evaluate(() => window.muse.broadcasts.list({})))[0].targets.every((t) => t.reply), { timeout: 60000, message: 'both replied' });
+    await waitFor(async () => (await win.evaluate(() => window.muse.broadcasts.list({})))[0].targets.every((t) => t.reply), {
+      timeout: 60000,
+      message: 'both replied',
+    });
     await win.click('button:has-text("Replies")');
     await win.locator('[data-testid="broadcast-list"] button', { hasText: 'Name our product' }).first().click();
     await win.waitForSelector('[data-testid="agreement"]');

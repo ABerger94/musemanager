@@ -104,7 +104,19 @@ function actAsChrome(p) {
     brands: p.brands,
     mobile: false,
     platform: p.uaPlatform,
-    getHighEntropyValues: (hints) => Promise.resolve(Object.fromEntries((hints || []).map((h) => [h, highEntropy[h]]).filter(([, v]) => v !== undefined).concat([['brands', p.brands], ['mobile', false], ['platform', p.uaPlatform]]))),
+    getHighEntropyValues: (hints) =>
+      Promise.resolve(
+        Object.fromEntries(
+          (hints || [])
+            .map((h) => [h, highEntropy[h]])
+            .filter(([, v]) => v !== undefined)
+            .concat([
+              ['brands', p.brands],
+              ['mobile', false],
+              ['platform', p.uaPlatform],
+            ]),
+        ),
+      ),
     toJSON: () => ({ brands: p.brands, mobile: false, platform: p.uaPlatform }),
   };
   def(N, 'userAgentData', uaData);
@@ -112,7 +124,11 @@ function actAsChrome(p) {
   try {
     if (!window.chrome || typeof window.chrome !== 'object') window.chrome = {};
     const c = window.chrome;
-    c.app = c.app || { isInstalled: false, InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' }, RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' } };
+    c.app = c.app || {
+      isInstalled: false,
+      InstallState: { DISABLED: 'disabled', INSTALLED: 'installed', NOT_INSTALLED: 'not_installed' },
+      RunningState: { CANNOT_RUN: 'cannot_run', READY_TO_RUN: 'ready_to_run', RUNNING: 'running' },
+    };
     c.runtime = c.runtime || {};
     if (typeof c.csi !== 'function') c.csi = () => ({ onloadT: Date.now(), startE: Date.now(), tran: 15 });
     if (typeof c.loadTimes !== 'function') c.loadTimes = () => ({ requestTime: Date.now() / 1000, finishLoadTime: Date.now() / 1000 });

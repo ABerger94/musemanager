@@ -12,7 +12,10 @@ test('live status, reply capture, comparison, templates and typed-by-hand turns'
     const id = await slotIds(win);
     await win.evaluate((u) => window.muse.settings.update({ museUrl: u }), muse.url);
     // Boo's page has no reply markers (tests the "text after your prompt" fallback); Aeva's is rich text
-    await win.evaluate(([b, a, u]) => Promise.all([window.muse.slots.update(b, { museUrl: `${u}plain` }), window.muse.slots.update(a, { museUrl: `${u}ce` })]), [id.Boo, id.Aeva, muse.url]);
+    await win.evaluate(
+      ([b, a, u]) => Promise.all([window.muse.slots.update(b, { museUrl: `${u}plain` }), window.muse.slots.update(a, { museUrl: `${u}ce` })]),
+      [id.Boo, id.Aeva, muse.url],
+    );
     await win.evaluate((ids) => window.muse.settings.update({ panes: { count: 3, slotIds: ids } }), [id.Milk, id.Boo, id.Aeva]);
     await win.evaluate(() => window.muse.templates.save({ name: 'Greeting', body: 'Hello {{name}}' }));
     await win.click('button:text-is("Panes")');
@@ -26,10 +29,13 @@ test('live status, reply capture, comparison, templates and typed-by-hand turns'
 
     const seenWorking = await waitFor(async () => Object.values(await statusMap(win)).includes('working'), { message: 'working status' });
     assert.ok(seenWorking);
-    await waitFor(async () => {
-      const m = await statusMap(win);
-      return m.Milk === 'ready' && m.Boo === 'ready' && m.Aeva === 'ready';
-    }, { timeout: 45000, message: 'all three ready' });
+    await waitFor(
+      async () => {
+        const m = await statusMap(win);
+        return m.Milk === 'ready' && m.Boo === 'ready' && m.Aeva === 'ready';
+      },
+      { timeout: 45000, message: 'all three ready' },
+    );
 
     // Compare view
     await win.click('text=Compare replies →');
@@ -43,9 +49,16 @@ test('live status, reply capture, comparison, templates and typed-by-hand turns'
     await waitFor(async () => (await statusMap(win)).Milk === 'idle', { message: 'seen' });
 
     // A prompt you type yourself in a pane is noticed too
-    await pageEval(app, muse.url, `box.value = 'typed by hand'; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); true`);
+    await pageEval(
+      app,
+      muse.url,
+      `box.value = 'typed by hand'; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); true`,
+    );
     // (Quick replies can finish between two checks, so it may go straight to "waiting for you".)
-    await waitFor(async () => (await state(win)).slots.find((s) => s.name === 'Milk').status.lastReply.includes('#2'), { timeout: 30000, message: 'manual turn noticed' });
+    await waitFor(async () => (await state(win)).slots.find((s) => s.name === 'Milk').status.lastReply.includes('#2'), {
+      timeout: 30000,
+      message: 'manual turn noticed',
+    });
     assert.equal((await statusMap(win)).Milk, 'ready');
     const milk = (await state(win)).slots.find((s) => s.name === 'Milk');
     assert.equal(milk.status.lastReply, 'Answer #2 to "typed by hand"');

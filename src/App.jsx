@@ -18,8 +18,7 @@ import { DOT, errMsg } from './lib/ui.js';
 
 const api = window.muse;
 
-const tabCls = (on) =>
-  `rounded-md px-3 py-1.5 text-sm font-medium ${on ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`;
+const tabCls = (on) => `rounded-md px-3 py-1.5 text-sm font-medium ${on ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`;
 
 export default function App() {
   const [state, setState] = useState(null);
@@ -32,7 +31,7 @@ export default function App() {
   const [selectedBroadcast, setSelectedBroadcast] = useState(null);
   // The broadcast box's message and attachments (kept here so they survive switching tabs)
   const [composer, setComposer] = useState({ prompt: '', files: [], focus: 0 });
-  const usePrompt = (text) => setComposer((c) => ({ ...c, prompt: text, focus: c.focus + 1 }));
+  const applyPrompt = (text) => setComposer((c) => ({ ...c, prompt: text, focus: c.focus + 1 }));
   const attachToComposer = (files) =>
     setComposer((c) => {
       const have = new Set(c.files.map((f) => f.path));
@@ -101,8 +100,7 @@ export default function App() {
         else if (action.startsWith('broadcast:')) {
           setSelectedBroadcast(Number(action.slice(10)));
           setTab('replies');
-        }
-        else if (action === 'broadcast') {
+        } else if (action === 'broadcast') {
           setTab('panes');
           setTimeout(() => document.getElementById('broadcast-input')?.focus(), 50);
         }
@@ -116,13 +114,15 @@ export default function App() {
     api.panes.hidden(overlay).catch(() => {}); // refused while locked, which is fine
   }, [overlay]);
 
-  const run = (fn) => async (...args) => {
-    try {
-      await fn(...args);
-    } catch (e) {
-      setToast(errMsg(e));
-    }
-  };
+  const run =
+    (fn) =>
+    async (...args) => {
+      try {
+        await fn(...args);
+      } catch (e) {
+        setToast(errMsg(e));
+      }
+    };
 
   const slots = state?.slots ?? [];
   const teams = state?.teams ?? [];
@@ -217,11 +217,15 @@ export default function App() {
           </button>
           <button className={tabCls(tab === 'flows')} onClick={() => setTab('flows')}>
             Flows
-            {state.activeRuns.some((r) => r.pending) && <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-amber-400" title="A flow is waiting for your OK" />}
+            {state.activeRuns.some((r) => r.pending) && (
+              <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-amber-400" title="A flow is waiting for your OK" />
+            )}
           </button>
           <button className={tabCls(tab === 'brief')} onClick={() => setTab('brief')}>
             Brief
-            {state.proposals.length > 0 && <span className="ml-1.5 rounded-full bg-violet-500/30 px-1.5 text-[10px] text-violet-200">{state.proposals.length}</span>}
+            {state.proposals.length > 0 && (
+              <span className="ml-1.5 rounded-full bg-violet-500/30 px-1.5 text-[10px] text-violet-200">{state.proposals.length}</span>
+            )}
           </button>
           <button className={tabCls(tab === 'replies')} onClick={() => setTab('replies')}>
             Replies
@@ -284,7 +288,7 @@ export default function App() {
             version={version}
             initialRun={focusRun}
             onUseText={(text) => {
-              usePrompt(text);
+              applyPrompt(text);
               setTab('panes');
             }}
           />
@@ -313,7 +317,7 @@ export default function App() {
             selectedId={selectedBroadcast}
             onSelect={setSelectedBroadcast}
             onUsePrompt={(text) => {
-              usePrompt(text);
+              applyPrompt(text);
               setTab('panes');
             }}
             onOpenPane={openInPane}
@@ -339,7 +343,10 @@ export default function App() {
             onCompare={(id) => {
               setSelectedBroadcast(id);
               setTab('replies');
-            }} visibleIds={visibleIds} api={api} />
+            }}
+            visibleIds={visibleIds}
+            api={api}
+          />
         </main>
       ) : (
         <main className="flex-1 overflow-y-auto">
@@ -357,7 +364,10 @@ export default function App() {
             <SendsChart counts={state.stats.dailySends} />
 
             <div className="flex flex-wrap items-center gap-1.5 text-sm">
-              <button className={`rounded-full px-3 py-1 ${!shownTeam ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`} onClick={() => setTeamFilter(null)}>
+              <button
+                className={`rounded-full px-3 py-1 ${!shownTeam ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}
+                onClick={() => setTeamFilter(null)}
+              >
                 All accounts
               </button>
               {teams.map((t) => (
@@ -395,15 +405,7 @@ export default function App() {
               </section>
             )}
 
-            <ActivityPanel
-              api={api}
-              version={version}
-              slots={slots}
-              slotsById={slotsById}
-              now={now}
-              filter={activityFilter}
-              onFilter={setActivityFilter}
-            />
+            <ActivityPanel api={api} version={version} slots={slots} slotsById={slotsById} now={now} filter={activityFilter} onFilter={setActivityFilter} />
           </div>
         </main>
       )}
@@ -435,9 +437,7 @@ export default function App() {
       {showTeams && <TeamsDialog teams={teams} slots={slots} api={api} onClose={() => setShowTeams(false)} />}
       {showSettings && <SettingsDialog settings={state.settings} onSave={api.settings.update} onClose={() => setShowSettings(false)} />}
 
-      {toast && (
-        <div className="fixed left-1/2 top-3 z-50 -translate-x-1/2 rounded-lg bg-rose-600 px-4 py-2 text-sm text-white shadow-lg">{toast}</div>
-      )}
+      {toast && <div className="fixed left-1/2 top-3 z-50 -translate-x-1/2 rounded-lg bg-rose-600 px-4 py-2 text-sm text-white shadow-lg">{toast}</div>}
     </div>
   );
 }

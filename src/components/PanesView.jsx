@@ -131,10 +131,20 @@ export default function PanesView({ panes, slots, onChange, api, active, onCheck
                       {focusValid ? '⤡' : '⤢'}
                     </button>
                   )}
-                  <button className={iconBtn} title="Pop out into its own window" aria-label="Pop out into its own window" onClick={() => api.profile.open(slot.id)}>
+                  <button
+                    className={iconBtn}
+                    title="Pop out into its own window"
+                    aria-label="Pop out into its own window"
+                    onClick={() => api.profile.open(slot.id)}
+                  >
                     ⧉
                   </button>
-                  <button className={iconBtn} title="Remove from this pane (keeps running)" aria-label="Remove from this pane (keeps running)" onClick={() => setPane(i, null)}>
+                  <button
+                    className={iconBtn}
+                    title="Remove from this pane (keeps running)"
+                    aria-label="Remove from this pane (keeps running)"
+                    onClick={() => setPane(i, null)}
+                  >
                     ✕
                   </button>
                 </div>

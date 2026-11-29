@@ -33,8 +33,7 @@ function findMentions(reply, slots, fromId) {
 }
 
 // "BRIEF+: something everyone should know" lines -> ['something everyone should know']
-const findProposals = (reply) =>
-  [...String(reply ?? '').matchAll(/^\s*BRIEF\+:\s*(.+)$/gim)].map((m) => m[1].trim().replace(/["”]+$/, '')).filter(Boolean);
+const findProposals = (reply) => [...String(reply ?? '').matchAll(/^\s*BRIEF\+:\s*(.+)$/gim)].map((m) => m[1].trim().replace(/["”]+$/, '')).filter(Boolean);
 
 // Replies labelled by agent, for {{replies}} and the judge
 const labelled = (entries) => entries.map(({ name, text }) => `### ${name}\n${String(text ?? '').trim() || '(no reply)'}`).join('\n\n');
@@ -57,7 +56,12 @@ function splitParts(text, max = 8) {
     if (m) items.push(m[1].trim());
     else if (items.length && l.trim() && /^\s{2,}/.test(l)) items[items.length - 1] += ` ${l.trim()}`;
   }
-  const parts = items.length ? items : String(text ?? '').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  const parts = items.length
+    ? items
+    : String(text ?? '')
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter(Boolean);
   return parts.slice(0, max);
 }
 

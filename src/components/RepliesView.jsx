@@ -139,7 +139,15 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
                   <button className={btn.ghost} onClick={() => onUsePrompt(current.prompt)}>
                     Edit &amp; resend
                   </button>
-                  <button className={btn.outline} onClick={run(() => onResend(current.prompt, current.targets.map((t) => t.slotId)))}>
+                  <button
+                    className={btn.outline}
+                    onClick={run(() =>
+                      onResend(
+                        current.prompt,
+                        current.targets.map((t) => t.slotId),
+                      ),
+                    )}
+                  >
                     Resend
                   </button>
                   <button className={btn.danger} onClick={run(() => api.broadcasts.remove(current.id).then(() => onSelect(null)))}>
@@ -150,13 +158,17 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
               {agreement && (
                 <div className="mt-3 flex flex-wrap items-center gap-2 text-xs" data-testid="agreement">
                   <span className="text-zinc-400">
-                    Agreement:{' '}
-                    <b className="text-zinc-200">{agreement.avg >= 0.45 ? 'high' : agreement.avg >= 0.2 ? 'mixed' : 'low'}</b> ({Math.round(agreement.avg * 100)}% shared
-                    wording)
+                    Agreement: <b className="text-zinc-200">{agreement.avg >= 0.45 ? 'high' : agreement.avg >= 0.2 ? 'mixed' : 'low'}</b> (
+                    {Math.round(agreement.avg * 100)}% shared wording)
                   </span>
                   {agreement.odd && <span className="text-amber-300">· {slotsById[agreement.odd]?.name} stands out</span>}
                   <span className="ml-auto flex items-center gap-1">
-                    <select value={judge} onChange={(e) => setJudge(e.target.value)} className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-zinc-300" aria-label="Judge">
+                    <select
+                      value={judge}
+                      onChange={(e) => setJudge(e.target.value)}
+                      className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-zinc-300"
+                      aria-label="Judge"
+                    >
                       <option value="">Judge…</option>
                       {slots.map((s) => (
                         <option key={s.id} value={s.id}>
@@ -198,7 +210,10 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
                       <span className={`h-2 w-2 rounded-full ${DOT[s?.color] ?? 'bg-zinc-600'}`} />
                       <span className="font-medium">{s?.name ?? 'Deleted account'}</span>
                       {agreement?.per[t.slotId] != null && (
-                        <span className={`ml-auto text-[11px] ${agreement.odd === t.slotId ? 'text-amber-300' : 'text-zinc-500'}`} title="How much this reply shares wording with the others">
+                        <span
+                          className={`ml-auto text-[11px] ${agreement.odd === t.slotId ? 'text-amber-300' : 'text-zinc-500'}`}
+                          title="How much this reply shares wording with the others"
+                        >
                           {Math.round(agreement.per[t.slotId] * 100)}% alike
                         </span>
                       )}
@@ -228,7 +243,11 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
                           </button>
                           <button
                             className={btn.ghost}
-                            onClick={run(() => api.shared.saveText({ name: `${s?.name ?? 'reply'}-reply`, text: t.reply, source: s?.name ?? '' }).then(() => setCopied(`shelf-${t.slotId}`)))}
+                            onClick={run(() =>
+                              api.shared
+                                .saveText({ name: `${s?.name ?? 'reply'}-reply`, text: t.reply, source: s?.name ?? '' })
+                                .then(() => setCopied(`shelf-${t.slotId}`)),
+                            )}
                             title="Save as a file on the shared shelf (Brief tab), to send to other agents"
                           >
                             {copied === `shelf-${t.slotId}` ? 'On the shelf' : 'Save to shelf'}

@@ -11,7 +11,8 @@ const crypto = require('node:crypto');
 const PORT = 3939;
 const MAX_JSON = 1024 * 1024;
 const MAX_UPLOAD = 25 * 1024 * 1024;
-const UPLOAD_TYPES = /^(image\/(png|jpe?g|gif|webp|heic|heif)|application\/pdf|text\/(plain|markdown|csv)|application\/json|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)|audio\/(mpeg|mp4|x-m4a|wav))$/;
+const UPLOAD_TYPES =
+  /^(image\/(png|jpe?g|gif|webp|heic|heif)|application\/pdf|text\/(plain|markdown|csv)|application\/json|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)|audio\/(mpeg|mp4|x-m4a|wav))$/;
 const UPLOAD_EXT = /\.(png|jpe?g|gif|webp|heic|heif|pdf|txt|md|csv|json|docx|xlsx|pptx|mp3|m4a|wav)$/i;
 
 // Tailscale gives each machine an address in 100.64.0.0/10. Found fresh every time (never hardcoded):
@@ -94,7 +95,10 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
 
   // Only answer requests addressed to this machine (defends against DNS rebinding).
   function hostAllowed(req) {
-    const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+    const host = String(req.headers.host || '')
+      .toLowerCase()
+      .replace(/:\d+$/, '')
+      .replace(/^\[|\]$/g, '');
     return host === boundIp || host.endsWith('.ts.net') || host === os.hostname().toLowerCase();
   }
 
@@ -182,8 +186,14 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     if (req.method === 'GET' && p === '/api/replies') return send(res, 200, await handlers.replies());
 
     if (req.method === 'POST' && p === '/api/attachments') {
-      const name = decodeURIComponent(String(req.headers['x-filename'] || 'file')).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 120) || 'file';
-      const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      const name =
+        decodeURIComponent(String(req.headers['x-filename'] || 'file'))
+          .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+          .slice(0, 120) || 'file';
+      const type = String(req.headers['content-type'] || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
       if (!UPLOAD_TYPES.test(type) && !UPLOAD_EXT.test(name)) return send(res, 415, { error: 'That file type isn’t allowed from the phone' });
       if (Number(req.headers['content-length'] || 0) > MAX_UPLOAD) return send(res, 413, { error: 'Files from the phone can be up to 25 MB' });
       const bytes = await readBody(req, MAX_UPLOAD);
@@ -204,7 +214,11 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       if (files.some((f) => !f)) return send(res, 400, { error: 'Unknown attachment; upload it again' });
       const result = await once(req, device.id, async () => {
         const r = await handlers.broadcast({ targets, text: String(body.text ?? ''), files: files.map((f) => f.path) });
-        log(device, 'broadcast', `to ${r.targetNames.join(', ')}${files.length ? ` with ${files.length} file(s)` : ''}: ${String(body.text ?? '').slice(0, 80)}`);
+        log(
+          device,
+          'broadcast',
+          `to ${r.targetNames.join(', ')}${files.length ? ` with ${files.length} file(s)` : ''}: ${String(body.text ?? '').slice(0, 80)}`,
+        );
         return r;
       });
       return send(res, 200, result);
@@ -214,7 +228,8 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       return b ? send(res, 200, b) : send(res, 404, { error: 'Not found' });
     }
 
-    if (req.method === 'GET' && p === '/api/broadcasts') return send(res, 200, await handlers.listBroadcasts(Math.min(50, Number(url.searchParams.get('limit')) || 20)));
+    if (req.method === 'GET' && p === '/api/broadcasts')
+      return send(res, 200, await handlers.listBroadcasts(Math.min(50, Number(url.searchParams.get('limit')) || 20)));
     if (req.method === 'POST' && (m = p.match(/^\/api\/broadcasts\/(\d+)\/reread$/))) {
       const { slotId } = await readJson(req);
       const r = await handlers.reread(Number(m[1]), String(slotId ?? ''));

@@ -1,5 +1,10 @@
 // Same rules as electron/text.cjs, for the Replies view.
-const words = (t) => new Set(String(t ?? '').toLowerCase().match(/[\p{L}\p{N}']{3,}/gu) ?? []);
+const words = (t) =>
+  new Set(
+    String(t ?? '')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}']{3,}/gu) ?? [],
+  );
 export function similarity(a, b) {
   const A = words(a);
   const B = words(b);

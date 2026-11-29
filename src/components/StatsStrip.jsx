@@ -55,9 +55,7 @@ export default function StatsStrip({ slots, stats, now, selected, onSelect }) {
                     </span>
                   </td>
                   <td className="px-4 py-2 text-right tabular-nums">{c.prompt_sent ?? 0}</td>
-                  <td className={`px-4 py-2 text-right tabular-nums ${c.prompt_failed ? 'text-rose-300' : 'text-zinc-500'}`}>
-                    {c.prompt_failed ?? 0}
-                  </td>
+                  <td className={`px-4 py-2 text-right tabular-nums ${c.prompt_failed ? 'text-rose-300' : 'text-zinc-500'}`}>{c.prompt_failed ?? 0}</td>
                   <td className="px-4 py-2 text-zinc-400">
                     {s.signedIn ? 'Signed in' : 'Signed out'}
                     {s.vpnEnabled && ' · VPN'}

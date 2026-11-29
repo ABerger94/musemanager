@@ -25,7 +25,7 @@ function createUpdater({ db, onState }) {
       updater.on('download-progress', (p) => set({ status: 'downloading', version: state.version, percent: Math.round(p.percent) }));
       updater.on('update-downloaded', (i) => set({ status: 'ready', version: i.version }));
       updater.on('error', (e) => set({ status: 'error', error: String(e?.message || e).split('\n')[0] }));
-    } catch (e) {
+    } catch {
       updater = null;
     }
   }

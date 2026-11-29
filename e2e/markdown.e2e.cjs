@@ -60,7 +60,9 @@ test('replies are captured as Markdown, with reply markers and through the fallb
   const page = await browser.newPage();
   try {
     // 1. A page that marks its replies
-    await page.setContent(`<body><div data-message-author-role="user">Make a plan</div><div data-message-author-role="assistant">${REPLY_HTML}</div><textarea></textarea></body>`);
+    await page.setContent(
+      `<body><div data-message-author-role="user">Make a plan</div><div data-message-author-role="assistant">${REPLY_HTML}</div><textarea></textarea></body>`,
+    );
     let r = await page.evaluate(probeScript({ prompt: 'Make a plan' }));
     assert.equal(r.method, 'auto');
     assert.equal(r.reply, EXPECTED);
@@ -99,13 +101,25 @@ test('a relay keeps the numbered list when one agent hands its reply to the next
     await win.click('button:text-is("Panes")');
     await waitFor(async () => (await state(win)).slots.filter((s) => s.signedIn).length === 2, { message: 'signed in' });
     const runId = await win.evaluate(
-      ([m, b]) => window.muse.runs.start({ flow: { name: 'Relay', steps: [{ type: 'ask', agents: [m], prompt: 'Plan it' }, { type: 'ask', agents: [b], prompt: 'Review:\n{{previous}}' }] } }),
+      ([m, b]) =>
+        window.muse.runs.start({
+          flow: {
+            name: 'Relay',
+            steps: [
+              { type: 'ask', agents: [m], prompt: 'Plan it' },
+              { type: 'ask', agents: [b], prompt: 'Review:\n{{previous}}' },
+            ],
+          },
+        }),
       [id.Milk, id.Boo],
     );
-    const run = await waitFor(async () => {
-      const r = await win.evaluate((i) => window.muse.runs.get(i), runId);
-      return r.status === 'done' && r;
-    }, { timeout: 60000, message: 'relay done' });
+    const run = await waitFor(
+      async () => {
+        const r = await win.evaluate((i) => window.muse.runs.get(i), runId);
+        return r.status === 'done' && r;
+      },
+      { timeout: 60000, message: 'relay done' },
+    );
     const toBoo = run.events.find((e) => e.kind === 'sent' && e.slotId === id.Boo).text;
     assert.equal(toBoo, 'Review:\nAnswer #1 to "Plan it"\n\n1. First **step**\n2. Second step');
   } finally {

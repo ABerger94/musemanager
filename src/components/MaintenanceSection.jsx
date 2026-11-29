@@ -75,8 +75,8 @@ export default function MaintenanceSection({ api, autoUpdate, onAutoUpdate }) {
         <summary className="cursor-pointer text-sm text-zinc-300">Backup &amp; restore</summary>
         <div className="mt-3 space-y-2">
           <p className="text-xs text-zinc-500">
-            Saves your accounts, teams, notes, templates, settings and broadcast history to a file. Sign-ins, the app PIN and proxy passwords are never included, so
-            on a new computer you sign in to each account once.
+            Saves your accounts, teams, notes, templates, settings and broadcast history to a file. Sign-ins, the app PIN and proxy passwords are never
+            included, so on a new computer you sign in to each account once.
           </p>
           <div className="flex gap-2">
             <button type="button" className={btn.outline} onClick={run(() => api.backup.exportFile())}>

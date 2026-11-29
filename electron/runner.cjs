@@ -31,7 +31,8 @@ const STEP_DEFAULTS = {
     maxRounds: 3,
   },
   split: {
-    planPrompt: 'Break this task into {{count}} independent parts that different people could do at the same time. Reply with a numbered list, one part per line.\n\n{{input}}',
+    planPrompt:
+      'Break this task into {{count}} independent parts that different people could do at the same time. Reply with a numbered list, one part per line.\n\n{{input}}',
     helperPrompt: '{{part}}\n\n(This is one part of a bigger task: {{input}})',
     combinePrompt: 'Combine these results into one finished piece for the task "{{input}}":\n\n{{parts}}',
   },
@@ -45,11 +46,23 @@ const STEP_DEFAULTS = {
 
 class Stopped extends Error {}
 
-function createRunner({ db, deliver, waitForReply, isBusy = () => false, briefText = () => '', onChange = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+function createRunner({
+  db,
+  deliver,
+  waitForReply,
+  isBusy = () => false,
+  briefText = () => '',
+  onChange = () => {},
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+}) {
   const active = new Map(); // runId -> state
 
   const slotName = (id) => db.getSlot(id)?.name ?? 'Deleted account';
-  const teamNames = (id) => db.listTeams().filter((t) => t.slotIds.includes(id)).map((t) => t.name);
+  const teamNames = (id) =>
+    db
+      .listTeams()
+      .filter((t) => t.slotIds.includes(id))
+      .map((t) => t.name);
 
   function start(flow, { input = '', files = [], origin = 'manual', meta = {} } = {}) {
     const steps = Array.isArray(flow?.steps) ? flow.steps : [];
@@ -161,7 +174,7 @@ function createRunner({ db, deliver, waitForReply, isBusy = () => false, briefTe
     const broadcastId = db.createBroadcast(text, st.files, st.runId);
     db.setTarget(broadcastId, slotId, { sentPrompt: '', status: 'pending' });
     const r = await deliver(slotId, text, { files: st.files, broadcastId, meta: st.meta });
-    db.addRunEvent(st.runId, r.status === 'failed' ? 'failed' : 'sent', slotId, r.status === 'failed' ? r.error : r.sentText ?? text);
+    db.addRunEvent(st.runId, r.status === 'failed' ? 'failed' : 'sent', slotId, r.status === 'failed' ? r.error : (r.sentText ?? text));
     onChange();
     if (r.status === 'failed') throw new Error(`${slotName(slotId)}: ${r.error}`);
     return true;
@@ -211,7 +224,10 @@ function createRunner({ db, deliver, waitForReply, isBusy = () => false, briefTe
   async function stepAsk(st, step) {
     const agents = (step.agents ?? []).filter(Boolean);
     if (!agents.length) throw new Error('A step has no agent picked');
-    const out = await askMany(st, agents.map((slotId) => ({ slotId, template: step.prompt || '{{previous}}' })));
+    const out = await askMany(
+      st,
+      agents.map((slotId) => ({ slotId, template: step.prompt || '{{previous}}' })),
+    );
     st.vars.replies = labelled(out);
     st.vars.previous = out.length === 1 ? out[0].text : st.vars.replies;
   }

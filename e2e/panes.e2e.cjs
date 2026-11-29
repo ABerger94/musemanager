@@ -4,8 +4,7 @@ const { createFakeMuse } = require('./fake-muse.cjs');
 const { launchApp, slotIds, state, waitFor } = require('./helpers.cjs');
 
 const slot = async (win, name) => (await state(win)).slots.find((s) => s.name === name);
-const docked = (app) =>
-  app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.length); // docked Muse views (the dashboard is not a child view)
+const docked = (app) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].contentView.children.length); // docked Muse views (the dashboard is not a child view)
 
 test('9-pane layout, full-size focus, idle sleep and wake-on-broadcast', async () => {
   const muse = await createFakeMuse(4651);

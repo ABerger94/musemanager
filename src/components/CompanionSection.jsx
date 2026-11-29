@@ -73,8 +73,8 @@ export default function CompanionSection({ api }) {
       </summary>
       <div className="mt-3 space-y-3 text-sm">
         <p className="text-xs text-zinc-500">
-          Use your phone as a remote: send broadcasts, read replies, run, stop and approve flows. The phone talks to this computer over Tailscale only; your Muse
-          sign-ins never leave here.
+          Use your phone as a remote: send broadcasts, read replies, run, stop and approve flows. The phone talks to this computer over Tailscale only; your
+          Muse sign-ins never leave here.
         </p>
         <label className="flex items-center gap-2 text-zinc-200">
           <input
@@ -95,7 +95,9 @@ export default function CompanionSection({ api }) {
                 Listening on <code className="text-zinc-200">{st.status.url}</code> (Tailscale only)
               </span>
             )}
-            {st.status.state === 'no-tailscale' && <span className="text-amber-300">Tailscale isn’t running on this computer. The companion starts by itself when it is.</span>}
+            {st.status.state === 'no-tailscale' && (
+              <span className="text-amber-300">Tailscale isn’t running on this computer. The companion starts by itself when it is.</span>
+            )}
             {st.status.state === 'error' && <span className="text-rose-300">{st.status.error}</span>}
           </p>
         )}
@@ -112,8 +114,9 @@ export default function CompanionSection({ api }) {
               <span>
                 Use HTTPS (Tailscale certificate)
                 <span className="block text-xs text-zinc-500">
-                  Removes Safari’s “Not Secure”, lets the page open on the phone even when the laptop can’t be reached, and is needed for phone notifications. Needs
-                  HTTPS Certificates turned on in the Tailscale admin console (DNS page). Phones paired before switching need pairing again from the new address.
+                  Removes Safari’s “Not Secure”, lets the page open on the phone even when the laptop can’t be reached, and is needed for phone notifications.
+                  Needs HTTPS Certificates turned on in the Tailscale admin console (DNS page). Phones paired before switching need pairing again from the new
+                  address.
                 </span>
               </span>
             </label>
@@ -129,15 +132,25 @@ export default function CompanionSection({ api }) {
               </p>
             )}
             <label className="flex items-start gap-2 text-zinc-200">
-              <input type="checkbox" checked={st.pushPreview} aria-label="Reply text in notifications" onChange={act(() => api.companion.setPreview(!st.pushPreview))} className="mt-0.5 accent-violet-500" />
+              <input
+                type="checkbox"
+                checked={st.pushPreview}
+                aria-label="Reply text in notifications"
+                onChange={act(() => api.companion.setPreview(!st.pushPreview))}
+                className="mt-0.5 accent-violet-500"
+              />
               <span>
                 Show reply text in phone notifications
-                <span className="block text-xs text-zinc-500">Off: notifications only say who replied. Either way they are encrypted end to end; the push service can’t read them.</span>
+                <span className="block text-xs text-zinc-500">
+                  Off: notifications only say who replied. Either way they are encrypted end to end; the push service can’t read them.
+                </span>
               </span>
             </label>
           </div>
         )}
-        {!st.enabled && st.devices.length > 0 && <p className="text-xs text-zinc-500">Turning it off revoked every paired phone; turn it on and pair again to use one.</p>}
+        {!st.enabled && st.devices.length > 0 && (
+          <p className="text-xs text-zinc-500">Turning it off revoked every paired phone; turn it on and pair again to use one.</p>
+        )}
 
         {st.enabled && st.status.state === 'listening' && (
           <div className="rounded-md border border-zinc-800 p-3">

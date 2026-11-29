@@ -17,7 +17,27 @@ const PUSH_PORT = 4739;
 
 // A stand-in for the Tailscale CLI: reports a MagicDNS name and hands out a (self-signed) certificate.
 function fakeTailscale(dir) {
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '90', '-subj', `/CN=${HOST}`, '-addext', `subjectAltName=DNS:${HOST}`, '-keyout', path.join(dir, 'k.pem'), '-out', path.join(dir, 'c.pem')], { stdio: 'ignore' });
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-days',
+      '90',
+      '-subj',
+      `/CN=${HOST}`,
+      '-addext',
+      `subjectAltName=DNS:${HOST}`,
+      '-keyout',
+      path.join(dir, 'k.pem'),
+      '-out',
+      path.join(dir, 'c.pem'),
+    ],
+    { stdio: 'ignore' },
+  );
   const cli = path.join(dir, 'tailscale');
   fs.writeFileSync(
     cli,
@@ -50,7 +70,13 @@ function fakePushService() {
 const req = (method, p, { token, json, tls } = {}) =>
   new Promise((resolve) => {
     const body = json ? JSON.stringify(json) : null;
-    const opts = { method, host: '127.0.0.1', port: 3939, path: p, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) } };
+    const opts = {
+      method,
+      host: '127.0.0.1',
+      port: 3939,
+      path: p,
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    };
     const lib = tls ? https : http;
     if (tls) Object.assign(opts, { servername: HOST, ca: tls, headers: { ...opts.headers, Host: `${HOST}:3939` } });
     const r = lib.request(opts, (res) => {
@@ -118,8 +144,20 @@ test('phone companion, round 2: HTTPS via Tailscale cert, push notifications, of
     ua.generateKeys();
     const keys = { publicKey: ua.getPublicKey('base64url'), privateKey: ua.getPrivateKey('base64url'), auth: crypto.randomBytes(16).toString('base64url') };
     const endpoint = `http://127.0.0.1:${PUSH_PORT}/push/abc`;
-    assert.equal((await req('POST', '/api/push/subscribe', { token, json: { subscription: { endpoint: 'https://evil.example/x', keys: { p256dh: keys.publicKey, auth: keys.auth } } } })).status, 400, 'only real push services');
-    const sub = await req('POST', '/api/push/subscribe', { token, json: { subscription: { endpoint, keys: { p256dh: keys.publicKey, auth: keys.auth } }, prefs: { signouts: false } } });
+    assert.equal(
+      (
+        await req('POST', '/api/push/subscribe', {
+          token,
+          json: { subscription: { endpoint: 'https://evil.example/x', keys: { p256dh: keys.publicKey, auth: keys.auth } } },
+        })
+      ).status,
+      400,
+      'only real push services',
+    );
+    const sub = await req('POST', '/api/push/subscribe', {
+      token,
+      json: { subscription: { endpoint, keys: { p256dh: keys.publicKey, auth: keys.auth } }, prefs: { signouts: false } },
+    });
     assert.deepEqual(sub.body.prefs, { replies: true, approvals: true, flows: true, signouts: false });
     const vapidPublic = (await req('GET', '/api/push/key', { token })).body.publicKey;
     const opened = (n) => {
@@ -128,8 +166,14 @@ test('phone companion, round 2: HTTPS via Tailscale cert, push notifications, of
       assert.equal(k, vapidPublic);
       const [hd, cl, sig] = t.split('.');
       const pub = Buffer.from(k, 'base64url');
-      const key = crypto.createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: pub.subarray(1, 33).toString('base64url'), y: pub.subarray(33).toString('base64url') }, format: 'jwk' });
-      assert.ok(crypto.verify('sha256', Buffer.from(`${hd}.${cl}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url')), 'VAPID signature verifies');
+      const key = crypto.createPublicKey({
+        key: { kty: 'EC', crv: 'P-256', x: pub.subarray(1, 33).toString('base64url'), y: pub.subarray(33).toString('base64url') },
+        format: 'jwk',
+      });
+      assert.ok(
+        crypto.verify('sha256', Buffer.from(`${hd}.${cl}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(sig, 'base64url')),
+        'VAPID signature verifies',
+      );
       assert.equal(JSON.parse(Buffer.from(cl, 'base64url')).aud, `http://127.0.0.1:${PUSH_PORT}`);
       assert.equal(p.headers['content-encoding'], 'aes128gcm');
       return { ...JSON.parse(webpush.decrypt(p.body, keys)), urgency: p.headers.urgency };
@@ -148,7 +192,10 @@ test('phone companion, round 2: HTTPS via Tailscale cert, push notifications, of
     assert.equal(n1.url, '/#tab=replies');
 
     // A flow waiting for approval -> urgent notification; its end -> another
-    const flow = await win.evaluate((m) => window.muse.flows.save({ name: 'Pocket flow', steps: [{ type: 'ask', agents: [m], prompt: 'hi {{input}}' }], options: { approval: 'each' } }), id.Milk);
+    const flow = await win.evaluate(
+      (m) => window.muse.flows.save({ name: 'Pocket flow', steps: [{ type: 'ask', agents: [m], prompt: 'hi {{input}}' }], options: { approval: 'each' } }),
+      id.Milk,
+    );
     const runId = await win.evaluate((f) => window.muse.runs.start({ flowId: f, input: 'there' }), flow.id);
     await waitFor(() => pushSvc.got.length >= 3, { message: 'approval notification' });
     const n2 = opened(2);
@@ -175,7 +222,9 @@ test('phone companion, round 2: HTTPS via Tailscale cert, push notifications, of
     await page.click('[data-testid="strip"] button:has-text("Boo")');
     await page.waitForSelector('.sheet >> text=Send only to Boo');
     await page.click('text=Send only to Boo');
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-testid="targets"] [aria-pressed="true"]')].map((b) => b.textContent)), ['Boo']);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-testid="targets"] [aria-pressed="true"]')].map((b) => b.textContent)), [
+      'Boo',
+    ]);
 
     // History + comparison, then forward Milk's reply to Boo, and use it as a prompt
     await page.click('nav.tabs >> text=Replies');
@@ -185,7 +234,9 @@ test('phone companion, round 2: HTTPS via Tailscale cert, push notifications, of
     await page.click('[data-testid="compare"] [data-slot="Milk"] >> text=Forward…');
     await page.click('.sheet button:has-text("Boo")');
     await page.click('.sheet >> text=Forward to 1');
-    await waitFor(() => muse.inboxes().some((m) => m.some((x) => x.startsWith('From Milk:\n\nAnswer #1 to "Ping from the laptop"'))), { message: 'forwarded to Boo' });
+    await waitFor(() => muse.inboxes().some((m) => m.some((x) => x.startsWith('From Milk:\n\nAnswer #1 to "Ping from the laptop"'))), {
+      message: 'forwarded to Boo',
+    });
     await page.click('[data-testid="compare"] [data-slot="Milk"] >> text=Use as prompt');
     assert.match(await page.inputValue('[aria-label="Message"]'), /^Answer #1 to "Ping from the laptop"/);
 

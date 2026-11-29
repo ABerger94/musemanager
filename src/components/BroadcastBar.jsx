@@ -16,7 +16,8 @@ const RESULT_STYLE = {
 const linkBtn = 'rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800';
 
 const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
-const fileIcon = (t = '') => (t.startsWith('image/') ? '🖼' : t.startsWith('audio/') ? '🎵' : t.startsWith('video/') ? '🎬' : t === 'application/pdf' ? '📕' : '📄');
+const fileIcon = (t = '') =>
+  t.startsWith('image/') ? '🖼' : t.startsWith('audio/') ? '🎵' : t.startsWith('video/') ? '🎬' : t === 'application/pdf' ? '📕' : '📄';
 
 // composer / setComposer: the message and attachments live in the app (not here), so they survive
 // switching tabs, and "Attach" / "Use as prompt" elsewhere add to them exactly once.
@@ -183,7 +184,12 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
         })}
         <span className="ml-auto flex flex-wrap gap-1">
           {teams.map((t) => (
-            <button key={t.id} className={`flex items-center gap-1.5 ${linkBtn}`} title={`Select everyone on ${t.name}`} onClick={() => pick(new Set(t.slotIds))}>
+            <button
+              key={t.id}
+              className={`flex items-center gap-1.5 ${linkBtn}`}
+              title={`Select everyone on ${t.name}`}
+              onClick={() => pick(new Set(t.slotIds))}
+            >
               <span className={`h-2 w-2 rounded-sm ${DOT[t.color]}`} />
               {t.name}
             </button>
@@ -313,16 +319,14 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
             )}
           </div>
         </div>
-        <button
-          className={`${btn.primary} mb-7 h-12 px-5`}
-          onClick={() => send()}
-          disabled={busy || (!prompt.trim() && !files.length) || !chosen.length}
-        >
+        <button className={`${btn.primary} mb-7 h-12 px-5`} onClick={() => send()} disabled={busy || (!prompt.trim() && !files.length) || !chosen.length}>
           {busy ? 'Sending…' : `Send to ${chosen.length}`}
-          {!busy && files.length > 0 && <span className="ml-1 inline-flex items-center gap-0.5 opacity-80">
+          {!busy && files.length > 0 && (
+            <span className="ml-1 inline-flex items-center gap-0.5 opacity-80">
               · <Clip />
               {files.length}
-            </span>}
+            </span>
+          )}
         </button>
       </div>
 

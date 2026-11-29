@@ -50,8 +50,15 @@ test('replies are not lost: late replies, thinking pauses, decorated prompts, po
     await win.evaluate((c) => window.muse.profile.open(c), id.Cereal);
     await waitFor(async () => (await state(win)).slots.find((s) => s.name === 'Cereal').signedIn, { message: 'Cereal window signed in' });
     await win.waitForTimeout(5000); // let the monitor take its first look at the new window
-    await pageEval(app, muse.url, `box.value = 'typed in the window'; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); true`);
-    await waitFor(async () => (await state(win)).slots.find((s) => s.name === 'Cereal').status.lastReply.includes('typed in the window'), { timeout: 30000, message: 'reply in pop-out window noticed' });
+    await pageEval(
+      app,
+      muse.url,
+      `box.value = 'typed in the window'; box.dispatchEvent(new Event('input')); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); true`,
+    );
+    await waitFor(async () => (await state(win)).slots.find((s) => s.name === 'Cereal').status.lastReply.includes('typed in the window'), {
+      timeout: 30000,
+      message: 'reply in pop-out window noticed',
+    });
 
     // Check capture: shows what it sees and suggests a selector that can be applied in one click
     await win.locator('[aria-label="Check capture"]').nth(2).click(); // Aeva
@@ -64,7 +71,9 @@ test('replies are not lost: late replies, thinking pauses, decorated prompts, po
     assert.equal(before, undefined);
     await win.locator('[data-testid="capture-check"] li:has-text("Answer #1") button:text-is("Use")').first().click();
     await waitFor(async () => !!(await state(win)).slots.find((s) => s.name === 'Aeva').selectors.reply, { message: 'selector applied' });
-    await waitFor(async () => /Reply: found via your reply selector/.test(await win.locator('[data-testid="capture-check"]').innerText()), { message: 'rechecked with selector' });
+    await waitFor(async () => /Reply: found via your reply selector/.test(await win.locator('[data-testid="capture-check"]').innerText()), {
+      message: 'rechecked with selector',
+    });
   } finally {
     await app.close();
     muse.close();

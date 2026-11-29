@@ -1,6 +1,6 @@
 {
   "name": "musemanager",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "description": "Local dashboard that runs several Muse accounts side by side, each in its own isolated browser profile.",
   "main": "electron/main.cjs",
   "scripts": {
@@ -12,7 +12,10 @@
     "dist:win": "vite build && electron-builder --win --publish never",
     "dist:mac": "vite build && electron-builder --mac --publish never",
     "dist:linux": "vite build && electron-builder --linux --publish never",
-    "e2e": "vite build && node --test --test-concurrency=1 \"e2e/**/*.e2e.cjs\""
+    "e2e": "vite build && node --test --test-concurrency=1 \"e2e/**/*.e2e.cjs\"",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "repository": {
     "type": "git",
@@ -25,13 +28,20 @@
   },
   "homepage": "https://github.com/ABerger94/musemanager#readme",
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-react": "^6.3.0",
     "concurrently": "^10.0.7",
     "cross-env": "^10.1.0",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^9.1.2",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^15.15.0",
     "playwright": "^1.63.0",
+    "prettier": "^3.10.1",
     "qrcode-generator": "^1.4.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

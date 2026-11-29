@@ -77,7 +77,10 @@ function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
       // ...and the pages' own scripts see the same (identity-preload.cjs runs first in every frame)
       ses.registerPreloadScript({ type: 'frame', id: 'mm-identity', filePath: path.join(__dirname, 'identity-preload.cjs') });
       slotBySession.set(ses, slotId);
-      readyBySlot.set(slotId, Promise.resolve(onSession?.(slotId, ses)).catch((e) => console.error('network setup failed', e)));
+      readyBySlot.set(
+        slotId,
+        Promise.resolve(onSession?.(slotId, ses)).catch((e) => console.error('network setup failed', e)),
+      );
     }
     return ses;
   }
@@ -289,7 +292,27 @@ function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
 
   const openIds = () => [...windows.entries()].filter(([, w]) => !w.isDestroyed()).map(([id]) => id);
 
-  return { identityChanged, windowContents, open, close, clear, ready, reloadWindow, setLocked, sessionFor, slotForSession, refreshStatus, refreshAll, openIds, partitionFor, webPreferencesFor, wireContents, urlFor, touch, NO_URL };
+  return {
+    identityChanged,
+    windowContents,
+    open,
+    close,
+    clear,
+    ready,
+    reloadWindow,
+    setLocked,
+    sessionFor,
+    slotForSession,
+    refreshStatus,
+    refreshAll,
+    openIds,
+    partitionFor,
+    webPreferencesFor,
+    wireContents,
+    urlFor,
+    touch,
+    NO_URL,
+  };
 }
 
 module.exports = { createProfiles, partitionFor, cleanUserAgent };

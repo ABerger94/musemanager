@@ -127,4 +127,16 @@ function chromeHeaders(headers, profile) {
 
 const MODES = ['auto', 'firefox', 'chrome', 'google-chrome'];
 
-module.exports = { isGoogleAuthHost, isGoogleHost, firefoxVersion, firefoxProfile, chromeProfile, secChUa, identityFor, actsAsFirefox, firefoxHeaders, chromeHeaders, MODES };
+module.exports = {
+  isGoogleAuthHost,
+  isGoogleHost,
+  firefoxVersion,
+  firefoxProfile,
+  chromeProfile,
+  secChUa,
+  identityFor,
+  actsAsFirefox,
+  firefoxHeaders,
+  chromeHeaders,
+  MODES,
+};

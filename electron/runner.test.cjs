@@ -19,7 +19,14 @@ function setup(agents, opts = {}) {
     return { status: 'sent', sentText: text };
   };
   let changes = 0;
-  const runner = createRunner({ db, deliver, waitForReply: (id) => pending[id], briefText: () => 'BRIEF', onChange: () => changes++, sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))) });
+  const runner = createRunner({
+    db,
+    deliver,
+    waitForReply: (id) => pending[id],
+    briefText: () => 'BRIEF',
+    onChange: () => changes++,
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 5))),
+  });
   const finished = (runId) =>
     new Promise((resolve) => {
       const t = setInterval(() => {
@@ -63,7 +70,16 @@ test('relay chain passes each reply to the next agent', async () => {
 
 test('fan-out then judge sees everyone, labelled', async () => {
   const { ids, sent, runner, finished } = setup({ Milk: () => 'A', Boo: () => 'B', Aeva: (p) => `judged ${p.length}`, Cereal: () => 'C' });
-  const runId = runner.start({ name: 'Judge', steps: [{ type: 'ask', agents: [ids.Milk, ids.Boo, ids.Cereal], prompt: '{{input}}' }, { type: 'ask', agents: [ids.Aeva], prompt: 'Pick the best:\n{{replies}}' }] }, { input: 'q' });
+  const runId = runner.start(
+    {
+      name: 'Judge',
+      steps: [
+        { type: 'ask', agents: [ids.Milk, ids.Boo, ids.Cereal], prompt: '{{input}}' },
+        { type: 'ask', agents: [ids.Aeva], prompt: 'Pick the best:\n{{replies}}' },
+      ],
+    },
+    { input: 'q' },
+  );
   assert.equal((await finished(runId)).status, 'done');
   assert.equal(sent[3][1], 'Pick the best:\n### Milk\nA\n\n### Boo\nB\n\n### Cereal\nC');
 });
@@ -76,7 +92,10 @@ test('critique loop stops when the critic approves', async () => {
   const runId = runner.start({ name: 'Loop', steps: [{ type: 'loop', writer: ids.Milk, critic: ids.Boo, maxRounds: 5 }] }, { input: 'Write a tagline' });
   const r = await finished(runId);
   assert.equal(r.status, 'done');
-  assert.deepEqual(sent.map((s) => s[0]), ['Milk', 'Boo', 'Milk', 'Boo']);
+  assert.deepEqual(
+    sent.map((s) => s[0]),
+    ['Milk', 'Boo', 'Milk', 'Boo'],
+  );
   assert.match(sent[2][1], /Tighten the intro\./);
   assert.ok(r.events.some((e) => e.kind === 'note' && /Approved after 2 rounds/.test(e.text)));
 });
@@ -91,23 +110,37 @@ test('critique loop gives up after max rounds; the word inside a sentence is not
 
 test('lead splits, helpers work in parallel, lead combines', async () => {
   const { ids, sent, runner, finished } = setup({
-    Milk: (p, n) => (n === 1 ? 'Plan:\n1. Research rivals\n2. Draft copy\n3. Pick images' : `combined[${p.includes('Research rivals') && p.includes('Pick images')}]`),
+    Milk: (p, n) =>
+      n === 1 ? 'Plan:\n1. Research rivals\n2. Draft copy\n3. Pick images' : `combined[${p.includes('Research rivals') && p.includes('Pick images')}]`,
     Boo: (p) => `done: ${p.split('\n')[0]}`,
     Aeva: (p) => `done: ${p.split('\n')[0]}`,
   });
   const runId = runner.start({ name: 'Split', steps: [{ type: 'split', lead: ids.Milk, helpers: [ids.Boo, ids.Aeva] }] }, { input: 'Launch page' });
   const r = await finished(runId);
   assert.equal(r.status, 'done');
-  assert.deepEqual(sent.map((s) => s[0]), ['Milk', 'Boo', 'Aeva', 'Boo', 'Milk']);
+  assert.deepEqual(
+    sent.map((s) => s[0]),
+    ['Milk', 'Boo', 'Aeva', 'Boo', 'Milk'],
+  );
   assert.match(sent[0][1], /into 2 independent parts/);
   assert.equal(r.events.filter((e) => e.kind === 'reply').at(-1).text, 'combined[true]');
 });
 
 test('round table takes turns and the moderator sums up', async () => {
-  const { ids, sent, runner, finished } = setup({ Milk: (p, n) => `M${n}`, Boo: (p, n) => `B${n}`, Aeva: (p) => `summary of ${(p.match(/###/g) || []).length} turns` });
-  const runId = runner.start({ name: 'RT', steps: [{ type: 'roundtable', agents: [ids.Milk, ids.Boo], rounds: 2, moderator: ids.Aeva }] }, { input: 'Pricing' });
+  const { ids, sent, runner, finished } = setup({
+    Milk: (p, n) => `M${n}`,
+    Boo: (p, n) => `B${n}`,
+    Aeva: (p) => `summary of ${(p.match(/###/g) || []).length} turns`,
+  });
+  const runId = runner.start(
+    { name: 'RT', steps: [{ type: 'roundtable', agents: [ids.Milk, ids.Boo], rounds: 2, moderator: ids.Aeva }] },
+    { input: 'Pricing' },
+  );
   const r = await finished(runId);
-  assert.deepEqual(sent.map((s) => s[0]), ['Milk', 'Boo', 'Milk', 'Boo', 'Aeva']);
+  assert.deepEqual(
+    sent.map((s) => s[0]),
+    ['Milk', 'Boo', 'Milk', 'Boo', 'Aeva'],
+  );
   assert.match(sent[0][1], /Others will respond after you/);
   assert.match(sent[3][1], /### Milk \(round 2\)\nM2/);
   assert.equal(r.events.filter((e) => e.kind === 'reply').at(-1).text, 'summary of 4 turns');
@@ -116,7 +149,12 @@ test('round table takes turns and the moderator sums up', async () => {
 test('guardrails: message cap, repetition, failures, approvals, stop', async () => {
   // cap
   let s = setup({ Milk: (p, n) => `v${n} ${'x'.repeat(n)}`, Boo: (p, n) => `c${n}` });
-  let r = await s.finished(s.runner.start({ name: 'Cap', steps: [{ type: 'loop', writer: s.ids.Milk, critic: s.ids.Boo, maxRounds: 10 }], options: { maxMessages: 3 } }, { input: 'x' }));
+  let r = await s.finished(
+    s.runner.start(
+      { name: 'Cap', steps: [{ type: 'loop', writer: s.ids.Milk, critic: s.ids.Boo, maxRounds: 10 }], options: { maxMessages: 3 } },
+      { input: 'x' },
+    ),
+  );
   assert.equal(r.status, 'stopped');
   assert.match(r.reason, /limit of 3 messages/);
   assert.equal(s.sent.length, 3);
@@ -136,7 +174,15 @@ test('guardrails: message cap, repetition, failures, approvals, stop', async () 
   // approvals: edit the first message, skip the second, stop at the third
   s = setup({ Milk: (p) => `got ${p}`, Boo: (p) => `got ${p}`, Aeva: (p) => `got ${p}` });
   const runId = s.runner.start(
-    { name: 'Approve', steps: [{ type: 'ask', agents: [s.ids.Milk], prompt: 'one' }, { type: 'ask', agents: [s.ids.Boo], prompt: 'two' }, { type: 'ask', agents: [s.ids.Aeva], prompt: 'three' }], options: { approval: 'each' } },
+    {
+      name: 'Approve',
+      steps: [
+        { type: 'ask', agents: [s.ids.Milk], prompt: 'one' },
+        { type: 'ask', agents: [s.ids.Boo], prompt: 'two' },
+        { type: 'ask', agents: [s.ids.Aeva], prompt: 'three' },
+      ],
+      options: { approval: 'each' },
+    },
     { input: '' },
   );
   const waitPending = async () => {

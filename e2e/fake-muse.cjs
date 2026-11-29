@@ -167,7 +167,10 @@ function createFakeMuse(port) {
         }
         // Lines starting "ECHO " in the prompt come back verbatim at the end of the reply,
         // so tests can make an agent "say" things (@mentions, BRIEF+:, APPROVED).
-        const echoed = msg.text.split('\n').filter((l) => l.startsWith('ECHO ')).map((l) => l.slice(5));
+        const echoed = msg.text
+          .split('\n')
+          .filter((l) => l.startsWith('ECHO '))
+          .map((l) => l.slice(5));
         const reply = `Answer #${chat.filter((m) => m.role === 'user').length + 1} to "${msg.text}"${msg.files.length ? ` with ${msg.files.length} file(s)` : ''}${echoed.length ? `\n${echoed.join('\n')}` : ''}`;
         chat.push({ role: 'user', text: msg.text, files: msg.files }, { role: 'assistant', text: reply });
         res.end(JSON.stringify({ reply }));
@@ -179,18 +182,35 @@ function createFakeMuse(port) {
     if (path === '/popup') return res.end(POPUP);
     if (path === '/voice') return res.end(VOICE.replace('PORT', port));
     const attach = { '/single': 'single', '/dynamic': 'dynamic', '/drop': 'drop' }[path] ?? 'input';
-    res.end(CHAT({ rich: path.startsWith('/ce'), plain: path.startsWith('/plain'), claudeish: path.startsWith('/claudeish'), rich2: path.startsWith('/richlist'), late: path.startsWith('/late'), pausey: path.startsWith('/pausey'), decorated: path.startsWith('/decorated'), attach }));
+    res.end(
+      CHAT({
+        rich: path.startsWith('/ce'),
+        plain: path.startsWith('/plain'),
+        claudeish: path.startsWith('/claudeish'),
+        rich2: path.startsWith('/richlist'),
+        late: path.startsWith('/late'),
+        pausey: path.startsWith('/pausey'),
+        decorated: path.startsWith('/decorated'),
+        attach,
+      }),
+    );
   });
   return new Promise((resolve) =>
     server.listen(port, () =>
       resolve({
         url: `http://localhost:${port}/`,
         // Messages each profile actually sent, by session
-        inboxes: () => Object.values(chats).map((c) => c.filter((m) => m.role === 'user').map((m) => m.text)).filter((m) => m.length),
+        inboxes: () =>
+          Object.values(chats)
+            .map((c) => c.filter((m) => m.role === 'user').map((m) => m.text))
+            .filter((m) => m.length),
         // Prompts received by the profile whose page shows this marker text (per-session lookup)
         sentTo: () => Object.values(chats).map((c) => c.filter((m) => m.role === 'user').map((m) => m.text)),
         // Every message each profile sent, with the files that came with it
-        messages: () => Object.values(chats).map((c) => c.filter((m) => m.role === 'user')).filter((m) => m.length),
+        messages: () =>
+          Object.values(chats)
+            .map((c) => c.filter((m) => m.role === 'user'))
+            .filter((m) => m.length),
         close: () => server.close(),
       }),
     ),
@@ -208,10 +228,13 @@ function createAuthProxy(port, targetPort) {
     }
     seen.requests++;
     const u = new URL(req.url);
-    const up = http.request({ host: '127.0.0.1', port: targetPort, path: u.pathname + u.search, method: req.method, headers: { ...req.headers, host: u.host } }, (r) => {
-      res.writeHead(r.statusCode, r.headers);
-      r.pipe(res);
-    });
+    const up = http.request(
+      { host: '127.0.0.1', port: targetPort, path: u.pathname + u.search, method: req.method, headers: { ...req.headers, host: u.host } },
+      (r) => {
+        res.writeHead(r.statusCode, r.headers);
+        r.pipe(res);
+      },
+    );
     req.pipe(up);
   });
   return new Promise((resolve) => server.listen(port, () => resolve({ seen, close: () => server.close() })));

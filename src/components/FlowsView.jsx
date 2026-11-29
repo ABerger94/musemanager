@@ -24,7 +24,12 @@ function StepEditor({ step, slots, onChange, onRemove, onMove, index, count }) {
     <div className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-3" data-testid="step">
       <div className="mb-2 flex items-center gap-2">
         <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[11px] text-zinc-400">{index + 1}</span>
-        <input className="min-w-0 flex-1 bg-transparent text-sm font-medium text-zinc-100 focus:outline-none" value={step.label ?? ''} placeholder={STEP_TYPES[step.type]} onChange={(e) => set({ label: e.target.value })} />
+        <input
+          className="min-w-0 flex-1 bg-transparent text-sm font-medium text-zinc-100 focus:outline-none"
+          value={step.label ?? ''}
+          placeholder={STEP_TYPES[step.type]}
+          onChange={(e) => set({ label: e.target.value })}
+        />
         <span className="text-xs text-zinc-500">{STEP_TYPES[step.type]}</span>
         <button className={small} disabled={index === 0} onClick={() => onMove(-1)} aria-label="Move up">
           ↑
@@ -62,9 +67,20 @@ function StepEditor({ step, slots, onChange, onRemove, onMove, index, count }) {
           </div>
           <div className="flex items-center gap-2 text-xs text-zinc-400">
             Up to
-            <input type="number" min={1} max={10} value={step.maxRounds ?? 3} onChange={(e) => set({ maxRounds: Number(e.target.value) })} className="w-14 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5" />
+            <input
+              type="number"
+              min={1}
+              max={10}
+              value={step.maxRounds ?? 3}
+              onChange={(e) => set({ maxRounds: Number(e.target.value) })}
+              className="w-14 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5"
+            />
             rounds, until the critic replies
-            <input value={step.stopWord ?? 'APPROVED'} onChange={(e) => set({ stopWord: e.target.value })} className="w-28 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5" />
+            <input
+              value={step.stopWord ?? 'APPROVED'}
+              onChange={(e) => set({ stopWord: e.target.value })}
+              className="w-28 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5"
+            />
           </div>
           <details>
             <summary className="cursor-pointer text-xs text-zinc-500">Prompts (optional)</summary>
@@ -118,7 +134,14 @@ function StepEditor({ step, slots, onChange, onRemove, onMove, index, count }) {
           </div>
           <div className="grid grid-cols-[auto_1fr] items-center gap-3">
             <div className="flex items-center gap-2 text-xs text-zinc-400">
-              <input type="number" min={1} max={6} value={step.rounds ?? 2} onChange={(e) => set({ rounds: Number(e.target.value) })} className="w-14 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5" />
+              <input
+                type="number"
+                min={1}
+                max={6}
+                value={step.rounds ?? 2}
+                onChange={(e) => set({ rounds: Number(e.target.value) })}
+                className="w-14 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5"
+              />
               rounds
             </div>
             <div>
@@ -159,7 +182,13 @@ function RunPanel({ api, runId, slots, active, version, onUseText, onSelectRun }
             <span
               data-testid="run-status"
               className={`rounded-full px-2 py-0.5 text-xs ${
-                { running: 'bg-sky-500/15 text-sky-300', waiting: 'bg-amber-500/15 text-amber-300', done: 'bg-emerald-500/15 text-emerald-300', stopped: 'bg-zinc-800 text-zinc-300', failed: 'bg-rose-500/15 text-rose-300' }[run.status]
+                {
+                  running: 'bg-sky-500/15 text-sky-300',
+                  waiting: 'bg-amber-500/15 text-amber-300',
+                  done: 'bg-emerald-500/15 text-emerald-300',
+                  stopped: 'bg-zinc-800 text-zinc-300',
+                  failed: 'bg-rose-500/15 text-rose-300',
+                }[run.status]
               }`}
             >
               {{ running: 'Running', waiting: 'Needs your OK', done: 'Done', stopped: 'Stopped', failed: 'Failed' }[run.status] ?? run.status}
@@ -172,7 +201,8 @@ function RunPanel({ api, runId, slots, active, version, onUseText, onSelectRun }
           </header>
           <p className="border-b border-zinc-800/60 px-3 py-1.5 text-xs text-zinc-500">
             {run.messages}
-            {live ? ` of ${live.maxMessages}` : ''} messages · {run.origin === 'manual' ? 'started by you' : `started by a ${run.origin}`} · {timeAgo(run.startedAt)}
+            {live ? ` of ${live.maxMessages}` : ''} messages · {run.origin === 'manual' ? 'started by you' : `started by a ${run.origin}`} ·{' '}
+            {timeAgo(run.startedAt)}
             {run.reason && <span className="block text-zinc-400">{run.reason}</span>}
           </p>
 
@@ -199,8 +229,18 @@ function RunPanel({ api, runId, slots, active, version, onUseText, onSelectRun }
           <ol className="space-y-1 px-3 py-2 text-sm" data-testid="timeline">
             {run.events.map((e) => {
               const s = byId[e.slotId];
-              if (e.kind === 'step') return <li key={e.id} className="pt-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">{e.text}</li>;
-              if (e.kind === 'started') return e.text ? <li key={e.id} className="text-xs text-zinc-500">Input: {e.text.slice(0, 200)}</li> : null;
+              if (e.kind === 'step')
+                return (
+                  <li key={e.id} className="pt-2 text-xs font-semibold uppercase tracking-wide text-zinc-500">
+                    {e.text}
+                  </li>
+                );
+              if (e.kind === 'started')
+                return e.text ? (
+                  <li key={e.id} className="text-xs text-zinc-500">
+                    Input: {e.text.slice(0, 200)}
+                  </li>
+                ) : null;
               if (e.kind === 'approval') return null;
               const who = s ? (
                 <span className="inline-flex items-center gap-1 font-medium">
@@ -208,8 +248,22 @@ function RunPanel({ api, runId, slots, active, version, onUseText, onSelectRun }
                   {s.name}
                 </span>
               ) : null;
-              const tone = { sent: 'text-zinc-400', reply: 'text-zinc-100', failed: 'text-rose-300', no_reply: 'text-amber-300', skipped: 'text-zinc-500', note: 'text-violet-300', done: 'text-emerald-300', stopped: 'text-zinc-300', failed_run: 'text-rose-300' }[e.kind] ?? 'text-zinc-400';
-              const label = { sent: '→', reply: '←', failed: 'failed:', no_reply: 'no reply', skipped: 'skipped', note: '', done: 'Done', stopped: 'Stopped', failed_: '' }[e.kind] ?? '';
+              const tone =
+                {
+                  sent: 'text-zinc-400',
+                  reply: 'text-zinc-100',
+                  failed: 'text-rose-300',
+                  no_reply: 'text-amber-300',
+                  skipped: 'text-zinc-500',
+                  note: 'text-violet-300',
+                  done: 'text-emerald-300',
+                  stopped: 'text-zinc-300',
+                  failed_run: 'text-rose-300',
+                }[e.kind] ?? 'text-zinc-400';
+              const label =
+                { sent: '→', reply: '←', failed: 'failed:', no_reply: 'no reply', skipped: 'skipped', note: '', done: 'Done', stopped: 'Stopped', failed_: '' }[
+                  e.kind
+                ] ?? '';
               return (
                 <li key={e.id} className={`rounded-md px-2 py-1 ${e.kind === 'reply' ? 'bg-zinc-800/40' : ''} ${tone}`} data-kind={e.kind}>
                   <div className="flex items-center gap-1.5 text-xs">
@@ -252,7 +306,10 @@ function RunPanel({ api, runId, slots, active, version, onUseText, onSelectRun }
         <ul className="max-h-64 overflow-y-auto" data-testid="runs">
           {runs.map((r) => (
             <li key={r.id}>
-              <button onClick={() => onSelectRun(r.id)} className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs ${r.id === run?.id ? 'bg-violet-500/10' : 'hover:bg-zinc-900'}`}>
+              <button
+                onClick={() => onSelectRun(r.id)}
+                className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs ${r.id === run?.id ? 'bg-violet-500/10' : 'hover:bg-zinc-900'}`}
+              >
                 <span className="min-w-0 flex-1 truncate text-zinc-200">{r.name}</span>
                 <span className="text-zinc-500">{r.status}</span>
                 <span className="text-zinc-600">{timeAgo(r.startedAt)}</span>
@@ -269,11 +326,22 @@ function RunPanel({ api, runId, slots, active, version, onUseText, onSelectRun }
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function Automations({ api, slots, flows, triggers }) {
-  const blank = { kind: 'on_reply', from: 'any', action: 'send', to: [], prompt: 'Here is the latest reply:\n\n{{input}}', time: '09:00', days: [1, 2, 3, 4, 5], input: '', approval: true, enabled: true };
+  const blank = {
+    kind: 'on_reply',
+    from: 'any',
+    action: 'send',
+    to: [],
+    prompt: 'Here is the latest reply:\n\n{{input}}',
+    time: '09:00',
+    days: [1, 2, 3, 4, 5],
+    input: '',
+    approval: true,
+    enabled: true,
+  };
   const [draft, setDraft] = useState(blank);
   const [msg, setMsg] = useState('');
   const set = (p) => setDraft((d) => ({ ...d, ...p }));
-  const name = (id) => (id === 'any' ? 'any account' : slots.find((s) => s.id === id)?.name ?? '?');
+  const name = (id) => (id === 'any' ? 'any account' : (slots.find((s) => s.id === id)?.name ?? '?'));
   const describe = (t) =>
     `${t.kind === 'schedule' ? `Every ${t.days?.length === 7 || !t.days?.length ? 'day' : t.days.map((d) => DAYS[d]).join(', ')} at ${t.time}` : `When ${name(t.from)} replies`} → ${
       t.action === 'flow' ? `run “${flows.find((f) => f.id === t.flowId)?.name ?? 'deleted flow'}”` : `send to ${[].concat(t.to).map(name).join(', ')}`
@@ -295,13 +363,19 @@ function Automations({ api, slots, flows, triggers }) {
       <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
         <h2 className="text-sm font-semibold">Triggers and routines</h2>
         <p className="mt-1 text-xs text-zinc-500">
-          Triggers react when an agent replies to you (not inside a flow). Routines run on a schedule while the app is open. Both start a run you can watch, approve
-          and stop on the right.
+          Triggers react when an agent replies to you (not inside a flow). Routines run on a schedule while the app is open. Both start a run you can watch,
+          approve and stop on the right.
         </p>
         <ul className="mt-3 space-y-1.5" data-testid="triggers">
           {triggers.map((t) => (
             <li key={t.id} className="flex items-center gap-2 rounded-md border border-zinc-800 px-3 py-2 text-sm">
-              <input type="checkbox" checked={t.enabled} onChange={(e) => api.triggers.save({ ...t, enabled: e.target.checked })} aria-label="Enabled" className="accent-violet-500" />
+              <input
+                type="checkbox"
+                checked={t.enabled}
+                onChange={(e) => api.triggers.save({ ...t, enabled: e.target.checked })}
+                aria-label="Enabled"
+                className="accent-violet-500"
+              />
               <span className={`min-w-0 flex-1 ${t.enabled ? 'text-zinc-200' : 'text-zinc-500'}`}>{describe(t)}</span>
               {t.lastRun && <span className="text-xs text-zinc-500">ran {timeAgo(t.lastRun)}</span>}
               <button className={small} onClick={() => api.triggers.runNow(t.id).catch((e) => setMsg(errMsg(e)))}>
@@ -322,7 +396,11 @@ function Automations({ api, slots, flows, triggers }) {
             ['on_reply', 'When an agent replies'],
             ['schedule', 'On a schedule'],
           ].map(([k, l]) => (
-            <button key={k} className={`rounded-md px-3 py-1.5 text-sm ${draft.kind === k ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`} onClick={() => set({ kind: k })}>
+            <button
+              key={k}
+              className={`rounded-md px-3 py-1.5 text-sm ${draft.kind === k ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`}
+              onClick={() => set({ kind: k })}
+            >
               {l}
             </button>
           ))}
@@ -331,7 +409,10 @@ function Automations({ api, slots, flows, triggers }) {
           <div>
             <Label>When this account replies</Label>
             <div className="flex flex-wrap items-center gap-1.5">
-              <button className={`rounded-full border px-2.5 py-0.5 text-xs ${draft.from === 'any' ? 'border-violet-500/60 bg-violet-500/10' : 'border-zinc-800 text-zinc-500'}`} onClick={() => set({ from: 'any' })}>
+              <button
+                className={`rounded-full border px-2.5 py-0.5 text-xs ${draft.from === 'any' ? 'border-violet-500/60 bg-violet-500/10' : 'border-zinc-800 text-zinc-500'}`}
+                onClick={() => set({ from: 'any' })}
+              >
                 Any
               </button>
               <AgentPicker single slots={slots} value={draft.from === 'any' ? null : draft.from} onChange={(from) => set({ from })} />
@@ -340,7 +421,14 @@ function Automations({ api, slots, flows, triggers }) {
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <label className="text-xs text-zinc-400">
-              At <input type="time" value={draft.time} onChange={(e) => set({ time: e.target.value })} className="ml-1 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-zinc-100" aria-label="Time" />
+              At{' '}
+              <input
+                type="time"
+                value={draft.time}
+                onChange={(e) => set({ time: e.target.value })}
+                className="ml-1 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-zinc-100"
+                aria-label="Time"
+              />
             </label>
             <div className="flex gap-1">
               {DAYS.map((d, i) => (
@@ -360,7 +448,11 @@ function Automations({ api, slots, flows, triggers }) {
             ['send', 'Send a message'],
             ['flow', 'Run a saved flow'],
           ].map(([k, l]) => (
-            <button key={k} className={`rounded-md px-3 py-1 ${draft.action === k ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400'}`} onClick={() => set({ action: k })}>
+            <button
+              key={k}
+              className={`rounded-md px-3 py-1 ${draft.action === k ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400'}`}
+              onClick={() => set({ action: k })}
+            >
               {l}
             </button>
           ))}
@@ -389,7 +481,12 @@ function Automations({ api, slots, flows, triggers }) {
         {draft.kind === 'schedule' && (
           <div>
             <Label hint="becomes {{input}}">Input</Label>
-            <textarea className={ta} value={draft.input} onChange={(e) => set({ input: e.target.value })} placeholder="e.g. Give me a two-line standup: yesterday, today, blockers." />
+            <textarea
+              className={ta}
+              value={draft.input}
+              onChange={(e) => set({ input: e.target.value })}
+              placeholder="e.g. Give me a two-line standup: yesterday, today, blockers."
+            />
           </div>
         )}
         <label className="flex items-center gap-2 text-sm text-zinc-300">
@@ -467,7 +564,10 @@ export default function FlowsView({ api, slots, flows, triggers, activeRuns, ver
               </li>
             ))}
             <li>
-              <button onClick={() => open({ name: 'New flow', steps: [newStep('ask', slots)], options: {} })} className="w-full rounded-md px-2 py-1.5 text-left text-sm text-violet-300 hover:bg-zinc-800">
+              <button
+                onClick={() => open({ name: 'New flow', steps: [newStep('ask', slots)], options: {} })}
+                className="w-full rounded-md px-2 py-1.5 text-left text-sm text-violet-300 hover:bg-zinc-800"
+              >
                 + Blank flow
               </button>
             </li>
@@ -478,7 +578,10 @@ export default function FlowsView({ api, slots, flows, triggers, activeRuns, ver
           <ul className="p-1">
             {flows.map((f) => (
               <li key={f.id}>
-                <button onClick={() => open(f)} className={`w-full rounded-md px-2 py-1.5 text-left text-sm ${draft?.id === f.id ? 'bg-violet-500/10 text-zinc-100' : 'text-zinc-300 hover:bg-zinc-800'}`}>
+                <button
+                  onClick={() => open(f)}
+                  className={`w-full rounded-md px-2 py-1.5 text-left text-sm ${draft?.id === f.id ? 'bg-violet-500/10 text-zinc-100' : 'text-zinc-300 hover:bg-zinc-800'}`}
+                >
                   {f.name}
                 </button>
               </li>
@@ -486,7 +589,10 @@ export default function FlowsView({ api, slots, flows, triggers, activeRuns, ver
             {!flows.length && <li className="px-2 py-1 text-xs text-zinc-500">Saved flows appear here.</li>}
           </ul>
         </section>
-        <button onClick={() => setMode('automations')} className={`rounded-xl border px-3 py-2 text-left text-sm ${mode === 'automations' ? 'border-violet-500/50 bg-violet-500/10' : 'border-zinc-800 hover:bg-zinc-900'}`}>
+        <button
+          onClick={() => setMode('automations')}
+          className={`rounded-xl border px-3 py-2 text-left text-sm ${mode === 'automations' ? 'border-violet-500/50 bg-violet-500/10' : 'border-zinc-800 hover:bg-zinc-900'}`}
+        >
           Triggers &amp; routines <span className="text-xs text-zinc-500">({triggers.length})</span>
         </button>
       </aside>
@@ -501,7 +607,12 @@ export default function FlowsView({ api, slots, flows, triggers, activeRuns, ver
         ) : (
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <input className="min-w-0 flex-1 bg-transparent text-lg font-semibold focus:outline-none" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} aria-label="Flow name" />
+              <input
+                className="min-w-0 flex-1 bg-transparent text-lg font-semibold focus:outline-none"
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                aria-label="Flow name"
+              />
               <button className={btn.outline} onClick={save}>
                 {draft.id ? 'Save' : 'Save as new'}
               </button>
@@ -540,21 +651,46 @@ export default function FlowsView({ api, slots, flows, triggers, activeRuns, ver
 
             <section className="grid grid-cols-2 gap-3 rounded-lg border border-zinc-800 p-3 text-sm" data-testid="guardrails">
               <label className="flex items-center gap-2 text-zinc-300">
-                <input type="checkbox" checked={opts.approval === 'each'} onChange={(e) => setOpt({ approval: e.target.checked ? 'each' : 'auto' })} className="accent-violet-500" />
+                <input
+                  type="checkbox"
+                  checked={opts.approval === 'each'}
+                  onChange={(e) => setOpt({ approval: e.target.checked ? 'each' : 'auto' })}
+                  className="accent-violet-500"
+                />
                 Ask me before each message
               </label>
               <label className="flex items-center gap-2 text-zinc-300">
-                <input type="checkbox" checked={opts.stopOnRepeat !== false} onChange={(e) => setOpt({ stopOnRepeat: e.target.checked })} className="accent-violet-500" />
+                <input
+                  type="checkbox"
+                  checked={opts.stopOnRepeat !== false}
+                  onChange={(e) => setOpt({ stopOnRepeat: e.target.checked })}
+                  className="accent-violet-500"
+                />
                 Stop if an agent repeats itself
               </label>
               <label className="flex items-center gap-2 text-zinc-300">
                 At most
-                <input type="number" min={1} max={200} value={opts.maxMessages ?? 20} onChange={(e) => setOpt({ maxMessages: Number(e.target.value) })} className="w-16 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5" aria-label="Message limit" />
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  value={opts.maxMessages ?? 20}
+                  onChange={(e) => setOpt({ maxMessages: Number(e.target.value) })}
+                  className="w-16 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5"
+                  aria-label="Message limit"
+                />
                 messages per run
               </label>
               <label className="flex items-center gap-2 text-zinc-300">
                 Wait up to
-                <input type="number" min={1} max={60} value={opts.replyTimeoutMin ?? 10} onChange={(e) => setOpt({ replyTimeoutMin: Number(e.target.value) })} className="w-14 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5" />
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  value={opts.replyTimeoutMin ?? 10}
+                  onChange={(e) => setOpt({ replyTimeoutMin: Number(e.target.value) })}
+                  className="w-14 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5"
+                />
                 min for each reply
               </label>
             </section>
@@ -569,7 +705,11 @@ export default function FlowsView({ api, slots, flows, triggers, activeRuns, ver
                 {files.map((f) => (
                   <span key={f.path} className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-zinc-300">
                     {f.name}
-                    <button className="ml-1 text-zinc-500" onClick={() => setFiles((cur) => cur.filter((x) => x.path !== f.path))} aria-label={`Remove ${f.name}`}>
+                    <button
+                      className="ml-1 text-zinc-500"
+                      onClick={() => setFiles((cur) => cur.filter((x) => x.path !== f.path))}
+                      aria-label={`Remove ${f.name}`}
+                    >
                       ✕
                     </button>
                   </span>

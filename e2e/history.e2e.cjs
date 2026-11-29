@@ -26,8 +26,17 @@ test('sign-out alert, activity search, chart data and CSV exports', async () => 
     assert.equal(st.stats.dailySends[13], 1, "today's bar counts the send");
 
     // Signed out behind our back -> alert in the log
-    await app.evaluate(({ webContents }, u) => webContents.getAllWebContents().find((w) => w.getURL() === u).loadURL(`${u}logout`), muse.url);
-    await waitFor(async () => (await win.evaluate(() => window.muse.activity.list({ search: 'signed_out_alert' }))).length === 1, { message: 'sign-out alert' });
+    await app.evaluate(
+      ({ webContents }, u) =>
+        webContents
+          .getAllWebContents()
+          .find((w) => w.getURL() === u)
+          .loadURL(`${u}logout`),
+      muse.url,
+    );
+    await waitFor(async () => (await win.evaluate(() => window.muse.activity.list({ search: 'signed_out_alert' }))).length === 1, {
+      message: 'sign-out alert',
+    });
     assert.equal((await state(win)).slots.find((s) => s.name === 'Milk').status.state, 'signed_out');
 
     // Dashboard: search box filters the log
@@ -47,7 +56,7 @@ test('sign-out alert, activity search, chart data and CSV exports', async () => 
     await win.click('button:text-is("Export CSV")');
     await waitFor(() => fs.existsSync(path.join(out, 'export-1.csv')), { message: 'activity CSV' });
     const act = fs.readFileSync(path.join(out, 'export-1.csv'), 'utf8');
-    assert.match(act, /^﻿time,account,event,detail\r\n/);
+    assert.match(act, /^\uFEFFtime,account,event,detail\r\n/);
     assert.match(act, /Milk,prompt_sent,"?Quarterly plan, please/);
 
     const saved = await win.evaluate(() => window.muse.broadcasts.exportCsv({}));

@@ -8,7 +8,27 @@ const { execFileSync } = require('node:child_process');
 
 // A self-signed cert good for both stand-in hostnames
 const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-id-'));
-execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '3', '-subj', '/CN=accounts.google.com', '-addext', 'subjectAltName=DNS:accounts.google.com,DNS:app.example.com', '-keyout', path.join(certDir, 'k.pem'), '-out', path.join(certDir, 'c.pem')], { stdio: 'ignore' });
+execFileSync(
+  'openssl',
+  [
+    'req',
+    '-x509',
+    '-newkey',
+    'rsa:2048',
+    '-nodes',
+    '-days',
+    '3',
+    '-subj',
+    '/CN=accounts.google.com',
+    '-addext',
+    'subjectAltName=DNS:accounts.google.com,DNS:app.example.com',
+    '-keyout',
+    path.join(certDir, 'k.pem'),
+    '-out',
+    path.join(certDir, 'c.pem'),
+  ],
+  { stdio: 'ignore' },
+);
 const TLS = { key: fs.readFileSync(path.join(certDir, 'k.pem')), cert: fs.readFileSync(path.join(certDir, 'c.pem')) };
 const { launchApp, slotIds, waitFor } = require('./helpers.cjs');
 
@@ -37,7 +57,9 @@ function siteServer(port) {
     res.setHeader('content-type', 'text/html');
     res.end(page);
   });
-  return new Promise((r) => srv.listen(port, '127.0.0.1', () => r({ seen, lastFor: (h) => [...seen].reverse().find((x) => (x.host || '').startsWith(h)), close: () => srv.close() })));
+  return new Promise((r) =>
+    srv.listen(port, '127.0.0.1', () => r({ seen, lastFor: (h) => [...seen].reverse().find((x) => (x.host || '').startsWith(h)), close: () => srv.close() })),
+  );
 }
 
 const idOf = (app, prefix) =>
@@ -98,7 +120,11 @@ test('accounts look like Firefox on Google sign-in only (auto), and everywhere w
     const creq = [...google.seen].reverse().find((x) => (x.host || '').startsWith('accounts.google.com'));
     const major = creq.ua.match(/Chrome\/(\d+)/)[1];
     assert.equal(major, prof.major, 'UA major equals the Chromium major version');
-    assert.equal(creq.chHeaders['sec-ch-ua'], `"Google Chrome";v="${major}", "Chromium";v="${major}", "Not-A.Brand";v="24"`, 'Google Chrome brand in the client hints');
+    assert.equal(
+      creq.chHeaders['sec-ch-ua'],
+      `"Google Chrome";v="${major}", "Chromium";v="${major}", "Not-A.Brand";v="24"`,
+      'Google Chrome brand in the client hints',
+    );
     assert.equal(creq.chHeaders['sec-ch-ua-mobile'], '?0');
     assert.equal(creq.chHeaders['sec-ch-ua-platform'], `"${prof.uaPlatform}"`);
     const cid = await waitFor(() => idOf(app, 'https://accounts.google.com'), { message: 'chrome page id' });
@@ -106,11 +132,30 @@ test('accounts look like Firefox on Google sign-in only (auto), and everywhere w
     assert.equal(cid.vendor, 'Google Inc.');
     assert.equal(cid.hasChrome, true, 'window.chrome kept in Chrome mode');
     assert.equal(cid.uaPlatform, prof.uaPlatform);
-    assert.deepEqual(JSON.parse(cid.brands), [{ brand: 'Google Chrome', version: major }, { brand: 'Chromium', version: major }, { brand: 'Not-A.Brand', version: '24' }], 'userAgentData brands match the header');
-    const hev = await waitFor(() => app.evaluate(({ webContents }) => { const w = webContents.getAllWebContents().find((x) => x.getURL().startsWith('https://accounts.google.com')); return w ? w.executeJavaScript('window.__hev') : null; }), { message: 'high entropy values' });
+    assert.deepEqual(
+      JSON.parse(cid.brands),
+      [
+        { brand: 'Google Chrome', version: major },
+        { brand: 'Chromium', version: major },
+        { brand: 'Not-A.Brand', version: '24' },
+      ],
+      'userAgentData brands match the header',
+    );
+    const hev = await waitFor(
+      () =>
+        app.evaluate(({ webContents }) => {
+          const w = webContents.getAllWebContents().find((x) => x.getURL().startsWith('https://accounts.google.com'));
+          return w ? w.executeJavaScript('window.__hev') : null;
+        }),
+      { message: 'high entropy values' },
+    );
     const hv = JSON.parse(hev);
     assert.equal(hv.platformVersion, prof.platformVersion);
-    assert.equal(hv.fullVersionList.find((b) => b.brand === 'Google Chrome').version, creq.ua.match(/Chrome\/([\d.]+)/)[1], 'full version in JS matches the UA');
+    assert.equal(
+      hv.fullVersionList.find((b) => b.brand === 'Google Chrome').version,
+      creq.ua.match(/Chrome\/([\d.]+)/)[1],
+      'full version in JS matches the UA',
+    );
   } finally {
     await app.close();
     google.close();

@@ -247,7 +247,11 @@ async function uploadFiles(list) {
     S.uploading = `Uploading ${f.name}…`;
     render();
     try {
-      const r = await api('/api/attachments', { method: 'POST', body: f, headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(f.name) } });
+      const r = await api('/api/attachments', {
+        method: 'POST',
+        body: f,
+        headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(f.name) },
+      });
       S.files.push(r);
     } catch (e) {
       if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(`${f.name}: ${e.message}`);
@@ -304,7 +308,10 @@ async function stopRun(id) {
 }
 async function decide(id, action) {
   try {
-    await api(`/api/runs/${id}/decide`, { method: 'POST', json: { action, text: action === 'approve' && S.approvalText != null ? S.approvalText : undefined } });
+    await api(`/api/runs/${id}/decide`, {
+      method: 'POST',
+      json: { action, text: action === 'approve' && S.approvalText != null ? S.approvalText : undefined },
+    });
     S.approvalText = null;
     await loadFlows();
   } catch (e) {
@@ -422,7 +429,11 @@ if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWor
 // ---------- views ----------
 function banner() {
   if (S.conn === 'unreachable')
-    return h('div', { class: 'banner unreachable', role: 'status', 'data-conn': 'unreachable' }, 'Can’t reach the laptop. Check that Tailscale is on (here and on the laptop), the laptop is awake, and Muse Manager is open. Retrying…');
+    return h(
+      'div',
+      { class: 'banner unreachable', role: 'status', 'data-conn': 'unreachable' },
+      'Can’t reach the laptop. Check that Tailscale is on (here and on the laptop), the laptop is awake, and Muse Manager is open. Retrying…',
+    );
   if (S.conn === 'revoked')
     return h(
       'div',
@@ -440,7 +451,13 @@ function strip() {
     'div',
     { class: 'strip', 'data-testid': 'strip' },
     st.slots.map((s) =>
-      h('button', { class: 'chip', title: STATUS[s.status], onclick: () => openAccount(s.id) }, h('span', { class: `dot c-${s.color}` }), s.name, h('small', { class: `st-${s.status}` }, STATUS[s.status] || s.status)),
+      h(
+        'button',
+        { class: 'chip', title: STATUS[s.status], onclick: () => openAccount(s.id) },
+        h('span', { class: `dot c-${s.color}` }),
+        s.name,
+        h('small', { class: `st-${s.status}` }, STATUS[s.status] || s.status),
+      ),
     ),
     h('span', { class: 'chip' }, h('small', {}, `${st.sentToday} sent today`)),
     st.desktopLocked ? h('span', { class: 'chip' }, h('small', {}, '🔒 desktop locked')) : null,
@@ -469,7 +486,14 @@ function sendView() {
     h(
       'div',
       { class: 'wrapline', 'data-testid': 'targets' },
-      st.slots.map((s) => h('button', { class: `chip${S.targets.has(s.id) ? ' on' : ''}`, onclick: () => toggle(s.id), 'aria-pressed': String(S.targets.has(s.id)) }, h('span', { class: `dot c-${s.color}` }), s.name)),
+      st.slots.map((s) =>
+        h(
+          'button',
+          { class: `chip${S.targets.has(s.id) ? ' on' : ''}`, onclick: () => toggle(s.id), 'aria-pressed': String(S.targets.has(s.id)) },
+          h('span', { class: `dot c-${s.color}` }),
+          s.name,
+        ),
+      ),
     ),
     h(
       'div',
@@ -499,9 +523,26 @@ function sendView() {
           )
         : null,
     ),
-    h('textarea', { 'aria-label': 'Message', placeholder: 'One message for every selected account…', value: S.text, oninput: (e) => ((S.text = e.target.value), updateSendBtn()) }),
+    h('textarea', {
+      'aria-label': 'Message',
+      placeholder: 'One message for every selected account…',
+      value: S.text,
+      oninput: (e) => ((S.text = e.target.value), updateSendBtn()),
+    }),
     S.files.length || S.uploading
-      ? h('div', { class: 'files' }, S.files.map((f) => h('span', { class: 'file' }, `📎 ${f.name} `, h('button', { 'aria-label': `Remove ${f.name}`, onclick: () => ((S.files = S.files.filter((x) => x !== f)), render()) }, '✕'))), S.uploading ? h('span', { class: 'dim' }, S.uploading) : null)
+      ? h(
+          'div',
+          { class: 'files' },
+          S.files.map((f) =>
+            h(
+              'span',
+              { class: 'file' },
+              `📎 ${f.name} `,
+              h('button', { 'aria-label': `Remove ${f.name}`, onclick: () => ((S.files = S.files.filter((x) => x !== f)), render()) }, '✕'),
+            ),
+          ),
+          S.uploading ? h('span', { class: 'dim' }, S.uploading) : null,
+        )
       : null,
     h(
       'div',
@@ -516,7 +557,9 @@ function sendView() {
           'div',
           { class: 'card result', style: 'margin-top:14px', 'data-testid': 'result' },
           h('div', { class: 'dim' }, `Broadcast #${b.id} · ${ago(b.createdAt)}`),
-          b.targets.map((t) => h('div', { class: 'row' }, h('span', { class: 'grow' }, t.name), h('span', { class: `pill ${t.status}` }, t.status.replace('_', ' ')))),
+          b.targets.map((t) =>
+            h('div', { class: 'row' }, h('span', { class: 'grow' }, t.name), h('span', { class: `pill ${t.status}` }, t.status.replace('_', ' '))),
+          ),
         )
       : null,
   );
@@ -532,7 +575,11 @@ function replyActions(name, text, broadcastId, slotId) {
     { class: 'actions' },
     h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), copyText(text)) }, 'Copy'),
     h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), useAsPrompt(text)) }, 'Use as prompt'),
-    h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), (S.sheet = { kind: 'forward', name, text }), (S.forwardTo = new Set()), render()) }, 'Forward…'),
+    h(
+      'button',
+      { class: 'link', onclick: (e) => (e.stopPropagation(), (S.sheet = { kind: 'forward', name, text }), (S.forwardTo = new Set()), render()) },
+      'Forward…',
+    ),
     broadcastId ? h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), reread(broadcastId, slotId)) }, 'Re-read') : null,
   );
 }
@@ -546,7 +593,11 @@ function repliesView() {
       ['latest', 'Latest'],
       ['history', 'Broadcasts'],
     ].map(([k, l]) =>
-      h('button', { class: S.repliesMode === k ? 'on' : '', onclick: () => ((S.repliesMode = k), (S.openBroadcast = null), k === 'history' ? loadHistory() : render()) }, l),
+      h(
+        'button',
+        { class: S.repliesMode === k ? 'on' : '', onclick: () => ((S.repliesMode = k), (S.openBroadcast = null), k === 'history' ? loadHistory() : render()) },
+        l,
+      ),
     ),
   );
 
@@ -558,13 +609,27 @@ function repliesView() {
         { class: 'wrap', 'data-testid': 'compare' },
         seg,
         h('button', { class: 'link', onclick: () => ((S.openBroadcast = null), render()) }, '‹ All broadcasts'),
-        h('div', { class: 'card' }, h('div', { class: 'text-pre' }, b.prompt), b.attachments.length ? h('div', { class: 'dim' }, `📎 ${b.attachments.join(', ')}`) : null, h('div', { class: 'dim' }, ago(b.createdAt))),
+        h(
+          'div',
+          { class: 'card' },
+          h('div', { class: 'text-pre' }, b.prompt),
+          b.attachments.length ? h('div', { class: 'dim' }, `📎 ${b.attachments.join(', ')}`) : null,
+          h('div', { class: 'dim' }, ago(b.createdAt)),
+        ),
         b.targets.map((t) =>
           h(
             'div',
             { class: 'card reply', 'data-slot': t.name },
-            h('div', { class: 'row' }, h('span', { class: `dot c-${color(t.slotId)}` }), h('b', { class: 'grow' }, t.name), h('span', { class: `pill ${t.status}` }, t.status.replace('_', ' '))),
-            t.reply ? h('div', { class: 'text' }, t.reply) : h('div', { class: 'dim', style: 'margin-top:6px' }, t.status === 'failed' ? 'Not sent.' : 'No reply yet.'),
+            h(
+              'div',
+              { class: 'row' },
+              h('span', { class: `dot c-${color(t.slotId)}` }),
+              h('b', { class: 'grow' }, t.name),
+              h('span', { class: `pill ${t.status}` }, t.status.replace('_', ' ')),
+            ),
+            t.reply
+              ? h('div', { class: 'text' }, t.reply)
+              : h('div', { class: 'dim', style: 'margin-top:6px' }, t.status === 'failed' ? 'Not sent.' : 'No reply yet.'),
             t.reply ? replyActions(t.name, t.reply, b.id, t.slotId) : null,
           ),
         ),
@@ -579,7 +644,13 @@ function repliesView() {
           'button',
           { class: 'card', style: 'width:100%;text-align:left', onclick: () => ((S.openBroadcast = x.id), render()) },
           h('div', { class: 'clamp2' }, x.prompt || '(files only)'),
-          h('div', { class: 'row dim', style: 'margin-top:6px' }, x.targets.map((t) => h('span', { class: `dot c-${color(t.slotId)}` })), h('span', { class: 'grow' }, `${x.targets.filter((t) => t.reply).length}/${x.targets.length} replied`), ago(x.createdAt)),
+          h(
+            'div',
+            { class: 'row dim', style: 'margin-top:6px' },
+            x.targets.map((t) => h('span', { class: `dot c-${color(t.slotId)}` })),
+            h('span', { class: 'grow' }, `${x.targets.filter((t) => t.reply).length}/${x.targets.length} replied`),
+            ago(x.createdAt),
+          ),
         ),
       ),
     );
@@ -595,7 +666,11 @@ function repliesView() {
       const open = S.expanded.has(r.slotId);
       return h(
         'div',
-        { class: `card reply${r.at > S.seenReplyAt ? ' new' : ''}`, onclick: () => (open ? S.expanded.delete(r.slotId) : S.expanded.add(r.slotId), render()), 'data-slot': r.name },
+        {
+          class: `card reply${r.at > S.seenReplyAt ? ' new' : ''}`,
+          onclick: () => (open ? S.expanded.delete(r.slotId) : S.expanded.add(r.slotId), render()),
+          'data-slot': r.name,
+        },
         h('div', { class: 'row' }, h('span', { class: `dot c-${color(r.slotId)}` }), h('b', { class: 'grow' }, r.name), h('span', { class: 'dim' }, ago(r.at))),
         h('div', { class: 'dim', style: 'margin-top:4px' }, `↳ ${r.prompt.slice(0, 120)}`),
         h('div', { class: `text${open ? '' : ' clamp'}` }, r.reply),
@@ -627,21 +702,47 @@ function moreView() {
       'div',
       { class: 'card' },
       sup === 'https'
-        ? h('p', { class: 'muted', style: 'margin:0' }, 'Notifications need the secure (https) address. On the laptop: Settings → Phone companion → Use HTTPS, then pair this phone again from the new address.')
+        ? h(
+            'p',
+            { class: 'muted', style: 'margin:0' },
+            'Notifications need the secure (https) address. On the laptop: Settings → Phone companion → Use HTTPS, then pair this phone again from the new address.',
+          )
         : sup === 'homescreen'
-          ? h('p', { class: 'muted', style: 'margin:0' }, 'On iPhone, notifications work once this page is on your Home Screen: tap Share → Add to Home Screen, then open it from there.')
+          ? h(
+              'p',
+              { class: 'muted', style: 'margin:0' },
+              'On iPhone, notifications work once this page is on your Home Screen: tap Share → Add to Home Screen, then open it from there.',
+            )
           : sup === 'unsupported'
             ? h('p', { class: 'muted', style: 'margin:0' }, 'This browser can’t show web notifications.')
             : P
               ? [
-                  h('div', { class: 'row' }, h('span', { class: 'grow' }, P.on ? '🔔 On for this phone' : '🔕 Off'), P.on ? h('button', { class: 'btn ghost', onclick: pushOff }, 'Turn off') : h('button', { class: 'btn', onclick: () => pushOn() }, 'Turn on')),
+                  h(
+                    'div',
+                    { class: 'row' },
+                    h('span', { class: 'grow' }, P.on ? '🔔 On for this phone' : '🔕 Off'),
+                    P.on
+                      ? h('button', { class: 'btn ghost', onclick: pushOff }, 'Turn off')
+                      : h('button', { class: 'btn', onclick: () => pushOn() }, 'Turn on'),
+                  ),
                   P.on
                     ? [
                         KINDS.map(([k, l]) =>
-                          h('label', { class: 'row toggle' }, h('input', { type: 'checkbox', checked: P.prefs[k] !== false, onchange: (e) => setPushPref(k, e.target.checked) }), l),
+                          h(
+                            'label',
+                            { class: 'row toggle' },
+                            h('input', { type: 'checkbox', checked: P.prefs[k] !== false, onchange: (e) => setPushPref(k, e.target.checked) }),
+                            l,
+                          ),
                         ),
                         h('button', { class: 'link', onclick: pushTest }, 'Send a test notification'),
-                        h('p', { class: 'dim', style: 'margin:6px 0 0' }, P.preview ? 'Notifications include the start of each reply.' : 'Notifications don’t include reply text (change on the laptop: Settings → Phone companion).'),
+                        h(
+                          'p',
+                          { class: 'dim', style: 'margin:6px 0 0' },
+                          P.preview
+                            ? 'Notifications include the start of each reply.'
+                            : 'Notifications don’t include reply text (change on the laptop: Settings → Phone companion).',
+                        ),
                       ]
                     : null,
                 ]
@@ -659,7 +760,13 @@ function moreView() {
                   'div',
                   { class: 'proposal' },
                   h('div', {}, p.text),
-                  h('div', { class: 'row dim' }, h('span', { class: 'grow' }, `from ${p.name} · ${ago(p.at)}`), h('button', { class: 'btn', onclick: () => decideProposal(p.id, true) }, 'Add'), h('button', { class: 'btn ghost', onclick: () => decideProposal(p.id, false) }, 'Dismiss')),
+                  h(
+                    'div',
+                    { class: 'row dim' },
+                    h('span', { class: 'grow' }, `from ${p.name} · ${ago(p.at)}`),
+                    h('button', { class: 'btn', onclick: () => decideProposal(p.id, true) }, 'Add'),
+                    h('button', { class: 'btn ghost', onclick: () => decideProposal(p.id, false) }, 'Dismiss'),
+                  ),
                 ),
               )
             : h('p', { class: 'dim', style: 'margin:0' }, 'No suggestions waiting.'),
@@ -671,8 +778,17 @@ function moreView() {
       'div',
       { class: 'card' },
       h('div', { class: 'row kv' }, h('span', { class: 'grow' }, 'Laptop'), h('span', { class: 'dim' }, location.host)),
-      h('div', { class: 'row kv' }, h('span', { class: 'grow' }, 'Connection'), h('span', { class: 'dim' }, location.protocol === 'https:' ? 'Encrypted (https + Tailscale)' : 'Encrypted by Tailscale')),
-      h('button', { class: 'btn ghost', style: 'margin-top:10px', onclick: () => confirm('Forget this phone? You’ll need to pair again.') && forget() }, 'Forget this phone'),
+      h(
+        'div',
+        { class: 'row kv' },
+        h('span', { class: 'grow' }, 'Connection'),
+        h('span', { class: 'dim' }, location.protocol === 'https:' ? 'Encrypted (https + Tailscale)' : 'Encrypted by Tailscale'),
+      ),
+      h(
+        'button',
+        { class: 'btn ghost', style: 'margin-top:10px', onclick: () => confirm('Forget this phone? You’ll need to pair again.') && forget() },
+        'Forget this phone',
+      ),
     ),
   );
 }
@@ -691,7 +807,17 @@ function sheetView() {
         { class: 'wrapline' },
         (S.state?.slots || [])
           .filter((s) => s.name !== sh.name)
-          .map((s) => h('button', { class: `chip${S.forwardTo.has(s.id) ? ' on' : ''}`, onclick: () => (S.forwardTo.has(s.id) ? S.forwardTo.delete(s.id) : S.forwardTo.add(s.id), render()) }, h('span', { class: `dot c-${s.color}` }), s.name)),
+          .map((s) =>
+            h(
+              'button',
+              {
+                class: `chip${S.forwardTo.has(s.id) ? ' on' : ''}`,
+                onclick: () => (S.forwardTo.has(s.id) ? S.forwardTo.delete(s.id) : S.forwardTo.add(s.id), render()),
+              },
+              h('span', { class: `dot c-${s.color}` }),
+              s.name,
+            ),
+          ),
       ),
       h('button', { class: 'btn big', style: 'margin-top:12px', disabled: !S.forwardTo.size, onclick: forward }, `Forward to ${S.forwardTo.size || '…'}`),
     ];
@@ -699,10 +825,30 @@ function sheetView() {
     const a = sh.data;
     body = a
       ? [
-          h('div', { class: 'row', style: 'padding-right:36px' }, h('span', { class: `dot c-${a.color}` }), h('h1', { class: 'grow' }, a.name), h('small', { class: `st-${a.status}` }, STATUS[a.status] || a.status)),
+          h(
+            'div',
+            { class: 'row', style: 'padding-right:36px' },
+            h('span', { class: `dot c-${a.color}` }),
+            h('h1', { class: 'grow' }, a.name),
+            h('small', { class: `st-${a.status}` }, STATUS[a.status] || a.status),
+          ),
           a.role ? h('p', { class: 'dim' }, `🎭 ${a.role}`) : null,
           a.notes ? h('p', { class: 'dim' }, a.notes) : null,
-          h('button', { class: 'btn big', style: 'margin:8px 0', onclick: () => ((S.targets = new Set([a.id])), localStorage.setItem('mm.targets', JSON.stringify([a.id])), (S.sheet = null), (S.tab = 'send'), render()) }, `Send only to ${a.name}`),
+          h(
+            'button',
+            {
+              class: 'btn big',
+              style: 'margin:8px 0',
+              onclick: () => (
+                (S.targets = new Set([a.id])),
+                localStorage.setItem('mm.targets', JSON.stringify([a.id])),
+                (S.sheet = null),
+                (S.tab = 'send'),
+                render()
+              ),
+            },
+            `Send only to ${a.name}`,
+          ),
           h('h2', {}, 'Recent'),
           a.history.length ? null : h('p', { class: 'dim' }, 'Nothing yet.'),
           a.history.map((x) =>
@@ -717,7 +863,11 @@ function sheetView() {
         ]
       : [h('p', { class: 'dim' }, 'Loading…')];
   }
-  return h('div', { class: 'sheet-bg', onclick: (e) => e.target === e.currentTarget && close() }, h('div', { class: 'sheet', role: 'dialog' }, h('button', { class: 'link close', onclick: close, 'aria-label': 'Close' }, '✕'), body));
+  return h(
+    'div',
+    { class: 'sheet-bg', onclick: (e) => e.target === e.currentTarget && close() },
+    h('div', { class: 'sheet', role: 'dialog' }, h('button', { class: 'link close', onclick: close, 'aria-label': 'Close' }, '✕'), body),
+  );
 }
 
 function flowsView() {
@@ -733,7 +883,12 @@ function flowsView() {
       h(
         'div',
         { class: 'card', 'data-testid': 'active-run' },
-        h('div', { class: 'row' }, h('b', { class: 'grow' }, a.name || 'Flow'), h('span', { class: `pill ${a.pending ? 'waiting' : 'running'}` }, a.pending ? 'Needs your OK' : 'Running')),
+        h(
+          'div',
+          { class: 'row' },
+          h('b', { class: 'grow' }, a.name || 'Flow'),
+          h('span', { class: `pill ${a.pending ? 'waiting' : 'running'}` }, a.pending ? 'Needs your OK' : 'Running'),
+        ),
         h('div', { class: 'dim' }, `${a.messages} of ${a.maxMessages} messages`),
         a.runId !== S.runId ? h('button', { class: 'link', onclick: () => ((S.runId = a.runId), loadFlows()) }, 'Show timeline') : null,
         h('button', { class: 'btn danger big', style: 'margin-top:10px', onclick: () => stopRun(a.runId) }, 'Stop'),
@@ -769,7 +924,27 @@ function flowsView() {
               .map((e) =>
                 e.kind === 'step'
                   ? h('li', { class: 'step' }, e.text)
-                  : h('li', {}, h('div', {}, e.name ? h('b', {}, `${e.name} `) : null, { sent: '→ sent', reply: '← replied', failed: 'failed', no_reply: 'no reply', skipped: 'skipped', note: '', done: 'Done', stopped: 'Stopped', failed_run: '' }[e.kind] ?? e.kind), e.text ? h('div', { class: 'ev-text' }, e.text) : null),
+                  : h(
+                      'li',
+                      {},
+                      h(
+                        'div',
+                        {},
+                        e.name ? h('b', {}, `${e.name} `) : null,
+                        {
+                          sent: '→ sent',
+                          reply: '← replied',
+                          failed: 'failed',
+                          no_reply: 'no reply',
+                          skipped: 'skipped',
+                          note: '',
+                          done: 'Done',
+                          stopped: 'Stopped',
+                          failed_run: '',
+                        }[e.kind] ?? e.kind,
+                      ),
+                      e.text ? h('div', { class: 'ev-text' }, e.text) : null,
+                    ),
               ),
           ),
         )
@@ -780,14 +955,31 @@ function flowsView() {
       h(
         'div',
         { class: 'card', 'data-flow': f.name },
-        h('div', { class: 'row' }, h('b', { class: 'grow' }, f.name), h('span', { class: 'dim' }, `${f.steps} step${f.steps === 1 ? '' : 's'}${f.approval ? ' · asks first' : ''}`)),
-        h('textarea', { 'aria-label': `Input for ${f.name}`, placeholder: 'What should it work on? (optional)', style: 'min-height:60px;margin-top:8px', value: S.runInput[f.id] || '', oninput: (e) => (S.runInput[f.id] = e.target.value) }),
+        h(
+          'div',
+          { class: 'row' },
+          h('b', { class: 'grow' }, f.name),
+          h('span', { class: 'dim' }, `${f.steps} step${f.steps === 1 ? '' : 's'}${f.approval ? ' · asks first' : ''}`),
+        ),
+        h('textarea', {
+          'aria-label': `Input for ${f.name}`,
+          placeholder: 'What should it work on? (optional)',
+          style: 'min-height:60px;margin-top:8px',
+          value: S.runInput[f.id] || '',
+          oninput: (e) => (S.runInput[f.id] = e.target.value),
+        }),
         h('button', { class: 'btn', style: 'margin-top:8px', onclick: () => runFlow(f) }, 'Run'),
       ),
     ),
     F.recentRuns.length ? h('h2', {}, 'Recent runs') : null,
     F.recentRuns.map((r) =>
-      h('button', { class: 'card row', style: 'width:100%;text-align:left', onclick: () => ((S.runId = r.id), loadFlows()) }, h('span', { class: 'grow' }, r.name), h('span', { class: `pill ${r.status}` }, r.status), h('span', { class: 'dim' }, ago(r.startedAt))),
+      h(
+        'button',
+        { class: 'card row', style: 'width:100%;text-align:left', onclick: () => ((S.runId = r.id), loadFlows()) },
+        h('span', { class: 'grow' }, r.name),
+        h('span', { class: `pill ${r.status}` }, r.status),
+        h('span', { class: 'dim' }, ago(r.startedAt)),
+      ),
     ),
   );
 }
@@ -840,10 +1032,26 @@ function render() {
         ].map(([k, l]) =>
           h(
             'button',
-            { class: S.tab === k ? 'on' : '', onclick: () => ((S.tab = k), k === 'replies' ? (S.repliesMode === 'history' ? loadHistory() : loadReplies()) : k === 'flows' ? loadFlows() : k === 'more' ? loadMore() : render()) },
+            {
+              class: S.tab === k ? 'on' : '',
+              onclick: () => (
+                (S.tab = k),
+                k === 'replies'
+                  ? S.repliesMode === 'history'
+                    ? loadHistory()
+                    : loadReplies()
+                  : k === 'flows'
+                    ? loadFlows()
+                    : k === 'more'
+                      ? loadMore()
+                      : render()
+              ),
+            },
             l,
             k === 'flows' && pending ? h('span', { class: 'badge', 'aria-label': 'needs your OK' }) : null,
-            k === 'replies' && S.replies.some((r) => r.at > S.seenReplyAt) && S.tab !== 'replies' ? h('span', { class: 'badge', style: 'background:#a78bfa' }) : null,
+            k === 'replies' && S.replies.some((r) => r.at > S.seenReplyAt) && S.tab !== 'replies'
+              ? h('span', { class: 'badge', style: 'background:#a78bfa' })
+              : null,
             k === 'more' && S.state?.proposals ? h('span', { class: 'badge', style: 'background:#a78bfa', 'aria-label': 'brief suggestions waiting' }) : null,
           ),
         ),

@@ -73,7 +73,10 @@ async function sendTo(wc, prompt, { composerSelector, sendSelector, timeoutMs = 
   if (found.error === 'bad-selector') return { status: 'failed', error: 'Chat box selector in Settings is invalid' };
   if (!found.found) return { status: 'failed', error: 'Chat box not found (signed out, or page still loading?)' };
 
-  const norm = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
+  const norm = (t) =>
+    String(t ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
   const hasText = !!prompt.trim();
   wc.focus();
   await wc.executeJavaScript(composerScript(composerSelector, keepContent ? 'focus-end' : 'focus'));
