@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { DOT, errMsg, timeAgo } from '../lib/ui.js';
 import { btn } from './Modal.jsx';
+import { similarity, labelled } from '../lib/text.js';
 
 const TARGET = {
   pending: ['Queued', 'bg-zinc-800 text-zinc-400'],
@@ -12,7 +13,7 @@ const TARGET = {
   failed: ['Failed', 'bg-rose-500/15 text-rose-300'],
 };
 
-export default function RepliesView({ api, slots, version, selectedId, onSelect, onUsePrompt, onOpenPane, onResend, now }) {
+export default function RepliesView({ api, slots, version, selectedId, onSelect, onUsePrompt, onOpenPane, onResend, onOpenRun, now }) {
   const [search, setSearch] = useState('');
   const [list, setList] = useState([]);
   const [copied, setCopied] = useState(null);
@@ -30,6 +31,38 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
   }, [api, search, version]);
 
   const current = list.find((b) => b.id === selectedId) ?? (selectedId == null ? list[0] : null);
+  const [judge, setJudge] = useState('');
+
+  // How much each reply agrees with the others (shared wording), to spot the odd one out.
+  const agreement = useMemo(() => {
+    const done = (current?.targets ?? []).filter((t) => t.reply);
+    if (done.length < 2) return null;
+    const per = Object.fromEntries(
+      done.map((t) => [t.slotId, done.filter((o) => o !== t).reduce((n, o) => n + similarity(t.reply, o.reply), 0) / (done.length - 1)]),
+    );
+    const avg = Object.values(per).reduce((a, b) => a + b, 0) / done.length;
+    const odd = done.length >= 3 ? Object.entries(per).sort((a, b) => a[1] - b[1])[0] : null;
+    return { per, avg, odd: odd && odd[1] < avg * 0.7 ? odd[0] : null };
+  }, [current?.id, current?.targets.map((t) => t.reply?.length ?? 0).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function askJudge() {
+    const replies = current.targets.filter((t) => t.reply).map((t) => ({ name: slotsById[t.slotId]?.name ?? '?', text: t.reply }));
+    const runId = await api.runs.start({
+      flow: {
+        name: `Judge: ${current.prompt.slice(0, 40)}`,
+        steps: [
+          {
+            type: 'ask',
+            agents: [judge],
+            prompt: `Here are several answers to: "{{input}}"\n\n${labelled(replies)}\n\nSay which is best and why, note where they disagree, then write one improved answer that combines their strongest parts.`,
+          },
+        ],
+        options: { approval: 'auto', maxMessages: 1 },
+      },
+      input: current.prompt,
+    });
+    onOpenRun(runId);
+  }
 
   // Looking at the replies clears "waiting for you" on those accounts.
   useEffect(() => {
@@ -113,6 +146,34 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
                   </button>
                 </div>
               </div>
+              {agreement && (
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs" data-testid="agreement">
+                  <span className="text-zinc-400">
+                    Agreement:{' '}
+                    <b className="text-zinc-200">{agreement.avg >= 0.45 ? 'high' : agreement.avg >= 0.2 ? 'mixed' : 'low'}</b> ({Math.round(agreement.avg * 100)}% shared
+                    wording)
+                  </span>
+                  {agreement.odd && <span className="text-amber-300">· {slotsById[agreement.odd]?.name} stands out</span>}
+                  <span className="ml-auto flex items-center gap-1">
+                    <select value={judge} onChange={(e) => setJudge(e.target.value)} className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-zinc-300" aria-label="Judge">
+                      <option value="">Judge…</option>
+                      {slots.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button className={btn.outline} disabled={!judge} onClick={run(askJudge)}>
+                      Ask a judge
+                    </button>
+                  </span>
+                </div>
+              )}
+              {current.runId && (
+                <button className="mt-2 text-xs text-violet-300 hover:underline" onClick={() => onOpenRun(current.runId)}>
+                  Part of a flow run →
+                </button>
+              )}
               {current.attachments?.length > 0 && (
                 <ul className="mt-2 flex flex-wrap gap-1.5" title="Files aren't kept after sending; attach them again to resend">
                   {current.attachments.map((f, i) => (
@@ -135,7 +196,12 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
                     <header className="flex items-center gap-2 border-b border-zinc-800 px-3 py-2">
                       <span className={`h-2 w-2 rounded-full ${DOT[s?.color] ?? 'bg-zinc-600'}`} />
                       <span className="font-medium">{s?.name ?? 'Deleted account'}</span>
-                      <span className={`ml-auto rounded-full px-2 py-0.5 text-xs ${cls}`} title={t.error}>
+                      {agreement?.per[t.slotId] != null && (
+                        <span className={`ml-auto text-[11px] ${agreement.odd === t.slotId ? 'text-amber-300' : 'text-zinc-500'}`} title="How much this reply shares wording with the others">
+                          {Math.round(agreement.per[t.slotId] * 100)}% alike
+                        </span>
+                      )}
+                      <span className={`${agreement?.per[t.slotId] != null ? '' : 'ml-auto'} rounded-full px-2 py-0.5 text-xs ${cls}`} title={t.error}>
                         {label}
                       </span>
                     </header>
@@ -158,6 +224,13 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
                           </button>
                           <button className={btn.ghost} onClick={() => onUsePrompt(t.reply)} title="Put this reply in the broadcast box">
                             Use as prompt
+                          </button>
+                          <button
+                            className={btn.ghost}
+                            onClick={run(() => api.shared.saveText({ name: `${s?.name ?? 'reply'}-reply`, text: t.reply, source: s?.name ?? '' }).then(() => setCopied(`shelf-${t.slotId}`)))}
+                            title="Save as a file on the shared shelf (Brief tab), to send to other agents"
+                          >
+                            {copied === `shelf-${t.slotId}` ? 'On the shelf' : 'Save to shelf'}
                           </button>
                         </>
                       )}

@@ -84,15 +84,29 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
     return wc.executeJavaScript(probeScript({ replySelector, busySelector, prompt })).catch((e) => ({ error: String(e?.message || e) }));
   }
 
+  // A turn's reply as a promise (resolves with the text, '' if none came, null if the send failed).
+  const newTurn = (fields) => {
+    let resolve;
+    const promise = new Promise((r) => (resolve = r));
+    return { baseCount: 0, baseReply: '', started: 0, sawBusy: false, last: '', lastChange: 0, ...fields, promise, resolve };
+  };
+
   // Called just before a broadcast types into this account: remember what was on screen.
-  async function beginTurn(id, { broadcastId, prompt }) {
+  // meta travels with the turn to onReplyReady (which run it belongs to, mention hops...).
+  // Returns { newChat } so callers can tell a fresh conversation (no replies on screen yet).
+  async function beginTurn(id, { broadcastId, prompt, meta = null }) {
     const p = await probe(id, null);
-    get(id).turn = { broadcastId, prompt, baseCount: p?.count ?? 0, baseReply: p?.reply ?? '', started: 0, sawBusy: false, last: '', lastChange: 0 };
+    get(id).turn = newTurn({ broadcastId, prompt, meta, baseCount: p?.count ?? 0, baseReply: p?.reply ?? '' });
+    return { newChat: !!p && !p.error && p.method !== 'after-prompt' && p.count === 0, readable: !!p && !p.error };
+  }
+
+  function waitForReply(id) {
+    return get(id).turn?.promise ?? Promise.resolve(null);
   }
 
   function markSent(id) {
     const s = get(id);
-    if (!s.turn) s.turn = { prompt: '', baseCount: 0, baseReply: '', sawBusy: false, last: '', lastChange: 0 };
+    if (!s.turn) s.turn = newTurn({ prompt: '' });
     s.turn.started = Date.now();
     s.turn.lastChange = Date.now();
     setState(id, 'working', { error: '' });
@@ -101,6 +115,7 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
   }
 
   function markFailed(id, error) {
+    get(id).turn?.resolve(null);
     get(id).turn = null;
     setState(id, 'error', { error });
     onChange();
@@ -124,9 +139,10 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
     s.lastReply = reply;
     setState(id, hasReply ? 'ready' : 'idle', { unseen: hasReply });
     if (t?.broadcastId) db.setTargetReply(t.broadcastId, id, reply || null, hasReply ? 'replied' : 'no_reply');
+    t?.resolve?.(reply || '');
     if (hasReply) {
       db.logActivity(id, 'reply_received', reply.slice(0, 200));
-      onReplyReady?.(id, reply, t?.broadcastId ?? null);
+      onReplyReady?.(id, reply, t?.broadcastId ?? null, t?.meta ?? null);
     }
     onChange();
   }
@@ -141,6 +157,7 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
     if (p.error) {
       // Can't read the page (bad selector, script error): don't leave it stuck on "working".
       if (s.state === 'working' && now - (s.turn?.started ?? now) > 20_000) {
+        s.turn?.resolve?.(null);
         s.turn = null;
         setState(id, 'error', { error: p.error === 'bad-reply-selector' ? 'Reply selector in Settings is invalid' : "Couldn't read Muse's page" });
         onChange();
@@ -153,7 +170,7 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
       s.lastSeen = { count: p.count, reply: p.reply };
       // You typed into Muse yourself and it started generating.
       if (p.busy) {
-        s.turn = { prompt: '', baseCount: prev?.count ?? p.count, baseReply: prev?.reply ?? '', started: now, sawBusy: true, last: '', lastChange: now };
+        s.turn = newTurn({ prompt: '', baseCount: prev?.count ?? p.count, baseReply: prev?.reply ?? '', started: now, sawBusy: true, lastChange: now });
         setState(id, 'working', { error: '' });
         onChange();
       } else if (prev && p.method && p.method !== 'after-prompt' && p.reply && (p.count > prev.count || p.reply !== prev.reply)) {
@@ -203,13 +220,14 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
   }
 
   function forget(id) {
+    st.get(id)?.turn?.resolve?.(null);
     st.delete(id);
   }
 
   schedule();
   const isBusy = (id) => get(id).state === 'working';
 
-  return { beginTurn, markSent, markFailed, seen, statusOf, forget, isBusy, probeScript };
+  return { beginTurn, waitForReply, markSent, markFailed, seen, statusOf, forget, isBusy, probeScript };
 }
 
 module.exports = { createMonitor, probeScript };

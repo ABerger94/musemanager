@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld('muse', {
     remove: (id) => invoke('slots:delete', id),
     reorder: (ids) => invoke('slots:reorder', ids),
     setTeams: (id, teamIds) => invoke('slots:setTeams', id, teamIds),
+    sendRole: (id) => invoke('slots:sendRole', id),
     setNetwork: (id, cfg) => invoke('slots:setNetwork', id, cfg),
   },
   teams: {
@@ -100,6 +101,32 @@ contextBridge.exposeInMainWorld('muse', {
     exportCsv: (opts) => invoke('broadcasts:export', opts),
   },
   seen: (ids) => invoke('status:seen', ids),
+  flows: {
+    save: (f) => invoke('flows:save', f),
+    remove: (id) => invoke('flows:delete', id),
+  },
+  runs: {
+    start: (opts) => invoke('runs:start', opts),
+    list: (opts) => invoke('runs:list', opts),
+    get: (id) => invoke('runs:get', id),
+    stop: (id) => invoke('runs:stop', id),
+    decide: (id, decision) => invoke('runs:decide', id, decision),
+    remove: (id) => invoke('runs:delete', id),
+  },
+  triggers: {
+    save: (t) => invoke('triggers:save', t),
+    remove: (id) => invoke('triggers:delete', id),
+    runNow: (id) => invoke('triggers:runNow', id),
+  },
+  proposals: {
+    decide: (id, accept) => invoke('proposals:decide', id, accept),
+  },
+  shared: {
+    saveText: (opts) => invoke('shared:saveText', opts),
+    remove: (id) => invoke('shared:delete', id),
+    open: (id) => invoke('shared:open', id),
+    files: (ids) => invoke('shared:files', ids),
+  },
   templates: {
     save: (t) => invoke('templates:save', t),
     remove: (id) => invoke('templates:delete', id),

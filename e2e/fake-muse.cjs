@@ -119,7 +119,10 @@ function createFakeMuse(port) {
         } catch {
           msg = { text: body, files: [] };
         }
-        const reply = `Answer #${chat.filter((m) => m.role === 'user').length + 1} to "${msg.text}"${msg.files.length ? ` with ${msg.files.length} file(s)` : ''}`;
+        // Lines starting "ECHO " in the prompt come back verbatim at the end of the reply,
+        // so tests can make an agent "say" things (@mentions, BRIEF+:, APPROVED).
+        const echoed = msg.text.split('\n').filter((l) => l.startsWith('ECHO ')).map((l) => l.slice(5));
+        const reply = `Answer #${chat.filter((m) => m.role === 'user').length + 1} to "${msg.text}"${msg.files.length ? ` with ${msg.files.length} file(s)` : ''}${echoed.length ? `\n${echoed.join('\n')}` : ''}`;
         chat.push({ role: 'user', text: msg.text, files: msg.files }, { role: 'assistant', text: reply });
         res.end(JSON.stringify({ reply }));
       });
@@ -138,6 +141,8 @@ function createFakeMuse(port) {
         url: `http://localhost:${port}/`,
         // Messages each profile actually sent, by session
         inboxes: () => Object.values(chats).map((c) => c.filter((m) => m.role === 'user').map((m) => m.text)).filter((m) => m.length),
+        // Prompts received by the profile whose page shows this marker text (per-session lookup)
+        sentTo: () => Object.values(chats).map((c) => c.filter((m) => m.role === 'user').map((m) => m.text)),
         // Every message each profile sent, with the files that came with it
         messages: () => Object.values(chats).map((c) => c.filter((m) => m.role === 'user')).filter((m) => m.length),
         close: () => server.close(),

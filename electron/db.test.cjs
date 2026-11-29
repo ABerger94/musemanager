@@ -187,3 +187,48 @@ test('broadcasts remember which files were sent', () => {
   assert.deepEqual(got.attachments, [{ name: 'brief.pdf', size: 1234, type: 'application/pdf' }]);
   assert.ok(!JSON.stringify(got).includes('/secret/place'), 'file paths are not stored');
 });
+
+test('flows, runs, triggers, proposals, shared files and roles', () => {
+  const db = fresh();
+  const [milk, boo] = db.listSlots().map((s) => s.id);
+  assert.equal(db.updateSlot(milk, { role: 'You are the editor.' }).role, 'You are the editor.');
+
+  const f = db.saveFlow({ name: 'Relay', steps: [{ type: 'ask', agents: [milk], prompt: '{{input}}' }], options: { maxMessages: 5 } });
+  assert.equal(db.getFlow(f.id).options.maxMessages, 5);
+  assert.throws(() => db.saveFlow({ name: 'Empty', steps: [] }), /at least one step/);
+
+  const r = db.createRun({ flowId: f.id, name: 'Relay', input: 'go' });
+  db.addRunEvent(r, 'sent', milk, 'go');
+  db.addRunEvent(r, 'reply', milk, 'done');
+  db.updateRun(r, { status: 'running', messages: 1 });
+  assert.equal(db.getRun(r).endedAt, null);
+  db.updateRun(r, { status: 'done' });
+  assert.ok(db.getRun(r).endedAt);
+  assert.deepEqual(db.getRun(r).events.map((e) => e.kind), ['sent', 'reply']);
+  const r2 = db.createRun({ name: 'Stuck' });
+  db.closeStaleRuns();
+  assert.equal(db.getRun(r2).status, 'stopped');
+
+  const t = db.saveTrigger({ kind: 'schedule', time: '09:00', days: [1, 2, 3, 4, 5], flowId: f.id });
+  db.markTriggerRun(t.id, 123);
+  assert.equal(db.listTriggers()[0].lastRun, 123);
+  assert.throws(() => db.saveTrigger({ kind: 'nope' }), /Unknown/);
+
+  db.addProposal(boo, 'Launch date is March 3');
+  db.addProposal(boo, 'Launch date is March 3'); // duplicate ignored
+  const [p] = db.listProposals();
+  assert.equal(db.listProposals().length, 1);
+  db.updateSettings({ brief: 'Product: Muse' });
+  assert.equal(db.decideProposal(p.id, true), 'Product: Muse\n- Launch date is March 3');
+
+  db.addSharedFile({ name: 'milk-reply.md', path: '/x/milk-reply.md', source: 'Milk' });
+  assert.equal(db.listSharedFiles()[0].name, 'milk-reply.md');
+
+  const json = JSON.parse(JSON.stringify(db.exportData()));
+  const c = fresh();
+  c.importData(json);
+  assert.equal(c.getSlot(milk).role, 'You are the editor.');
+  assert.equal(c.listFlows()[0].name, 'Relay');
+  assert.equal(c.listTriggers()[0].time, '09:00');
+  assert.match(c.getSettings().brief, /March 3/);
+});

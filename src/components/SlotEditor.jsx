@@ -11,6 +11,7 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
     museUrl: slot?.museUrl ?? '',
     isBackup: slot?.isBackup ?? false,
     notes: slot?.notes ?? '',
+    role: slot?.role ?? '',
     teamIds: teams.filter((t) => slot && t.slotIds.includes(slot.id)).map((t) => t.id),
     vpnEnabled: slot?.vpnEnabled ?? false,
     vpnProxy: slot?.vpnProxy ?? '',
@@ -152,6 +153,9 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
             </p>
           )}
         </div>
+        <Field label="Role" hint="A standing briefing for this agent, e.g. “You are the editor: tighten, never add facts.” Sent at the start of each new chat (Settings), or with Send role; also {{role}}.">
+          <textarea className={`${inputCls} resize-y`} rows={2} value={form.role} onChange={set('role')} aria-label="Role" />
+        </Field>
         <Field label="Notes">
           <textarea className={`${inputCls} resize-none`} rows={2} value={form.notes} onChange={set('notes')} />
         </Field>

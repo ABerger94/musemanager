@@ -23,6 +23,7 @@ function buildMenu({ send, isDev }) {
       submenu: [
         { label: 'Dashboard', accelerator: 'CmdOrCtrl+Shift+D', click: () => send('tab:dashboard') },
         { label: 'Panes', accelerator: 'CmdOrCtrl+Shift+P', click: () => send('tab:panes') },
+        { label: 'Flows', accelerator: 'CmdOrCtrl+Shift+F', click: () => send('tab:flows') },
         { label: 'Focus Broadcast Box', accelerator: 'CmdOrCtrl+Shift+B', click: () => send('broadcast') },
         { label: 'Refresh Sign-in Status', accelerator: 'CmdOrCtrl+Shift+R', click: () => send('refresh') },
         { label: 'Lock Now', accelerator: 'CmdOrCtrl+Shift+L', click: () => send('lock') },
