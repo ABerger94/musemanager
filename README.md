@@ -152,6 +152,23 @@ Your phone becomes a remote for the laptop. You can broadcast to any account or 
 2. In Muse Manager, go to **Settings → Phone companion** and tick it on. The first time, Windows may ask whether Muse Manager can use the network; click **Allow**.
 3. Click **Pair a phone** and scan the QR code with the iPhone camera. Name the phone and tap **Pair**. Optionally, use Safari's Share → **Add to Home Screen**.
 
+**On the phone**
+- **Send:** pick accounts or a team, use a saved template, attach files or photos, and see each account go queued → sent → replied.
+- **Replies:** the **Latest** reply from each account, or **Broadcasts**: your recent broadcasts with every account's reply side by side. On any reply you can **Copy**, **Use as prompt**, **Forward…** it to other agents ("From Milk: …"), or **Re-read** it.
+- **Accounts:** tap an account at the top to see its role, notes and recent replies, or **Send only to** it.
+- **Flows:** run saved flows, approve or skip steps, watch the timeline, and **Stop**.
+- **More:** notifications, brief suggestions to **Add** or **Dismiss**, and this phone's connection details.
+
+**HTTPS and notifications (optional, recommended)**
+- **Turning on HTTPS:** in Tailscale's admin console, open **DNS** and turn on **HTTPS Certificates**. Then in Muse Manager, go to **Settings → Phone companion → Use HTTPS (Tailscale certificate)**. The app gets a free certificate for the laptop's tailnet name (like `asus.tail1234.ts.net`) and renews it automatically. The phone address becomes `https://…:3939`, so pair again from the new address.
+- **What HTTPS gives you:** Safari no longer says "Not Secure", the page opens on the phone even when the laptop can't be reached (it then shows the "Can't reach" banner), and notifications become possible.
+- **Notifications on iPhone** (iOS 16.4 or later): add the page to your Home Screen (Share → **Add to Home Screen**), open it from there, then go to **More → Notifications → Turn on**. You can choose any of:
+  - an agent replies to you
+  - a flow needs your OK (sent as urgent)
+  - a flow finishes or stops
+  - an account gets signed out
+- **What notifications contain:** each notification is encrypted on the laptop for your phone only, so Apple's push service can't read it. By default it says who replied, not what. To include the start of the reply, turn on **Settings → Phone companion → Show reply text in phone notifications**.
+
 **How it's protected**
 - **Tailscale only:** the server listens only on the laptop's Tailscale address, port 3939 (found when the app starts and re-checked every 30 s). It never listens on Wi-Fi or other networks. If Tailscale is down, it can't be reached at all. Traffic is encrypted by Tailscale, even though the address starts with `http://`.
 - **Pairing codes:** single-use and valid for 5 minutes. The phone then gets its own device token, and the laptop stores only a hash of it. The token travels in an `Authorization` header, never in a URL. The live-update stream uses one-minute, single-use tickets instead.
@@ -199,7 +216,7 @@ In a slot's **Edit** dialog, tick **VPN** and enter a proxy endpoint: `socks5://
 | Teams | `teams` + `slot_teams` tables |
 | Per-slot VPN | `electron/network.cjs`. Sets a proxy on the slot's own session before anything loads; answers proxy logins only with that slot's credentials. |
 | Files | `electron/attach.cjs`: hands files to the page's upload input (through the browser's DevTools protocol, like a file dialog), answers its file picker, or drops them onto the chat box. Only files you added through the app can be attached. |
-| Phone companion | `electron/companion-server.cjs` (HTTP server and API, built-in Node only), `electron/companion-auth.cjs` (pairing, hashed device tokens, tickets), `companion/` (the phone page). Devices are stored in `companion_devices`. |
+| Phone companion | `electron/companion-server.cjs` (HTTP/HTTPS server and API, built-in Node only), `electron/companion-auth.cjs` (pairing, hashed device tokens, tickets), `electron/webpush.cjs` (encrypted push: RFC 8291 and VAPID, built-in crypto), `electron/tailscale-tls.cjs` (Tailscale certificates), `companion/` (the phone page and its service worker). Devices and push subscriptions are stored in `companion_devices`. |
 | Flows | `electron/runner.cjs` (the step engine and guardrails), `electron/delivery.cjs` (the one place messages are typed into Muse), `electron/text.cjs` (mentions, BRIEF+, similarity). Runs are stored in `runs` / `run_events`. |
 | Status and replies | `electron/monitor.cjs` reads each running pane every 1–4 s (generating? newest reply?). Replies and broadcasts are stored in `broadcasts` / `broadcast_targets`. |
 | App lock | `electron/lock.cjs`, with the PIN stored as a scrypt hash in `settings` |
@@ -238,3 +255,4 @@ The app never sees or stores passwords. **Clear session** wipes a profile's cook
 6. ✅ Files in broadcasts
 7. ✅ Agents working together: flows, judge/agreement, brief and shelf, roles, @mentions, triggers and routines, guardrails
 8. ✅ Phone companion over Tailscale (Route 2)
+9. ✅ Phone companion, round 2: HTTPS, push notifications, offline page, history, forward, accounts, templates, brief on the phone

@@ -29,7 +29,27 @@ const S = {
   approvalText: null,
   toast: '',
   error: '',
+  repliesMode: 'latest', // latest | history
+  history: [],
+  openBroadcast: null, // id shown in the comparison
+  sheet: null, // { kind: 'account', id, data } | { kind: 'forward', name, text } | null
+  forwardTo: new Set(),
+  push: null, // { on, prefs, preview }
+  pushMsg: '',
+  brief: null,
 };
+
+// Open a given tab / run from the address (used by notification taps): /#tab=flows&run=12
+function readRoute() {
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (q.get('tab')) S.tab = q.get('tab');
+  if (q.get('run')) S.runId = Number(q.get('run'));
+}
+readRoute();
+window.addEventListener('hashchange', () => {
+  readRoute();
+  refreshAll();
+});
 
 // ---------- tiny DOM helper (text only, never innerHTML) ----------
 function h(tag, props, ...kids) {
@@ -38,10 +58,12 @@ function h(tag, props, ...kids) {
     if (v == null || v === false) continue;
     if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k === 'class') el.className = v;
+    // Through the style API: the page's security policy (rightly) blocks inline style attributes
+    else if (k === 'style') el.style.cssText = v;
     else if (k === 'value') el.value = v;
     else el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : String(kid));
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : String(kid));
   return el;
 }
 const ago = (t) => {
@@ -142,7 +164,10 @@ async function refreshAll() {
     S.state = await api('/api/state');
     if (S.lastBroadcast) S.lastBroadcast = await api(`/api/broadcasts/${S.lastBroadcast.id}`);
     if (S.tab === 'replies' || !S.replies.length) await loadReplies(false);
+    if (S.tab === 'replies' && S.repliesMode === 'history') await loadHistory(false);
     if (S.tab === 'flows' || S.state.pendingApprovals) await loadFlows(false);
+    if (S.tab === 'more') await loadMore(false);
+    if (S.sheet?.kind === 'account') S.sheet.data = await api(`/api/accounts/${S.sheet.id}`);
   } catch {}
   render();
 }
@@ -152,6 +177,27 @@ async function loadReplies(draw = true) {
   } catch {}
   if (draw) render();
 }
+async function loadHistory(draw = true) {
+  try {
+    S.history = await api('/api/broadcasts?limit=30');
+  } catch {}
+  if (draw) render();
+}
+async function loadMore(draw = true) {
+  try {
+    [S.push, S.brief] = await Promise.all([api('/api/push'), api('/api/brief')]);
+  } catch {}
+  if (draw) render();
+}
+async function openAccount(id) {
+  S.sheet = { kind: 'account', id, data: null };
+  render();
+  try {
+    S.sheet.data = await api(`/api/accounts/${id}`);
+  } catch {}
+  render();
+}
+
 async function loadFlows(draw = true) {
   try {
     S.flows = await api('/api/flows');
@@ -266,6 +312,113 @@ async function decide(id, action) {
   }
 }
 
+function copyText(t) {
+  const done = () => showToast('Copied');
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(t).then(done, () => fallbackCopy(t));
+  else fallbackCopy(t);
+}
+function fallbackCopy(t) {
+  const ta = h('textarea', { style: 'position:fixed;opacity:0' });
+  ta.value = t;
+  document.body.append(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
+  showToast('Copied');
+}
+function useAsPrompt(t) {
+  S.text = t;
+  S.sheet = null;
+  S.tab = 'send';
+  render();
+}
+async function forward() {
+  const { name, text } = S.sheet;
+  const targets = [...S.forwardTo];
+  try {
+    const r = await api('/api/broadcast', { method: 'POST', headers: { 'Idempotency-Key': uuid() }, json: { targets, text: `From ${name}:\n\n${text}` } });
+    S.lastBroadcast = await api(`/api/broadcasts/${r.broadcastId}`);
+    S.sheet = null;
+    S.forwardTo = new Set();
+    showToast(`Forwarded to ${r.targets.map((t) => t.name).join(', ')}`);
+  } catch (e) {
+    if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
+  }
+  render();
+}
+async function reread(broadcastId, slotId) {
+  try {
+    await api(`/api/broadcasts/${broadcastId}/reread`, { method: 'POST', json: { slotId } });
+    showToast('Read again');
+    await Promise.all([loadReplies(false), loadHistory(false)]);
+  } catch (e) {
+    if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
+  }
+  render();
+}
+
+// Notifications: needs HTTPS, and on iPhone the app added to the Home Screen (iOS 16.4+)
+const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const standalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+function pushSupport() {
+  if (!window.isSecureContext || !('serviceWorker' in navigator)) return 'https';
+  if (!('PushManager' in window)) return isIos && !standalone ? 'homescreen' : 'unsupported';
+  return 'ok';
+}
+const b64uToBytes = (s) => {
+  const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+};
+async function pushOn(prefs) {
+  S.pushMsg = '';
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') throw new Error('Notifications were not allowed. You can allow them in the phone’s Settings → Notifications.');
+    const reg = await navigator.serviceWorker.ready;
+    const { publicKey } = await api('/api/push/key');
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(publicKey) });
+    await api('/api/push/subscribe', { method: 'POST', json: { subscription: sub.toJSON(), prefs: prefs || S.push?.prefs || {} } });
+    S.pushMsg = 'Notifications are on.';
+  } catch (e) {
+    if (e.message !== 'unreachable' && e.message !== 'revoked') S.pushMsg = e.message;
+  }
+  await loadMore();
+}
+async function pushOff() {
+  try {
+    const reg = await navigator.serviceWorker?.ready;
+    const sub = await reg?.pushManager?.getSubscription();
+    if (sub) await sub.unsubscribe();
+  } catch {}
+  try {
+    await api('/api/push/subscribe', { method: 'DELETE' });
+  } catch {}
+  S.pushMsg = 'Notifications are off.';
+  await loadMore();
+}
+async function pushTest() {
+  try {
+    const r = await api('/api/push/test', { method: 'POST' });
+    S.pushMsg = r.ok ? 'Sent. It should arrive in a few seconds.' : `Didn’t send: ${r.error || `push service answered ${r.status}`}`;
+  } catch (e) {
+    S.pushMsg = e.message;
+  }
+  render();
+}
+async function setPushPref(kind, on) {
+  const prefs = { ...(S.push?.prefs || {}), [kind]: on };
+  if (S.push?.on) await pushOn(prefs);
+}
+async function decideProposal(id, accept) {
+  try {
+    await api(`/api/proposals/${id}`, { method: 'POST', json: { accept } });
+  } catch {}
+  await loadMore();
+}
+
+if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
 // ---------- views ----------
 function banner() {
   if (S.conn === 'unreachable')
@@ -287,7 +440,7 @@ function strip() {
     'div',
     { class: 'strip', 'data-testid': 'strip' },
     st.slots.map((s) =>
-      h('span', { class: 'chip', title: STATUS[s.status] }, h('span', { class: `dot c-${s.color}` }), s.name, h('small', { class: `st-${s.status}` }, STATUS[s.status] || s.status)),
+      h('button', { class: 'chip', title: STATUS[s.status], onclick: () => openAccount(s.id) }, h('span', { class: `dot c-${s.color}` }), s.name, h('small', { class: `st-${s.status}` }, STATUS[s.status] || s.status)),
     ),
     h('span', { class: 'chip' }, h('small', {}, `${st.sentToday} sent today`)),
     st.desktopLocked ? h('span', { class: 'chip' }, h('small', {}, '🔒 desktop locked')) : null,
@@ -325,7 +478,27 @@ function sendView() {
       h('button', { class: 'link', onclick: () => pick(st.slots.filter((s) => s.signedIn && !s.isBackup).map((s) => s.id)) }, 'All signed in'),
       h('button', { class: 'link', onclick: () => pick([]) }, 'None'),
     ),
-    h('h2', {}, 'Message'),
+    h(
+      'div',
+      { class: 'row', style: 'margin-top:18px;margin-bottom:8px' },
+      h('h2', { class: 'grow', style: 'margin:0' }, 'Message'),
+      st.templates?.length
+        ? h(
+            'select',
+            {
+              class: 'link',
+              'aria-label': 'Template',
+              onchange: (e) => {
+                const t = st.templates.find((x) => x.id === e.target.value);
+                if (t) S.text = t.body;
+                render();
+              },
+            },
+            h('option', { value: '' }, 'Templates…'),
+            st.templates.map((t) => h('option', { value: t.id }, t.name)),
+          )
+        : null,
+    ),
     h('textarea', { 'aria-label': 'Message', placeholder: 'One message for every selected account…', value: S.text, oninput: (e) => ((S.text = e.target.value), updateSendBtn()) }),
     S.files.length || S.uploading
       ? h('div', { class: 'files' }, S.files.map((f) => h('span', { class: 'file' }, `📎 ${f.name} `, h('button', { 'aria-label': `Remove ${f.name}`, onclick: () => ((S.files = S.files.filter((x) => x !== f)), render()) }, '✕'))), S.uploading ? h('span', { class: 'dim' }, S.uploading) : null)
@@ -353,13 +526,70 @@ function updateSendBtn() {
   if (btn) btn.disabled = S.sending || !S.targets.size || (!S.text.trim() && !S.files.length) || !!S.uploading;
 }
 
+function replyActions(name, text, broadcastId, slotId) {
+  return h(
+    'div',
+    { class: 'actions' },
+    h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), copyText(text)) }, 'Copy'),
+    h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), useAsPrompt(text)) }, 'Use as prompt'),
+    h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), (S.sheet = { kind: 'forward', name, text }), (S.forwardTo = new Set()), render()) }, 'Forward…'),
+    broadcastId ? h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), reread(broadcastId, slotId)) }, 'Re-read') : null,
+  );
+}
+
 function repliesView() {
-  const list = [...S.replies].sort((a, b) => b.at - a.at);
   const color = (id) => S.state?.slots.find((s) => s.id === id)?.color || 'violet';
+  const seg = h(
+    'div',
+    { class: 'seg' },
+    [
+      ['latest', 'Latest'],
+      ['history', 'Broadcasts'],
+    ].map(([k, l]) =>
+      h('button', { class: S.repliesMode === k ? 'on' : '', onclick: () => ((S.repliesMode = k), (S.openBroadcast = null), k === 'history' ? loadHistory() : render()) }, l),
+    ),
+  );
+
+  if (S.repliesMode === 'history') {
+    const b = S.history.find((x) => x.id === S.openBroadcast);
+    if (b)
+      return h(
+        'div',
+        { class: 'wrap', 'data-testid': 'compare' },
+        seg,
+        h('button', { class: 'link', onclick: () => ((S.openBroadcast = null), render()) }, '‹ All broadcasts'),
+        h('div', { class: 'card' }, h('div', { class: 'text-pre' }, b.prompt), b.attachments.length ? h('div', { class: 'dim' }, `📎 ${b.attachments.join(', ')}`) : null, h('div', { class: 'dim' }, ago(b.createdAt))),
+        b.targets.map((t) =>
+          h(
+            'div',
+            { class: 'card reply', 'data-slot': t.name },
+            h('div', { class: 'row' }, h('span', { class: `dot c-${color(t.slotId)}` }), h('b', { class: 'grow' }, t.name), h('span', { class: `pill ${t.status}` }, t.status.replace('_', ' '))),
+            t.reply ? h('div', { class: 'text' }, t.reply) : h('div', { class: 'dim', style: 'margin-top:6px' }, t.status === 'failed' ? 'Not sent.' : 'No reply yet.'),
+            t.reply ? replyActions(t.name, t.reply, b.id, t.slotId) : null,
+          ),
+        ),
+      );
+    return h(
+      'div',
+      { class: 'wrap', 'data-testid': 'history' },
+      seg,
+      S.history.length ? null : h('p', { class: 'dim' }, 'Broadcasts you send show up here.'),
+      S.history.map((x) =>
+        h(
+          'button',
+          { class: 'card', style: 'width:100%;text-align:left', onclick: () => ((S.openBroadcast = x.id), render()) },
+          h('div', { class: 'clamp2' }, x.prompt || '(files only)'),
+          h('div', { class: 'row dim', style: 'margin-top:6px' }, x.targets.map((t) => h('span', { class: `dot c-${color(t.slotId)}` })), h('span', { class: 'grow' }, `${x.targets.filter((t) => t.reply).length}/${x.targets.length} replied`), ago(x.createdAt)),
+        ),
+      ),
+    );
+  }
+
+  const list = [...S.replies].sort((a, b) => b.at - a.at);
   const view = h(
     'div',
     { class: 'wrap', 'data-testid': 'replies' },
-    h('h2', {}, 'Latest replies'),
+    seg,
     list.length ? null : h('p', { class: 'dim' }, 'Replies captured on the laptop show up here.'),
     list.map((r) => {
       const open = S.expanded.has(r.slotId);
@@ -369,6 +599,7 @@ function repliesView() {
         h('div', { class: 'row' }, h('span', { class: `dot c-${color(r.slotId)}` }), h('b', { class: 'grow' }, r.name), h('span', { class: 'dim' }, ago(r.at))),
         h('div', { class: 'dim', style: 'margin-top:4px' }, `↳ ${r.prompt.slice(0, 120)}`),
         h('div', { class: `text${open ? '' : ' clamp'}` }, r.reply),
+        open ? replyActions(r.name, r.reply, r.broadcastId, r.slotId) : null,
       );
     }),
   );
@@ -376,6 +607,117 @@ function repliesView() {
   const newest = Math.max(0, ...list.map((r) => r.at));
   if (newest > S.seenReplyAt) setTimeout(() => ((S.seenReplyAt = newest), localStorage.setItem('mm.seenReplyAt', newest)), 1500);
   return view;
+}
+
+function moreView() {
+  const sup = pushSupport();
+  const P = S.push;
+  const KINDS = [
+    ['replies', 'An agent replies to you'],
+    ['approvals', 'A flow needs your OK'],
+    ['flows', 'A flow finishes or stops'],
+    ['signouts', 'An account gets signed out'],
+  ];
+  const B = S.brief;
+  return h(
+    'div',
+    { class: 'wrap', 'data-testid': 'more' },
+    h('h2', {}, 'Notifications'),
+    h(
+      'div',
+      { class: 'card' },
+      sup === 'https'
+        ? h('p', { class: 'muted', style: 'margin:0' }, 'Notifications need the secure (https) address. On the laptop: Settings → Phone companion → Use HTTPS, then pair this phone again from the new address.')
+        : sup === 'homescreen'
+          ? h('p', { class: 'muted', style: 'margin:0' }, 'On iPhone, notifications work once this page is on your Home Screen: tap Share → Add to Home Screen, then open it from there.')
+          : sup === 'unsupported'
+            ? h('p', { class: 'muted', style: 'margin:0' }, 'This browser can’t show web notifications.')
+            : P
+              ? [
+                  h('div', { class: 'row' }, h('span', { class: 'grow' }, P.on ? '🔔 On for this phone' : '🔕 Off'), P.on ? h('button', { class: 'btn ghost', onclick: pushOff }, 'Turn off') : h('button', { class: 'btn', onclick: () => pushOn() }, 'Turn on')),
+                  P.on
+                    ? [
+                        KINDS.map(([k, l]) =>
+                          h('label', { class: 'row toggle' }, h('input', { type: 'checkbox', checked: P.prefs[k] !== false, onchange: (e) => setPushPref(k, e.target.checked) }), l),
+                        ),
+                        h('button', { class: 'link', onclick: pushTest }, 'Send a test notification'),
+                        h('p', { class: 'dim', style: 'margin:6px 0 0' }, P.preview ? 'Notifications include the start of each reply.' : 'Notifications don’t include reply text (change on the laptop: Settings → Phone companion).'),
+                      ]
+                    : null,
+                ]
+              : h('span', { class: 'dim' }, 'Loading…'),
+      S.pushMsg ? h('p', { class: 'dim', role: 'status' }, S.pushMsg) : null,
+    ),
+    h('h2', {}, 'Brief'),
+    B
+      ? h(
+          'div',
+          { class: 'card', 'data-testid': 'brief' },
+          B.proposals.length
+            ? B.proposals.map((p) =>
+                h(
+                  'div',
+                  { class: 'proposal' },
+                  h('div', {}, p.text),
+                  h('div', { class: 'row dim' }, h('span', { class: 'grow' }, `from ${p.name} · ${ago(p.at)}`), h('button', { class: 'btn', onclick: () => decideProposal(p.id, true) }, 'Add'), h('button', { class: 'btn ghost', onclick: () => decideProposal(p.id, false) }, 'Dismiss')),
+                ),
+              )
+            : h('p', { class: 'dim', style: 'margin:0' }, 'No suggestions waiting.'),
+          B.brief ? h('details', {}, h('summary', { class: 'dim' }, 'Show the brief'), h('div', { class: 'text-pre' }, B.brief)) : null,
+        )
+      : h('div', { class: 'dim' }, 'Loading…'),
+    h('h2', {}, 'This phone'),
+    h(
+      'div',
+      { class: 'card' },
+      h('div', { class: 'row kv' }, h('span', { class: 'grow' }, 'Laptop'), h('span', { class: 'dim' }, location.host)),
+      h('div', { class: 'row kv' }, h('span', { class: 'grow' }, 'Connection'), h('span', { class: 'dim' }, location.protocol === 'https:' ? 'Encrypted (https + Tailscale)' : 'Encrypted by Tailscale')),
+      h('button', { class: 'btn ghost', style: 'margin-top:10px', onclick: () => confirm('Forget this phone? You’ll need to pair again.') && forget() }, 'Forget this phone'),
+    ),
+  );
+}
+
+function sheetView() {
+  const sh = S.sheet;
+  if (!sh) return null;
+  const close = () => ((S.sheet = null), render());
+  let body;
+  if (sh.kind === 'forward') {
+    body = [
+      h('h1', {}, `Forward ${sh.name}’s reply`),
+      h('div', { class: 'text clamp', style: 'margin:8px 0' }, sh.text),
+      h(
+        'div',
+        { class: 'wrapline' },
+        (S.state?.slots || [])
+          .filter((s) => s.name !== sh.name)
+          .map((s) => h('button', { class: `chip${S.forwardTo.has(s.id) ? ' on' : ''}`, onclick: () => (S.forwardTo.has(s.id) ? S.forwardTo.delete(s.id) : S.forwardTo.add(s.id), render()) }, h('span', { class: `dot c-${s.color}` }), s.name)),
+      ),
+      h('button', { class: 'btn big', style: 'margin-top:12px', disabled: !S.forwardTo.size, onclick: forward }, `Forward to ${S.forwardTo.size || '…'}`),
+    ];
+  } else {
+    const a = sh.data;
+    body = a
+      ? [
+          h('div', { class: 'row', style: 'padding-right:36px' }, h('span', { class: `dot c-${a.color}` }), h('h1', { class: 'grow' }, a.name), h('small', { class: `st-${a.status}` }, STATUS[a.status] || a.status)),
+          a.role ? h('p', { class: 'dim' }, `🎭 ${a.role}`) : null,
+          a.notes ? h('p', { class: 'dim' }, a.notes) : null,
+          h('button', { class: 'btn big', style: 'margin:8px 0', onclick: () => ((S.targets = new Set([a.id])), localStorage.setItem('mm.targets', JSON.stringify([a.id])), (S.sheet = null), (S.tab = 'send'), render()) }, `Send only to ${a.name}`),
+          h('h2', {}, 'Recent'),
+          a.history.length ? null : h('p', { class: 'dim' }, 'Nothing yet.'),
+          a.history.map((x) =>
+            h(
+              'div',
+              { class: 'card reply' },
+              h('div', { class: 'dim clamp2' }, `↳ ${x.prompt}`),
+              x.reply ? h('div', { class: 'text clamp' }, x.reply) : h('div', { class: 'dim' }, x.status.replace('_', ' ')),
+              x.reply ? replyActions(a.name, x.reply, x.broadcastId, a.id) : null,
+            ),
+          ),
+        ]
+      : [h('p', { class: 'dim' }, 'Loading…')];
+  }
+  return h('div', { class: 'sheet-bg', onclick: (e) => e.target === e.currentTarget && close() }, h('div', { class: 'sheet', role: 'dialog' }, h('button', { class: 'link close', onclick: close, 'aria-label': 'Close' }, '✕'), body));
 }
 
 function flowsView() {
@@ -486,7 +828,7 @@ function render() {
       {},
       banner(),
       strip(),
-      S.tab === 'send' ? sendView() : S.tab === 'replies' ? repliesView() : flowsView(),
+      S.tab === 'send' ? sendView() : S.tab === 'replies' ? repliesView() : S.tab === 'more' ? moreView() : flowsView(),
       h(
         'nav',
         { class: 'tabs' },
@@ -494,16 +836,19 @@ function render() {
           ['send', 'Send'],
           ['replies', 'Replies'],
           ['flows', 'Flows'],
+          ['more', 'More'],
         ].map(([k, l]) =>
           h(
             'button',
-            { class: S.tab === k ? 'on' : '', onclick: () => ((S.tab = k), k === 'replies' ? loadReplies() : k === 'flows' ? loadFlows() : render()) },
+            { class: S.tab === k ? 'on' : '', onclick: () => ((S.tab = k), k === 'replies' ? (S.repliesMode === 'history' ? loadHistory() : loadReplies()) : k === 'flows' ? loadFlows() : k === 'more' ? loadMore() : render()) },
             l,
             k === 'flows' && pending ? h('span', { class: 'badge', 'aria-label': 'needs your OK' }) : null,
             k === 'replies' && S.replies.some((r) => r.at > S.seenReplyAt) && S.tab !== 'replies' ? h('span', { class: 'badge', style: 'background:#a78bfa' }) : null,
+            k === 'more' && S.state?.proposals ? h('span', { class: 'badge', style: 'background:#a78bfa', 'aria-label': 'brief suggestions waiting' }) : null,
           ),
         ),
       ),
+      sheetView(),
       S.toast ? h('div', { class: 'toast', role: 'status' }, S.toast) : null,
     );
   }

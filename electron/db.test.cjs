@@ -242,3 +242,16 @@ test('per-account page selectors: only known keys, blanks dropped, kept in backu
   c.importData(JSON.parse(JSON.stringify(db.exportData())));
   assert.deepEqual(c.getSlot(claude).selectors, { reply: '.font-claude-response' });
 });
+
+test('phone push subscriptions: stored per device, dropped on revoke', () => {
+  const db = fresh();
+  db.addDevice({ id: 'd1', label: 'iPhone', tokenHash: 'h1' });
+  db.setDevicePush('d1', { endpoint: 'https://web.push.apple.com/x', keys: { p256dh: 'p', auth: 'a' } }, { replies: true });
+  assert.equal(db.pushDevices().length, 1);
+  assert.deepEqual(db.devicePush('d1'), { on: true, prefs: { replies: true } });
+  assert.equal(db.listDevices()[0].push, true);
+  db.revokeDevice('d1');
+  assert.equal(db.pushDevices().length, 0, 'a revoked phone gets no notifications');
+  db.setDevicePush('d1', { endpoint: 'x' }, {});
+  assert.equal(db.pushDevices().length, 0, 'and cannot subscribe again');
+});

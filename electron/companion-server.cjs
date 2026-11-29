@@ -2,6 +2,7 @@
 // and its API, bound ONLY to this computer's Tailscale address. It is a second front-end on the
 // same engine: every action goes through handlers supplied by the main process.
 const http = require('node:http');
+const https = require('node:https');
 const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -43,11 +44,14 @@ const STATIC = {
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
+  '/sw.js': ['sw.js', 'text/javascript; charset=utf-8'],
 };
 
-function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBindAddress = resolveTailscaleIPv4, port = PORT }) {
+// getTls(): null for plain HTTP, or { cert, key, hostname, fingerprint } to serve HTTPS on the tailnet name
+function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBindAddress = resolveTailscaleIPv4, getTls = async () => null, port = PORT }) {
   let server = null;
   let boundIp = null;
+  let boundTls = null; // fingerprint of the certificate in use, or null for HTTP
   let status = { state: 'off' }; // off | listening | no-tailscale | error
   const sockets = new Set();
   const streams = new Set(); // { res, deviceId }
@@ -112,7 +116,13 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
 
     if (req.method === 'GET' && STATIC[p]) {
       const [file, type] = STATIC[p];
-      res.writeHead(200, { 'Content-Type': type, 'Content-Security-Policy': PAGE_CSP, ...SECURITY_HEADERS });
+      res.writeHead(200, {
+        'Content-Type': type,
+        'Content-Security-Policy': PAGE_CSP,
+        ...SECURITY_HEADERS,
+        ...(file === 'sw.js' ? { 'Service-Worker-Allowed': '/' } : {}),
+        ...(boundTls ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
+      });
       return res.end(fs.readFileSync(path.join(staticDir, file)));
     }
     if (req.method === 'GET' && p === '/icon.png') {
@@ -204,6 +214,43 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       return b ? send(res, 200, b) : send(res, 404, { error: 'Not found' });
     }
 
+    if (req.method === 'GET' && p === '/api/broadcasts') return send(res, 200, await handlers.listBroadcasts(Math.min(50, Number(url.searchParams.get('limit')) || 20)));
+    if (req.method === 'POST' && (m = p.match(/^\/api\/broadcasts\/(\d+)\/reread$/))) {
+      const { slotId } = await readJson(req);
+      const r = await handlers.reread(Number(m[1]), String(slotId ?? ''));
+      if (!r.ok) return send(res, 409, { error: r.error });
+      log(device, 're-read a reply', `broadcast ${m[1]}`);
+      return send(res, 200, r);
+    }
+    if (req.method === 'GET' && (m = p.match(/^\/api\/accounts\/([\w-]+)$/))) {
+      const a = await handlers.account(m[1]);
+      return a ? send(res, 200, a) : send(res, 404, { error: 'Not found' });
+    }
+    if (req.method === 'GET' && p === '/api/brief') return send(res, 200, await handlers.brief());
+    if (req.method === 'POST' && (m = p.match(/^\/api\/proposals\/(\d+)$/))) {
+      const { accept } = await readJson(req);
+      await handlers.decideProposal(Number(m[1]), !!accept);
+      log(device, accept ? 'added a brief suggestion' : 'dismissed a brief suggestion', `#${m[1]}`);
+      return send(res, 200, { ok: true });
+    }
+
+    // Push notifications for this phone
+    if (req.method === 'GET' && p === '/api/push/key') return send(res, 200, { publicKey: await handlers.pushKey() });
+    if (req.method === 'POST' && p === '/api/push/subscribe') {
+      const { subscription, prefs } = await readJson(req);
+      const r = await handlers.pushSubscribe(device.id, subscription, prefs);
+      if (!r.ok) return send(res, 400, { error: r.error });
+      log(device, 'turned on notifications', '');
+      return send(res, 200, r);
+    }
+    if (req.method === 'DELETE' && p === '/api/push/subscribe') {
+      await handlers.pushUnsubscribe(device.id);
+      log(device, 'turned off notifications', '');
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === 'GET' && p === '/api/push') return send(res, 200, await handlers.pushState(device.id));
+    if (req.method === 'POST' && p === '/api/push/test') return send(res, 200, await handlers.pushTest(device.id));
+
     if (req.method === 'GET' && p === '/api/flows') return send(res, 200, await handlers.flows());
     if (req.method === 'POST' && (m = p.match(/^\/api\/flows\/([\w-]+)\/run$/))) {
       const body = await readJson(req);
@@ -248,9 +295,9 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     });
   }
 
-  function listen(ip) {
+  function listen(ip, tls) {
     return new Promise((resolve) => {
-      const s = http.createServer(onRequest);
+      const s = tls ? https.createServer({ cert: tls.cert, key: tls.key, minVersion: 'TLSv1.2' }, onRequest) : http.createServer(onRequest);
       s.on('connection', (sock) => {
         sockets.add(sock);
         sock.on('close', () => sockets.delete(sock));
@@ -262,7 +309,10 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       s.listen(port, ip, () => {
         server = s;
         boundIp = ip;
-        status = { state: 'listening', ip, url: `http://${ip}:${port}` };
+        boundTls = tls?.fingerprint ?? null;
+        status = tls
+          ? { state: 'listening', ip, https: true, hostname: tls.hostname, validTo: tls.validTo, url: `https://${tls.hostname}:${port}`, warning: tls.warning }
+          : { state: 'listening', ip, https: false, url: `http://${ip}:${port}`, httpsError: tlsError };
         resolve(true);
       });
     });
@@ -276,21 +326,41 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     server?.close();
     server = null;
     boundIp = null;
+    boundTls = null;
   }
 
   // Start (or re-bind if the Tailscale address changed, or appeared/disappeared).
+  let tlsError = null;
   async function sync() {
     const ip = getBindAddress();
-    if (ip && ip === boundIp && server) return;
+    let tls = null;
+    tlsError = null;
+    if (ip) {
+      try {
+        tls = await getTls();
+        if (tls && !tls.ok) {
+          tlsError = tls.error;
+          tls = null;
+        }
+      } catch (e) {
+        tlsError = e.message;
+      }
+    }
+    // Nothing changed: same address, same certificate (or still plain HTTP)
+    if (ip && ip === boundIp && server && (tls?.fingerprint ?? null) === boundTls) {
+      if (status.state === 'listening' && !status.https) status.httpsError = tlsError;
+      return;
+    }
     closeServer();
     if (!ip) {
       status = { state: 'no-tailscale' };
       return;
     }
-    await listen(ip);
+    await listen(ip, tls);
   }
 
   return {
+    resync: () => sync(),
     async start() {
       await sync();
       clearInterval(watchTimer);
