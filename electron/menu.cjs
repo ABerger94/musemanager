@@ -25,6 +25,7 @@ function buildMenu({ send, isDev }) {
         { label: 'Panes', accelerator: 'CmdOrCtrl+Shift+P', click: () => send('tab:panes') },
         { label: 'Focus Broadcast Box', accelerator: 'CmdOrCtrl+Shift+B', click: () => send('broadcast') },
         { label: 'Refresh Sign-in Status', accelerator: 'CmdOrCtrl+Shift+R', click: () => send('refresh') },
+        { label: 'Lock Now', accelerator: 'CmdOrCtrl+Shift+L', click: () => send('lock') },
         { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },

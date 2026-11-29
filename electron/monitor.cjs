@@ -1,0 +1,215 @@
+// Watches each running Muse pane to know what every agent is doing:
+//   working   – Muse is generating (a Stop button is showing, or a new reply is still growing)
+//   ready     – a new reply arrived that you haven't looked at yet ("waiting for you")
+//   idle      – signed in, nothing happening
+//   error     – the last broadcast to it failed
+//   signed_out
+// It also captures each reply's text so broadcasts can be compared side by side.
+// Works from page structure, so it may need the reply / busy selectors in Settings for a given site.
+
+const ASSISTANT_GUESS = [
+  '[data-message-author-role="assistant"]',
+  '[data-role="assistant"]',
+  '[data-author="assistant"]',
+  '[data-testid*="assistant" i]',
+  '[class*="assistant-message" i]',
+  '[class*="assistantMessage" i]',
+  '[class*="bot-message" i]',
+].join(',');
+
+function probeScript({ replySelector, busySelector, prompt }) {
+  return `(() => {
+    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+    const all = (sel) => { try { return [...document.querySelectorAll(sel)].filter(vis); } catch { return null; } };
+    const busySel = ${JSON.stringify(busySelector || '')};
+    let busy;
+    if (busySel) busy = (all(busySel) || []).length > 0;
+    else busy = [...document.querySelectorAll('button,[role="button"]')].some((b) => {
+      if (!vis(b) || b.disabled) return false;
+      const label = (b.getAttribute('aria-label') || b.title || b.innerText || '').trim();
+      return /^stop\\b|stop (generating|responding|streaming)|cancel (generation|response)/i.test(label);
+    });
+    const replySel = ${JSON.stringify(replySelector || '')};
+    const prompt = ${JSON.stringify(prompt || '')};
+    let els = all(replySel || ${JSON.stringify(ASSISTANT_GUESS)});
+    if (replySel && els === null) return { error: 'bad-reply-selector', busy };
+    if (els && els.length) return { busy, method: replySel ? 'selector' : 'auto', count: els.length, reply: els[els.length - 1].innerText.trim().slice(0, 50000) };
+    if (prompt) {
+      // Fallback: find the bubble that holds exactly your prompt, and take the text that follows it.
+      const want = prompt.trim().replace(/\\s+/g, ' ');
+      const norm = (t) => (t || '').trim().replace(/\\s+/g, ' ');
+      const mine = [...document.querySelectorAll('body *')].filter((el) => vis(el) && !el.matches('textarea,[contenteditable],input') && norm(el.innerText) === want);
+      const anchor = mine[mine.length - 1];
+      if (anchor) {
+        const parts = [];
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (anchor.contains(n) || !(anchor.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+          const el = n.parentElement;
+          if (!el || !vis(el) || el.closest('textarea,[contenteditable],button,script,style,[role="button"]')) continue;
+          const t = n.textContent.trim();
+          if (t) parts.push(t);
+        }
+        return { busy, method: 'after-prompt', count: 0, reply: parts.join('\\n').slice(0, 50000) };
+      }
+    }
+    return { busy, method: null, count: 0, reply: '' };
+  })()`;
+}
+
+const STABLE_MS = 2500; // a reply that hasn't changed for this long (and no Stop button) is finished
+const NO_REPLY_MS = 90_000; // give up waiting for a reply after this long
+const MAX_TURN_MS = 15 * 60_000;
+
+function createMonitor({ db, panes, onChange, onReplyReady }) {
+  const st = new Map(); // slotId -> { state, unseen, turn, lastReply, error, since }
+  let timer = null;
+
+  const get = (id) => {
+    if (!st.has(id)) st.set(id, { state: 'idle', unseen: false, turn: null, error: '', since: Date.now() });
+    return st.get(id);
+  };
+  const setState = (id, state, extra = {}) => {
+    const s = get(id);
+    const changed = s.state !== state;
+    Object.assign(s, extra, { state });
+    if (changed) s.since = Date.now();
+    return changed;
+  };
+
+  async function probe(id, prompt) {
+    const wc = panes.contents(id);
+    if (!wc || wc.isLoading()) return null;
+    const { replySelector, busySelector } = db.getSettings();
+    return wc.executeJavaScript(probeScript({ replySelector, busySelector, prompt })).catch((e) => ({ error: String(e?.message || e) }));
+  }
+
+  // Called just before a broadcast types into this account: remember what was on screen.
+  async function beginTurn(id, { broadcastId, prompt }) {
+    const p = await probe(id, null);
+    get(id).turn = { broadcastId, prompt, baseCount: p?.count ?? 0, baseReply: p?.reply ?? '', started: 0, sawBusy: false, last: '', lastChange: 0 };
+  }
+
+  function markSent(id) {
+    const s = get(id);
+    if (!s.turn) s.turn = { prompt: '', baseCount: 0, baseReply: '', sawBusy: false, last: '', lastChange: 0 };
+    s.turn.started = Date.now();
+    s.turn.lastChange = Date.now();
+    setState(id, 'working', { error: '' });
+    onChange();
+    schedule();
+  }
+
+  function markFailed(id, error) {
+    get(id).turn = null;
+    setState(id, 'error', { error });
+    onChange();
+  }
+
+  // You looked at it (focused the pane, or opened the comparison): clear "waiting for you".
+  function seen(id) {
+    const s = get(id);
+    if (s.state === 'ready' || s.state === 'error') {
+      setState(id, 'idle', { unseen: false, error: '' });
+      onChange();
+    }
+  }
+
+  async function finish(id, s, reply, p = null) {
+    const t = s.turn;
+    s.turn = null;
+    // What's on screen now, so a later reply (even a quick one) is recognised as new.
+    s.lastSeen = p && p.method !== 'after-prompt' ? { count: p.count, reply: p.reply } : null;
+    const hasReply = !!reply;
+    s.lastReply = reply;
+    setState(id, hasReply ? 'ready' : 'idle', { unseen: hasReply });
+    if (t?.broadcastId) db.setTargetReply(t.broadcastId, id, reply || null, hasReply ? 'replied' : 'no_reply');
+    if (hasReply) {
+      db.logActivity(id, 'reply_received', reply.slice(0, 200));
+      onReplyReady?.(id, reply, t?.broadcastId ?? null);
+    }
+    onChange();
+  }
+
+  async function tickOne(id) {
+    const s = get(id);
+    const slot = db.getSlot(id);
+    if (!slot) return;
+    const p = await probe(id, s.turn?.prompt);
+    if (!p) return;
+    const now = Date.now();
+    if (p.error) {
+      // Can't read the page (bad selector, script error): don't leave it stuck on "working".
+      if (s.state === 'working' && now - (s.turn?.started ?? now) > 20_000) {
+        s.turn = null;
+        setState(id, 'error', { error: p.error === 'bad-reply-selector' ? 'Reply selector in Settings is invalid' : "Couldn't read Muse's page" });
+        onChange();
+      }
+      return;
+    }
+
+    if (s.state !== 'working') {
+      const prev = s.lastSeen;
+      s.lastSeen = { count: p.count, reply: p.reply };
+      // You typed into Muse yourself and it started generating.
+      if (p.busy) {
+        s.turn = { prompt: '', baseCount: prev?.count ?? p.count, baseReply: prev?.reply ?? '', started: now, sawBusy: true, last: '', lastChange: now };
+        setState(id, 'working', { error: '' });
+        onChange();
+      } else if (prev && p.method && p.method !== 'after-prompt' && p.reply && (p.count > prev.count || p.reply !== prev.reply)) {
+        // ...or it already finished between two checks: a new reply simply appeared.
+        await finish(id, s, p.reply, p);
+      }
+      return;
+    }
+
+    const t = s.turn;
+    if (p.busy) t.sawBusy = true;
+    const isNew = p.method === 'after-prompt' ? !!p.reply : p.count > t.baseCount || (p.reply && p.reply !== t.baseReply);
+    const reply = isNew ? p.reply : '';
+    if (reply !== t.last) {
+      t.last = reply;
+      t.lastChange = now;
+      if (t.broadcastId && reply) db.setTargetReply(t.broadcastId, id, reply, 'replying');
+      onChange();
+    }
+    const stable = now - t.lastChange >= STABLE_MS;
+    if (!p.busy && reply && stable) return finish(id, s, reply, p);
+    if (!p.busy && !reply && now - t.started > NO_REPLY_MS) return finish(id, s, '', p);
+    if (now - t.started > MAX_TURN_MS) return finish(id, s, reply, p);
+  }
+
+  async function tick() {
+    timer = null;
+    const ids = panes.liveIds();
+    await Promise.all(ids.map((id) => tickOne(id).catch(() => {})));
+    schedule();
+  }
+
+  // Fast while something is working, slower otherwise (still catches prompts you type yourself).
+  function schedule() {
+    if (timer) return;
+    const busy = [...st.values()].some((s) => s.state === 'working');
+    timer = setTimeout(tick, busy ? 1000 : 4000);
+  }
+
+  function statusOf(id) {
+    const slot = db.getSlot(id);
+    const s = get(id);
+    let state = s.state;
+    if (panes.isAsleep(id) && (state === 'idle' || state === 'ready')) state = 'asleep';
+    if (!slot?.signedIn && state !== 'working' && state !== 'error') state = 'signed_out';
+    return { state, since: s.since, error: s.error, lastReply: s.lastReply ? s.lastReply.slice(0, 300) : '' };
+  }
+
+  function forget(id) {
+    st.delete(id);
+  }
+
+  schedule();
+  const isBusy = (id) => get(id).state === 'working';
+
+  return { beginTurn, markSent, markFailed, seen, statusOf, forget, isBusy, probeScript };
+}
+
+module.exports = { createMonitor, probeScript };

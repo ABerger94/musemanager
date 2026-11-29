@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import Modal, { Field, inputCls, btn } from './Modal.jsx';
 import { errMsg } from '../lib/ui.js';
+import SecuritySection from './SecuritySection.jsx';
+import MaintenanceSection from './MaintenanceSection.jsx';
 
 export default function SettingsDialog({ settings, onSave, onClose }) {
   const [museUrl, setMuseUrl] = useState(settings.museUrl);
@@ -8,6 +10,11 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   const [sendSelector, setSend] = useState(settings.sendSelector);
   const [micEnabled, setMic] = useState(settings.micEnabled);
   const [popupMode, setPopupMode] = useState(settings.popupMode);
+  const [replySelector, setReplySel] = useState(settings.replySelector);
+  const [busySelector, setBusySel] = useState(settings.busySelector);
+  const [notifyOnDone, setNotify] = useState(settings.notifyOnDone);
+  const [sleepAfterMin, setSleep] = useState(settings.sleepAfterMin);
+  const [autoUpdate, setAutoUpdate] = useState(settings.autoUpdate);
   const [error, setError] = useState('');
   const [info, setInfo] = useState(null);
   useEffect(() => {
@@ -18,7 +25,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   async function save(e) {
     e?.preventDefault();
     try {
-      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode });
+      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, notifyOnDone, sleepAfterMin, autoUpdate });
       onClose();
     } catch (err) {
       setError(errMsg(err));
@@ -54,6 +61,23 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
               </span>
             </span>
           </label>
+          <label className="flex items-start gap-2 text-sm text-zinc-200">
+            <input type="checkbox" checked={notifyOnDone} onChange={(e) => setNotify(e.target.checked)} className="mt-0.5 accent-violet-500" />
+            <span>
+              Notify me when an agent replies
+              <span className="block text-xs text-zinc-500">A desktop notification, only while you're in another app.</span>
+            </span>
+          </label>
+          <Field label="Sleep idle panes after" hint="Accounts you aren't looking at are unloaded to save memory (each uses a few hundred MB). Never while working or playing audio; they reload when shown or broadcast to.">
+            <select className={inputCls} value={sleepAfterMin} onChange={(e) => setSleep(Number(e.target.value))}>
+              {[5, 10, 20, 30, 60, 120].map((m) => (
+                <option key={m} value={m}>
+                  {m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`}
+                </option>
+              ))}
+              <option value={0}>Never</option>
+            </select>
+          </Field>
           <Field label="Pop-up windows" hint="In your browser, pop-ups aren't signed in as that account, so sign-in pop-ups (like Sign in with Google) need the in-app option.">
             <select className={inputCls} value={popupMode} onChange={(e) => setPopupMode(e.target.value)}>
               <option value="app">In the app, as that account (recommended)</option>
@@ -62,7 +86,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
           </Field>
         </div>
         <details className="rounded-md border border-zinc-800 px-3 py-2">
-          <summary className="cursor-pointer text-sm text-zinc-300">Broadcast (advanced)</summary>
+          <summary className="cursor-pointer text-sm text-zinc-300">Broadcast and replies (advanced)</summary>
           <div className="mt-3 space-y-3">
             <Field label="Chat box selector" hint="CSS selector for Muse's message box. Blank = the lowest visible text box on the page.">
               <input className={inputCls} value={composerSelector} onChange={(e) => setComposer(e.target.value)} placeholder="auto" />
@@ -70,11 +94,19 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
             <Field label="Send button selector" hint="Blank = press Enter to send.">
               <input className={inputCls} value={sendSelector} onChange={(e) => setSend(e.target.value)} placeholder="press Enter" />
             </Field>
+            <Field label="Reply selector" hint="CSS selector for Muse's reply bubbles. Blank = common chat patterns, then whatever appears after your prompt.">
+              <input className={inputCls} value={replySelector} onChange={(e) => setReplySel(e.target.value)} placeholder="auto" />
+            </Field>
+            <Field label="“Working” selector" hint="Something only visible while Muse is generating. Blank = a visible Stop button.">
+              <input className={inputCls} value={busySelector} onChange={(e) => setBusySel(e.target.value)} placeholder="auto" />
+            </Field>
           </div>
         </details>
         <button type="submit" hidden />
         {error && <p className="mt-3 text-sm text-rose-400">{error}</p>}
       </form>
+      <SecuritySection api={window.muse} />
+      <MaintenanceSection api={window.muse} autoUpdate={autoUpdate} onAutoUpdate={setAutoUpdate} />
       <details className="rounded-md border border-zinc-800 px-3 py-2">
         <summary className="cursor-pointer text-sm text-zinc-300">Keyboard shortcuts</summary>
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs text-zinc-400">
@@ -85,6 +117,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
             ['Enter', 'Send broadcast (in the box)'],
             ['Shift+N', 'Add account slot'],
             ['Shift+R', 'Refresh sign-in status'],
+            ['Shift+L', 'Lock the app (when a PIN is set)'],
             [',', 'Settings'],
           ].map(([k, v]) => (
             <div key={k} className="contents">

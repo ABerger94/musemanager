@@ -23,7 +23,7 @@ function cleanUserAgent(ua) {
     .replace(/\sMuse Manager\/\S+/gi, '');
 }
 
-function createProfiles({ db, onChange, onClear, onSession }) {
+function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
   const windows = new Map(); // slotId -> BrowserWindow
   const configured = new Set();
   const slotBySession = new WeakMap();
@@ -78,7 +78,10 @@ function createProfiles({ db, onChange, onClear, onSession }) {
 
   async function refreshStatus(slotId) {
     const signedIn = await detectSignedIn(slotId);
-    if (db.setSignedIn(slotId, signedIn)) onChange();
+    if (db.setSignedIn(slotId, signedIn)) {
+      if (!signedIn) onSignedOut?.(slotId); // was signed in, isn't any more
+      onChange();
+    }
     return signedIn;
   }
 
@@ -220,8 +223,11 @@ function createProfiles({ db, onChange, onClear, onSession }) {
     const ses = sessionFor(slotId);
     await ses.clearStorageData();
     await ses.clearCache();
-    db.logActivity(slotId, 'profile_cleared');
-    db.setSignedIn(slotId, false);
+    if (db.getSlot(slotId)) {
+      // (Skipped when the account itself was just removed, e.g. by a restore.)
+      db.logActivity(slotId, 'profile_cleared');
+      db.setSignedIn(slotId, false);
+    }
     onChange();
   }
 
@@ -230,11 +236,21 @@ function createProfiles({ db, onChange, onClear, onSession }) {
     if (w && !w.isDestroyed()) w.webContents.reload();
   }
 
+  // App lock: hide every pop-out account window (and its sign-in pop-ups) until unlocked.
+  function setLocked(locked) {
+    for (const w of BrowserWindow.getAllWindows()) {
+      const ses = w.webContents.session;
+      if (!slotBySession.has(ses)) continue;
+      if (locked) w.hide();
+      else w.showInactive();
+    }
+  }
+
   const slotForSession = (ses) => slotBySession.get(ses) ?? null;
 
   const openIds = () => [...windows.entries()].filter(([, w]) => !w.isDestroyed()).map(([id]) => id);
 
-  return { open, close, clear, ready, reloadWindow, sessionFor, slotForSession, refreshStatus, refreshAll, openIds, partitionFor, webPreferencesFor, wireContents, urlFor, touch, NO_URL };
+  return { open, close, clear, ready, reloadWindow, setLocked, sessionFor, slotForSession, refreshStatus, refreshAll, openIds, partitionFor, webPreferencesFor, wireContents, urlFor, touch, NO_URL };
 }
 
 module.exports = { createProfiles, partitionFor, cleanUserAgent };

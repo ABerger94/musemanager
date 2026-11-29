@@ -1,6 +1,6 @@
 {
   "name": "musemanager",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local dashboard that runs several Muse accounts side by side, each in its own isolated browser profile.",
   "main": "electron/main.cjs",
   "scripts": {
@@ -11,7 +11,8 @@
     "dist": "vite build && electron-builder --publish never",
     "dist:win": "vite build && electron-builder --win --publish never",
     "dist:mac": "vite build && electron-builder --mac --publish never",
-    "dist:linux": "vite build && electron-builder --linux --publish never"
+    "dist:linux": "vite build && electron-builder --linux --publish never",
+    "e2e": "vite build && node --test --test-concurrency=1 \"e2e/**/*.e2e.cjs\""
   },
   "repository": {
     "type": "git",
@@ -30,6 +31,7 @@
     "cross-env": "^10.1.0",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
+    "playwright": "^1.63.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
@@ -101,6 +103,17 @@
       "category": "Utility",
       "icon": "build/icon.png",
       "artifactName": "Muse-Manager-${version}.${ext}"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ABerger94",
+        "repo": "musemanager",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

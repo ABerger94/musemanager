@@ -57,9 +57,13 @@ test('reorder and cascade delete of activity', () => {
 test('pane layout and broadcast settings are validated', () => {
   const db = fresh();
   const [a, b] = db.listSlots().map((s) => s.id);
-  const s = db.updateSettings({ panes: { count: 9, slotIds: [a, 'bogus', b] }, composerSelector: '  textarea#msg ' });
+  const s = db.updateSettings({ panes: { count: 7, slotIds: [a, 'bogus', b] }, composerSelector: '  textarea#msg ' });
   assert.equal(s.panes.count, 2);
-  assert.deepEqual(s.panes.slotIds, [a, null, b, null]);
+  assert.deepEqual(s.panes.slotIds, [a, null, b, null, null, null, null, null, null]);
+  assert.equal(db.updateSettings({ panes: { count: 9, slotIds: [] } }).panes.count, 9);
+  assert.equal(db.updateSettings({ panes: { count: 5, slotIds: [] } }).panes.count, 2);
+  assert.equal(db.updateSettings({ sleepAfterMin: -3 }).sleepAfterMin, 20);
+  assert.equal(db.updateSettings({ sleepAfterMin: 0 }).sleepAfterMin, 0);
   assert.equal(s.composerSelector, 'textarea#msg');
   db.logActivity(a, 'prompt_sent', 'hi');
   assert.equal(db.countActivity('prompt_sent', 0), 1);
@@ -105,4 +109,73 @@ test('old activity is pruned', () => {
   assert.ok(before > 0);
   assert.equal(db.pruneActivity(Number.MAX_SAFE_INTEGER), before);
   assert.equal(db.listActivity().length, 0);
+});
+
+test('broadcast history with replies, search, and templates', () => {
+  const db = fresh();
+  const [milk, boo] = db.listSlots().map((s) => s.id);
+  const b = db.createBroadcast('Write a {{name}} haiku');
+  db.setTarget(b, milk, { sentPrompt: 'Write a Milk haiku', status: 'sent' });
+  db.setTarget(b, boo, { sentPrompt: 'Write a Boo haiku', status: 'failed', error: 'signed out' });
+  db.setTargetReply(b, milk, 'Cold milk in moonlight', 'replied');
+  const got = db.getBroadcast(b);
+  assert.equal(got.targets.length, 2);
+  assert.equal(got.targets[0].reply, 'Cold milk in moonlight');
+  assert.equal(got.targets[0].status, 'replied');
+  assert.equal(got.targets[1].error, 'signed out');
+  db.createBroadcast('Unrelated');
+  assert.deepEqual(db.listBroadcasts({ search: 'moonlight' }).map((x) => x.id), [b]);
+  assert.equal(db.listBroadcasts().length, 2);
+  db.deleteSlot(boo);
+  assert.equal(db.getBroadcast(b).targets.length, 1);
+
+  const t = db.saveTemplate({ name: 'Haiku', body: 'Write a {{name}} haiku' });
+  db.saveTemplate({ id: t.id, name: 'Haiku v2', body: 'x' });
+  assert.deepEqual(db.listTemplates().map((x) => x.name), ['Haiku v2']);
+  assert.throws(() => db.saveTemplate({ name: 'Empty', body: ' ' }), /empty/);
+});
+
+test('activity search and time filter', () => {
+  const db = fresh();
+  const [milk, boo] = db.listSlots().map((s) => s.id);
+  db.logActivity(milk, 'prompt_sent', 'launch thread');
+  db.logActivity(boo, 'prompt_failed', 'Chat box not found');
+  assert.deepEqual(db.listActivity({ search: 'launch' }).map((a) => a.slotName), ['Milk']);
+  assert.deepEqual(db.listActivity({ search: 'Boo' }).map((a) => a.kind), ['prompt_failed', 'slot_created']);
+  assert.equal(db.listActivity({ search: 'prompt_failed' }).length, 1);
+  const cutoff = db.listActivity({ limit: 1 })[0].at;
+  assert.equal(db.listActivity({ since: cutoff }).length, 1);
+});
+
+test('backup round-trip keeps ids, teams, templates and history; no secrets', () => {
+  const a = fresh();
+  const [milk, boo] = a.listSlots().map((s) => s.id);
+  a.updateSlot(milk, { notes: 'intro writer', login: 'milk@x.com' });
+  a.setSlotNetwork(milk, { enabled: true, proxyUrl: 'http://me@h:8080', secret: 'ENCRYPTED' });
+  a.updateTeam(a.createTeam({ name: 'Writers' }).id, { slotIds: [milk, boo] });
+  a.saveTemplate({ name: 'Hi', body: 'Hi {{name}}' });
+  const b = a.createBroadcast('Plan?');
+  a.setTarget(b, milk, { sentPrompt: 'Plan?', status: 'sent' });
+  a.setTargetReply(b, milk, 'Here is the plan', 'replied');
+  a.updateSettings({ museUrl: 'https://muse.example.com/' });
+
+  const json = JSON.parse(JSON.stringify(a.exportData()));
+  assert.ok(!JSON.stringify(json).includes('ENCRYPTED'), 'proxy password is not exported');
+
+  const c = fresh(); // a different computer: its own four default slots get replaced
+  const { removed } = c.importData(json);
+  assert.equal(removed.length, 4);
+  assert.deepEqual(c.listSlots().map((s) => s.id), a.listSlots().map((s) => s.id));
+  assert.equal(c.getSlot(milk).notes, 'intro writer');
+  assert.equal(c.getSlot(milk).vpnProxy, 'http://me@h:8080');
+  assert.equal(c.getSlot(milk).vpnHasPassword, false);
+  assert.deepEqual(c.listTeams()[0].slotIds.sort(), [milk, boo].sort());
+  assert.equal(c.listTemplates()[0].body, 'Hi {{name}}');
+  assert.equal(c.listBroadcasts()[0].targets[0].reply, 'Here is the plan');
+  assert.equal(c.getSettings().museUrl, 'https://muse.example.com/');
+
+  assert.throws(() => c.importData({ format: 'nope' }), /isn't a Muse Manager backup/);
+  // Restoring on the same machine keeps the saved proxy password
+  a.importData(json);
+  assert.equal(a.getSlotSecret(milk), 'ENCRYPTED');
 });

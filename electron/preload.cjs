@@ -14,6 +14,35 @@ contextBridge.exposeInMainWorld('muse', {
     ipcRenderer.on('menu', fn);
     return () => ipcRenderer.removeListener('menu', fn);
   },
+  lock: {
+    state: () => invoke('lock:state'),
+    unlock: (pin) => invoke('lock:unlock', pin),
+    touchId: () => invoke('lock:touchId'),
+    now: () => invoke('lock:now'),
+    setPin: (opts) => invoke('lock:setPin', opts),
+    setAutoLock: (current, min) => invoke('lock:setAutoLock', current, min),
+    remove: (current) => invoke('lock:remove', current),
+    onChange: (cb) => {
+      const fn = (_e, st) => cb(st);
+      ipcRenderer.on('lock:changed', fn);
+      return () => ipcRenderer.removeListener('lock:changed', fn);
+    },
+  },
+  updates: {
+    state: () => invoke('updates:state'),
+    check: () => invoke('updates:check'),
+    install: () => invoke('updates:install'),
+    openReleases: () => invoke('updates:openReleases'),
+    onChange: (cb) => {
+      const fn = (_e, st) => cb(st);
+      ipcRenderer.on('updates:changed', fn);
+      return () => ipcRenderer.removeListener('updates:changed', fn);
+    },
+  },
+  backup: {
+    exportFile: () => invoke('backup:export'),
+    importFile: () => invoke('backup:import'),
+  },
   app: {
     info: () => invoke('app:info'),
     openDataFolder: () => invoke('app:openDataFolder'),
@@ -50,10 +79,22 @@ contextBridge.exposeInMainWorld('muse', {
     mute: (id, muted) => invoke('panes:mute', id, muted),
   },
   broadcast: (prompt, slotIds) => invoke('broadcast:send', { prompt, slotIds }),
+  broadcasts: {
+    list: (opts) => invoke('broadcasts:list', opts),
+    get: (id) => invoke('broadcasts:get', id),
+    remove: (id) => invoke('broadcasts:delete', id),
+    exportCsv: (opts) => invoke('broadcasts:export', opts),
+  },
+  seen: (ids) => invoke('status:seen', ids),
+  templates: {
+    save: (t) => invoke('templates:save', t),
+    remove: (id) => invoke('templates:delete', id),
+  },
   settings: {
     update: (patch) => invoke('settings:update', patch),
   },
   activity: {
     list: (opts) => invoke('activity:list', opts),
+    exportCsv: (opts) => invoke('activity:export', opts),
   },
 });

@@ -4,6 +4,9 @@
 const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
 
+const PANE_COUNTS = [1, 2, 3, 4, 6, 9];
+const MAX_PANES = 9;
+
 const COLORS = ['violet', 'sky', 'emerald', 'amber', 'rose', 'fuchsia', 'teal', 'orange', 'lime', 'indigo'];
 
 const MIGRATIONS = [
@@ -51,6 +54,30 @@ const MIGRATIONS = [
   `,
   // v2: proxy password, encrypted by the OS keychain (never stored in plain text)
   `ALTER TABLE slots ADD COLUMN vpn_secret TEXT NOT NULL DEFAULT '';`,
+  // v3: broadcast history with captured replies, and prompt templates
+  `
+  CREATE TABLE broadcasts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    prompt     TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE broadcast_targets (
+    broadcast_id INTEGER NOT NULL REFERENCES broadcasts(id) ON DELETE CASCADE,
+    slot_id      TEXT NOT NULL REFERENCES slots(id) ON DELETE CASCADE,
+    sent_prompt  TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL DEFAULT 'pending',
+    error        TEXT NOT NULL DEFAULT '',
+    reply        TEXT,
+    reply_at     INTEGER,
+    PRIMARY KEY (broadcast_id, slot_id)
+  );
+  CREATE TABLE templates (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 const DEFAULT_SLOTS = [
@@ -171,19 +198,30 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         panes: api.getSetting('panes', { count: 2, slotIds: [] }),
         micEnabled: api.getSetting('micEnabled', true),
         popupMode: api.getSetting('popupMode', 'app'), // 'app' | 'browser'
+        replySelector: api.getSetting('replySelector', ''),
+        busySelector: api.getSetting('busySelector', ''),
+        notifyOnDone: api.getSetting('notifyOnDone', true),
+        sleepAfterMin: api.getSetting('sleepAfterMin', 20), // 0 = never
+        autoUpdate: api.getSetting('autoUpdate', true),
       };
     },
     updateSettings(patch = {}) {
       if ('museUrl' in patch) api.setSetting('museUrl', normalizeUrl(patch.museUrl, true));
-      for (const k of ['composerSelector', 'sendSelector']) {
+      if ('sleepAfterMin' in patch) {
+        const m = Number(patch.sleepAfterMin);
+        api.setSetting('sleepAfterMin', Number.isFinite(m) && m >= 0 ? Math.min(m, 24 * 60) : 20);
+      }
+      if ('autoUpdate' in patch) api.setSetting('autoUpdate', !!patch.autoUpdate);
+      if ('notifyOnDone' in patch) api.setSetting('notifyOnDone', !!patch.notifyOnDone);
+      for (const k of ['composerSelector', 'sendSelector', 'replySelector', 'busySelector']) {
         if (k in patch) api.setSetting(k, String(patch[k] ?? '').trim().slice(0, 500));
       }
       if ('micEnabled' in patch) api.setSetting('micEnabled', !!patch.micEnabled);
       if ('popupMode' in patch) api.setSetting('popupMode', patch.popupMode === 'browser' ? 'browser' : 'app');
       if ('panes' in patch) {
-        const count = [1, 2, 3, 4].includes(patch.panes?.count) ? patch.panes.count : 2;
+        const count = PANE_COUNTS.includes(patch.panes?.count) ? patch.panes.count : 2;
         const known = new Set(api.listSlots().map((s) => s.id));
-        const slotIds = Array.from({ length: 4 }, (_, i) => {
+        const slotIds = Array.from({ length: MAX_PANES }, (_, i) => {
           const id = patch.panes?.slotIds?.[i];
           return known.has(id) ? id : null;
         });
@@ -337,6 +375,180 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       db.prepare('UPDATE slots SET last_active_at = ? WHERE id = ?').run(now(), id);
     },
 
+    // ---- broadcast history
+    createBroadcast(prompt) {
+      return Number(db.prepare('INSERT INTO broadcasts (prompt, created_at) VALUES (?, ?)').run(String(prompt), now()).lastInsertRowid);
+    },
+    setTarget(broadcastId, slotId, { sentPrompt, status, error = '' }) {
+      db.prepare(
+        `INSERT INTO broadcast_targets (broadcast_id, slot_id, sent_prompt, status, error) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(broadcast_id, slot_id) DO UPDATE SET
+           sent_prompt = COALESCE(excluded.sent_prompt, sent_prompt), status = excluded.status, error = excluded.error`,
+      ).run(broadcastId, slotId, sentPrompt ?? '', status, error);
+    },
+    setTargetReply(broadcastId, slotId, reply, status) {
+      db.prepare('UPDATE broadcast_targets SET reply = ?, reply_at = ?, status = COALESCE(?, status) WHERE broadcast_id = ? AND slot_id = ?').run(
+        reply,
+        now(),
+        status ?? null,
+        broadcastId,
+        slotId,
+      );
+    },
+    listBroadcasts({ limit = 50, search = '' } = {}) {
+      const lim = Math.max(1, Math.min(500, Number(limit) || 50));
+      const q = String(search || '').trim();
+      const rows = q
+        ? db
+            .prepare(
+              `SELECT DISTINCT b.* FROM broadcasts b LEFT JOIN broadcast_targets t ON t.broadcast_id = b.id
+               WHERE b.prompt LIKE ? OR t.reply LIKE ? ORDER BY b.created_at DESC, b.id DESC LIMIT ?`,
+            )
+            .all(`%${q}%`, `%${q}%`, lim)
+        : db.prepare('SELECT * FROM broadcasts ORDER BY created_at DESC, id DESC LIMIT ?').all(lim);
+      return rows.map((b) => api.getBroadcast(b.id));
+    },
+    getBroadcast(id) {
+      const b = db.prepare('SELECT * FROM broadcasts WHERE id = ?').get(id);
+      if (!b) return null;
+      const targets = db.prepare('SELECT * FROM broadcast_targets WHERE broadcast_id = ? ORDER BY rowid').all(id);
+      return {
+        id: b.id,
+        prompt: b.prompt,
+        createdAt: b.created_at,
+        targets: targets.map((t) => ({
+          slotId: t.slot_id,
+          sentPrompt: t.sent_prompt,
+          status: t.status,
+          error: t.error,
+          reply: t.reply,
+          replyAt: t.reply_at,
+        })),
+      };
+    },
+    deleteBroadcast(id) {
+      db.prepare('DELETE FROM broadcasts WHERE id = ?').run(id);
+    },
+
+    // ---- templates
+    listTemplates() {
+      return db.prepare('SELECT * FROM templates ORDER BY name COLLATE NOCASE').all().map((t) => ({ id: t.id, name: t.name, body: t.body }));
+    },
+    saveTemplate({ id, name, body }) {
+      const n = EDITABLE.name(name);
+      const b = String(body ?? '').slice(0, 50_000);
+      if (!b.trim()) throw new Error('Template is empty');
+      if (id && db.prepare('SELECT 1 FROM templates WHERE id = ?').get(id)) {
+        db.prepare('UPDATE templates SET name = ?, body = ? WHERE id = ?').run(n, b, id);
+      } else {
+        id = crypto.randomUUID();
+        db.prepare('INSERT INTO templates (id, name, body, created_at) VALUES (?, ?, ?, ?)').run(id, n, b, now());
+      }
+      return api.listTemplates().find((t) => t.id === id);
+    },
+    deleteTemplate(id) {
+      db.prepare('DELETE FROM templates WHERE id = ?').run(id);
+    },
+
+    // ---- backup / restore
+    // Everything you set up, as plain JSON. Never includes sign-ins (those live in each browser
+    // profile), the app-lock PIN, or proxy passwords.
+    exportData({ includeHistory = true } = {}) {
+      const settings = api.getSettings();
+      return {
+        format: 'musemanager-backup',
+        version: 1,
+        exportedAt: new Date(now()).toISOString(),
+        settings: {
+          museUrl: settings.museUrl,
+          composerSelector: settings.composerSelector,
+          sendSelector: settings.sendSelector,
+          replySelector: settings.replySelector,
+          busySelector: settings.busySelector,
+          micEnabled: settings.micEnabled,
+          popupMode: settings.popupMode,
+          notifyOnDone: settings.notifyOnDone,
+          sleepAfterMin: settings.sleepAfterMin,
+          autoUpdate: settings.autoUpdate,
+          panes: settings.panes,
+        },
+        slots: api.listSlots().map((s) => ({
+          id: s.id,
+          name: s.name,
+          login: s.login,
+          museUrl: s.museUrl,
+          notes: s.notes,
+          color: s.color,
+          isBackup: s.isBackup,
+          vpnEnabled: s.vpnEnabled,
+          vpnProxy: s.vpnProxy,
+        })),
+        teams: api.listTeams(),
+        templates: api.listTemplates(),
+        broadcasts: includeHistory ? api.listBroadcasts({ limit: 500 }) : [],
+      };
+    },
+
+    // Replaces slots, teams, templates (and history, if the file has it) with the backup's.
+    // Slot ids are kept, so restoring on the same computer keeps each account's sign-in.
+    importData(data) {
+      if (data?.format !== 'musemanager-backup' || data.version !== 1) throw new Error("That file isn't a Muse Manager backup");
+      if (!Array.isArray(data.slots)) throw new Error('Backup has no accounts');
+      const removed = api.listSlots().map((s) => s.id).filter((id) => !data.slots.some((s) => s.id === id));
+      db.exec('BEGIN');
+      try {
+        db.exec('DELETE FROM broadcasts; DELETE FROM slot_teams; DELETE FROM teams; DELETE FROM templates;');
+        for (const id of removed) db.prepare('DELETE FROM slots WHERE id = ?').run(id);
+        data.slots.forEach((s, i) => {
+          if (typeof s.id !== 'string' || !/^[\w-]{1,64}$/.test(s.id)) throw new Error('Backup has an invalid account id');
+          const vals = [
+            EDITABLE.name(s.name),
+            EDITABLE.login(s.login),
+            EDITABLE.muse_url(s.museUrl),
+            EDITABLE.notes(s.notes),
+            EDITABLE.color(s.color),
+            EDITABLE.is_backup(s.isBackup),
+          ];
+          let proxy = '';
+          try {
+            proxy = parseProxy(s.vpnProxy).url;
+          } catch {}
+          db.prepare(
+            `INSERT INTO slots (id, name, login, muse_url, notes, color, is_backup, sort_order, vpn_enabled, vpn_proxy, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET name = excluded.name, login = excluded.login, muse_url = excluded.muse_url, notes = excluded.notes,
+               color = excluded.color, is_backup = excluded.is_backup, sort_order = excluded.sort_order,
+               vpn_enabled = excluded.vpn_enabled, vpn_proxy = excluded.vpn_proxy,
+               vpn_secret = CASE WHEN excluded.vpn_proxy = slots.vpn_proxy THEN slots.vpn_secret ELSE '' END`,
+          ).run(s.id, ...vals, i, s.vpnEnabled && proxy ? 1 : 0, proxy, now());
+        });
+        const slotIds = new Set(data.slots.map((s) => s.id));
+        (data.teams ?? []).forEach((t, i) => {
+          const tid = crypto.randomUUID();
+          db.prepare('INSERT INTO teams (id, name, color, sort_order, created_at) VALUES (?, ?, ?, ?, ?)').run(tid, EDITABLE.name(t.name), EDITABLE.color(t.color), i, now());
+          for (const sid of t.slotIds ?? []) if (slotIds.has(sid)) db.prepare('INSERT OR IGNORE INTO slot_teams (slot_id, team_id) VALUES (?, ?)').run(sid, tid);
+        });
+        for (const t of data.templates ?? []) {
+          if (String(t.body ?? '').trim()) db.prepare('INSERT INTO templates (id, name, body, created_at) VALUES (?, ?, ?, ?)').run(crypto.randomUUID(), EDITABLE.name(t.name), String(t.body).slice(0, 50_000), now());
+        }
+        for (const b of data.broadcasts ?? []) {
+          const bid = Number(db.prepare('INSERT INTO broadcasts (prompt, created_at) VALUES (?, ?)').run(String(b.prompt ?? ''), Number(b.createdAt) || now()).lastInsertRowid);
+          for (const t of b.targets ?? []) {
+            if (!slotIds.has(t.slotId)) continue;
+            db.prepare('INSERT INTO broadcast_targets (broadcast_id, slot_id, sent_prompt, status, error, reply, reply_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+              bid, t.slotId, String(t.sentPrompt ?? ''), String(t.status ?? 'sent'), String(t.error ?? ''), t.reply == null ? null : String(t.reply), t.replyAt ?? null,
+            );
+          }
+        }
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+      if (data.settings) api.updateSettings(data.settings);
+      return { removed };
+    },
+
     // ---- activity
     logActivity(slotId, kind, detail = '') {
       db.prepare('INSERT INTO activity (slot_id, kind, detail, at) VALUES (?, ?, ?, ?)').run(slotId, kind, String(detail), now());
@@ -359,20 +571,47 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       }
       return counts;
     },
+    // The most recent prompt sent to each account: { [slotId]: text }
+    lastPrompts() {
+      const out = {};
+      for (const r of db
+        .prepare(
+          `SELECT a.slot_id, a.detail FROM activity a
+           JOIN (SELECT slot_id, MAX(id) id FROM activity WHERE kind = 'prompt_sent' GROUP BY slot_id) l ON l.id = a.id`,
+        )
+        .all())
+        out[r.slot_id] = r.detail;
+      return out;
+    },
     pruneActivity(before) {
       return db.prepare('DELETE FROM activity WHERE at < ?').run(before).changes;
     },
     countActivity(kind, since) {
       return db.prepare('SELECT COUNT(*) n FROM activity WHERE kind = ? AND at >= ?').get(kind, since).n;
     },
-    listActivity({ slotId = null, limit = 50 } = {}) {
-      const lim = Math.max(1, Math.min(500, Number(limit) || 50));
-      const rows = slotId
-        ? db.prepare('SELECT * FROM activity WHERE slot_id = ? ORDER BY at DESC, id DESC LIMIT ?').all(slotId, lim)
-        : db.prepare('SELECT * FROM activity ORDER BY at DESC, id DESC LIMIT ?').all(lim);
-      return rows.map((r) => ({ id: r.id, slotId: r.slot_id, kind: r.kind, detail: r.detail, at: r.at }));
+    // Filters: one account, since a time, and free-text search over the event, its detail and the account name.
+    listActivity({ slotId = null, limit = 50, since = 0, search = '' } = {}) {
+      const lim = Math.max(1, Math.min(100_000, Number(limit) || 50));
+      const where = ['a.at >= ?'];
+      const args = [Number(since) || 0];
+      if (slotId) {
+        where.push('a.slot_id = ?');
+        args.push(slotId);
+      }
+      const q = String(search || '').trim();
+      if (q) {
+        where.push("(a.kind LIKE ? OR a.detail LIKE ? OR COALESCE(s.name, '') LIKE ?)");
+        args.push(`%${q}%`, `%${q}%`, `%${q}%`);
+      }
+      const rows = db
+        .prepare(
+          `SELECT a.*, s.name AS slot_name FROM activity a LEFT JOIN slots s ON s.id = a.slot_id
+           WHERE ${where.join(' AND ')} ORDER BY a.at DESC, a.id DESC LIMIT ?`,
+        )
+        .all(...args, lim);
+      return rows.map((r) => ({ id: r.id, slotId: r.slot_id, slotName: r.slot_name ?? '', kind: r.kind, detail: r.detail, at: r.at }));
     },
-  };
+    };
 
   if (seed && !api.getSetting('seeded', false)) {
     if (db.prepare('SELECT COUNT(*) n FROM slots').get().n === 0) {

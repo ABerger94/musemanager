@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, session, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell, screen, Notification, dialog, powerMonitor, systemPreferences } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const { openDb } = require('./db.cjs');
 const { createProfiles } = require('./profiles.cjs');
@@ -6,9 +7,15 @@ const { createPanes } = require('./panes.cjs');
 const { sendTo } = require('./broadcast.cjs');
 const { createNetwork } = require('./network.cjs');
 const { buildMenu } = require('./menu.cjs');
+const { createMonitor } = require('./monitor.cjs');
+const { renderPrompt } = require('./template.cjs');
+const { toCsv } = require('./csv.cjs');
+const { createLock } = require('./lock.cjs');
+const { createUpdater } = require('./updater.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
+if (process.platform === 'win32') app.setAppUserModelId('app.musemanager.desktop'); // needed for Windows notifications
 // Lets tests (or a second install) use a throwaway data folder.
 if (process.env.MUSEMANAGER_USER_DATA) app.setPath('userData', process.env.MUSEMANAGER_USER_DATA);
 
@@ -16,6 +23,9 @@ let db;
 let profiles;
 let panes;
 let network;
+let monitor;
+let lock;
+let updater;
 let broadcasting = false;
 let mainWindow;
 
@@ -28,6 +38,39 @@ if (!app.requestSingleInstanceLock()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   });
+}
+
+// Desktop notification when an agent finishes, unless you're already looking at the app.
+function notifyReply(slotId, reply, broadcastId) {
+  if (!db.getSettings().notifyOnDone || !Notification.isSupported()) return;
+  if (mainWindow?.isFocused()) return;
+  const slot = db.getSlot(slotId);
+  const n = new Notification({
+    title: `${slot?.name ?? 'An agent'} replied`,
+    body: lock.isLocked() ? 'Unlock Muse Manager to read it.' : reply.replace(/\s+/g, ' ').slice(0, 140),
+    silent: false,
+  });
+  n.on('click', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send('menu', broadcastId ? `broadcast:${broadcastId}` : 'tab:panes');
+  });
+  n.show();
+}
+
+function notifySignedOut(slotId) {
+  const slot = db.getSlot(slotId);
+  db.logActivity(slotId, 'signed_out_alert');
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: `${slot?.name ?? 'An account'} was signed out`, body: 'Open it in Muse Manager to sign in again.' });
+  n.on('click', () => {
+    mainWindow?.show();
+    mainWindow?.focus();
+    mainWindow?.webContents.send('menu', 'tab:dashboard');
+  });
+  n.show();
 }
 
 const sendMenu = (action) => {
@@ -55,14 +98,24 @@ function snapshot() {
   const startOfDay = new Date();
   startOfDay.setHours(0, 0, 0, 0);
   const today = startOfDay.getTime();
+  const lastPrompts = db.lastPrompts();
   return {
-    slots: db.listSlots().map((s) => ({ ...s, profileOpen: open.has(s.id), paneLive: live.has(s.id), ...panes.audioState(s.id) })),
+    slots: db.listSlots().map((s) => ({
+      ...s,
+      lastPrompt: lastPrompts[s.id] ?? '',
+      profileOpen: open.has(s.id),
+      paneLive: live.has(s.id),
+      ...panes.audioState(s.id),
+      status: monitor.statusOf(s.id),
+    })),
+    templates: db.listTemplates(),
     teams: db.listTeams(),
     settings: db.getSettings(),
     stats: {
       sentToday: db.countActivity('prompt_sent', today),
       failedToday: db.countActivity('prompt_failed', today),
       perSlotToday: db.activityCounts(today),
+      dailySends: db.dailySends(14, today), // oldest first, today last
     },
   };
 }
@@ -109,12 +162,19 @@ function createMainWindow() {
   });
 }
 
+// While the app is locked, the dashboard may only ask to unlock.
+const ALLOWED_WHILE_LOCKED = new Set(['lock:state', 'lock:unlock', 'lock:touchId', 'app:info']);
+
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, ...args) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw new Error('Forbidden');
+    if (lock?.isLocked() && !ALLOWED_WHILE_LOCKED.has(channel)) throw new Error('Locked');
     return fn(...args);
   });
 }
+
+const canTouchId = () => process.platform === 'darwin' && systemPreferences.canPromptTouchID();
+const lockState = () => ({ enabled: lock.isEnabled(), locked: lock.isLocked(), autoLockMin: lock.autoLockMin(), touchId: canTouchId() });
 
 function registerIpc() {
   handle('state:get', () => snapshot());
@@ -200,9 +260,12 @@ function registerIpc() {
   handle('panes:mute', (id, muted) => panes.setMuted(id, muted));
   handle('panes:unload', (id) => {
     panes.destroy(id);
+    monitor.forget(id);
     emitChanged();
   });
 
+  // Sends one prompt (a template: {{name}} etc. are filled in per account) to each chosen account,
+  // records it in the broadcast history, and lets the monitor collect each reply.
   handle('broadcast:send', async ({ prompt, slotIds } = {}) => {
     const text = String(prompt ?? '');
     if (!text.trim()) throw new Error('Prompt is empty');
@@ -212,21 +275,33 @@ function registerIpc() {
     if (broadcasting) throw new Error('A broadcast is already running');
     broadcasting = true;
     const { composerSelector, sendSelector } = db.getSettings();
+    const teams = db.listTeams();
+    const broadcastId = db.createBroadcast(text);
     const results = [];
     try {
+      for (const id of ids) db.setTarget(broadcastId, id, { sentPrompt: '', status: 'pending' });
+      emitChanged();
       // One at a time: typing needs keyboard focus, which only one page can have.
       for (const id of ids) {
+        const slot = db.getSlot(id);
+        const sentPrompt = renderPrompt(text, slot, teams.filter((t) => t.slotIds.includes(id)).map((t) => t.name));
         let r;
         try {
-          r = await panes.withInput(id, (wc) => sendTo(wc, text, { composerSelector, sendSelector }));
+          r = await panes.withInput(id, async (wc) => {
+            await monitor.beginTurn(id, { broadcastId, prompt: sentPrompt });
+            return sendTo(wc, sentPrompt, { composerSelector, sendSelector });
+          });
         } catch (e) {
           r = { status: 'failed', error: e.message };
         }
+        db.setTarget(broadcastId, id, { sentPrompt, status: r.status, error: r.error || '' });
         if (r.status !== 'failed') {
-          db.logActivity(id, 'prompt_sent', text.slice(0, 200));
+          db.logActivity(id, 'prompt_sent', sentPrompt.slice(0, 200));
           profiles.touch(id);
+          monitor.markSent(id);
         } else {
           db.logActivity(id, 'prompt_failed', r.error);
+          monitor.markFailed(id, r.error);
         }
         results.push({ slotId: id, ...r });
         emitChanged();
@@ -235,11 +310,133 @@ function registerIpc() {
       broadcasting = false;
       mainWindow?.webContents.focus();
     }
-    return results;
+    return { broadcastId, results };
+  });
+
+  handle('broadcasts:list', (opts) => db.listBroadcasts(opts));
+  handle('broadcasts:get', (id) => db.getBroadcast(id));
+  handle('broadcasts:delete', (id) => {
+    db.deleteBroadcast(id);
+    emitChanged();
+  });
+  // Opening a comparison counts as having seen those replies.
+  handle('status:seen', (ids) => (Array.isArray(ids) ? ids : [ids]).forEach((id) => monitor.seen(id)));
+
+  handle('templates:save', (t) => {
+    const saved = db.saveTemplate(t ?? {});
+    emitChanged();
+    return saved;
+  });
+  handle('templates:delete', (id) => {
+    db.deleteTemplate(id);
+    emitChanged();
+  });
+
+  // Backup / restore (accounts, teams, templates, settings, history; never sign-ins, PINs or proxy passwords)
+  handle('backup:export', async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      defaultPath: path.join(app.getPath('documents'), `muse-manager-backup-${stamp()}.json`),
+      filters: [{ name: 'Muse Manager backup', extensions: ['json'] }],
+    });
+    if (canceled || !filePath) return null;
+    fs.writeFileSync(filePath, JSON.stringify(db.exportData(), null, 2));
+    return filePath;
+  });
+  handle('backup:import', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openFile'],
+      filters: [{ name: 'Muse Manager backup', extensions: ['json'] }],
+    });
+    if (canceled || !filePaths?.[0]) return null;
+    let data;
+    try {
+      data = JSON.parse(fs.readFileSync(filePaths[0], 'utf8'));
+    } catch {
+      throw new Error("That file isn't a Muse Manager backup");
+    }
+    if (data?.format !== 'musemanager-backup') throw new Error("That file isn't a Muse Manager backup");
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      buttons: ['Restore', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      message: `Restore ${data.slots?.length ?? 0} accounts from this backup?`,
+      detail:
+        "This replaces your accounts, teams, templates, settings and broadcast history with the backup's. Accounts that aren't in the backup are removed and signed out. Accounts that are keep their sign-in on this computer.",
+    });
+    if (response !== 0) return null;
+    const { removed } = db.importData(data);
+    for (const id of removed) {
+      panes.destroy(id);
+      monitor.forget(id);
+      await profiles.clear(id).catch(() => {});
+    }
+    for (const s of db.listSlots()) await network.apply(s.id).catch(() => {});
+    await profiles.refreshAll().catch(() => {});
+    emitChanged();
+    return { restored: db.listSlots().length, removed: removed.length };
+  });
+
+  // App lock
+  handle('lock:state', () => lockState());
+  handle('lock:unlock', (pin) => lock.unlock(pin));
+  handle('lock:touchId', async () => {
+    if (!canTouchId()) return { ok: false, error: 'Touch ID is not available' };
+    try {
+      await systemPreferences.promptTouchID('unlock Muse Manager');
+      lock.unlockTrusted();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Touch ID was cancelled' };
+    }
+  });
+  handle('lock:now', () => lock.lock());
+  handle('lock:setPin', (opts) => {
+    lock.setPin(opts ?? {});
+    return lockState();
+  });
+  handle('lock:setAutoLock', (current, min) => {
+    lock.setAutoLock(current, min);
+    return lockState();
+  });
+  handle('lock:remove', (current) => {
+    lock.removePin(current);
+    return lockState();
   });
 
   handle('activity:list', (opts) => db.listActivity(opts));
+
+  // CSV exports go wherever you choose; nothing is sent anywhere.
+  async function saveCsv(defaultName, header, rows) {
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      defaultPath: path.join(app.getPath('documents'), defaultName),
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    });
+    if (canceled || !filePath) return null;
+    fs.writeFileSync(filePath, toCsv(header, rows));
+    return filePath;
+  }
+  const stamp = () => new Date().toISOString().slice(0, 10);
+  handle('activity:export', (opts = {}) => {
+    const rows = db.listActivity({ ...opts, limit: 100_000 });
+    return saveCsv(`muse-activity-${stamp()}.csv`, ['time', 'account', 'event', 'detail'], rows.map((a) => [new Date(a.at).toISOString(), a.slotName, a.kind, a.detail]));
+  });
+  handle('broadcasts:export', (opts = {}) => {
+    const names = Object.fromEntries(db.listSlots().map((s) => [s.id, s.name]));
+    const rows = [];
+    for (const b of db.listBroadcasts({ ...opts, limit: 500 })) {
+      for (const t of b.targets) rows.push([new Date(b.createdAt).toISOString(), b.prompt, names[t.slotId] ?? '', t.sentPrompt, t.status, t.error, t.reply ?? '']);
+    }
+    return saveCsv(`muse-replies-${stamp()}.csv`, ['time', 'prompt', 'account', 'prompt sent', 'status', 'error', 'reply'], rows);
+  });
   handle('app:info', () => ({ version: app.getVersion(), dataPath: app.getPath('userData') }));
+  handle('updates:state', () => updater.state());
+  handle('updates:check', async () => {
+    await updater.check();
+    return updater.state();
+  });
+  handle('updates:install', () => updater.install());
+  handle('updates:openReleases', () => shell.openExternal(updater.state().releasesUrl));
   handle('app:openDataFolder', () => shell.openPath(app.getPath('userData')));
 }
 
@@ -247,14 +444,32 @@ app.whenReady().then(async () => {
   if (!app.hasSingleInstanceLock()) return;
   db = openDb(path.join(app.getPath('userData'), 'musemanager.sqlite'));
   db.pruneActivity(Date.now() - 180 * 86_400_000); // keep six months of history
+  lock = createLock({ db });
+  updater = createUpdater({ db, onState: () => mainWindow?.webContents.send('updates:changed', updater.state()) });
   profiles = createProfiles({
     db,
+    onSignedOut: notifySignedOut,
     onChange: emitChanged,
     onClear: (id) => panes.destroy(id),
     onSession: (id, ses) => network.apply(id, ses),
   });
   network = createNetwork({ db, sessionFor: (id) => profiles.sessionFor(id), slotForSession: (ses) => profiles.slotForSession(ses) });
-  panes = createPanes({ db, profiles, getWindow: () => mainWindow, onChange: emitChanged });
+  panes = createPanes({ db, profiles, getWindow: () => mainWindow, onChange: emitChanged, onFocus: (id) => monitor.seen(id) });
+  monitor = createMonitor({ db, panes, onChange: emitChanged, onReplyReady: notifyReply });
+  panes.setLocked(lock.isLocked());
+  lock.onChange((locked) => {
+    panes.setLocked(locked);
+    profiles.setLocked(locked);
+    mainWindow?.webContents.send('lock:changed', lockState());
+    if (!locked) emitChanged();
+  });
+  // Lock when the computer locks or sleeps, and after the chosen idle time.
+  powerMonitor.on('lock-screen', () => lock.lock());
+  powerMonitor.on('suspend', () => lock.lock());
+  setInterval(() => {
+    const min = lock.autoLockMin();
+    if (min && powerMonitor.getSystemIdleTime() >= min * 60) lock.lock();
+  }, 30_000);
   registerIpc();
 
   if (!DEV_URL) {
@@ -270,7 +485,16 @@ app.whenReady().then(async () => {
 
   buildMenu({ send: sendMenu, isDev: !!DEV_URL || !app.isPackaged });
   createMainWindow();
+  updater.start();
   profiles.refreshAll().catch(() => {});
+  // Sign-in watchdog: re-check every few minutes so a dropped account shows up before you broadcast to it.
+  setInterval(() => profiles.refreshAll().catch(() => {}), 5 * 60_000);
+  // Put idle background panes to sleep (Settings → "Sleep idle panes after").
+  setInterval(() => {
+    const slept = panes.sleepIdle(db.getSettings().sleepAfterMin, monitor.isBusy);
+    for (const id of slept) db.logActivity(id, 'pane_slept');
+    if (slept.length) emitChanged();
+  }, Number(process.env.MUSEMANAGER_SLEEP_CHECK_MS) || 60_000);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
