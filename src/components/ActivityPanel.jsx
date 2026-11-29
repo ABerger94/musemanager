@@ -70,7 +70,7 @@ export default function ActivityPanel({ api, slots, slotsById, now, version, fil
         <ul className="max-h-80 divide-y divide-zinc-800/60 overflow-y-auto" data-testid="activity">
           {items.map((a) => {
             const s = slotsById[a.slotId];
-            const showDetail = a.detail && ['prompt_sent', 'prompt_failed', 'reply_received', 'pane_crashed'].includes(a.kind);
+            const showDetail = a.detail && ['prompt_sent', 'prompt_failed', 'reply_received', 'pane_crashed', 'phone_action', 'trigger_failed', 'mention_blocked'].includes(a.kind);
             return (
               <li key={a.id} className="flex items-center gap-3 px-4 py-2 text-sm">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${s ? DOT[s.color] : 'bg-zinc-600'}`} />

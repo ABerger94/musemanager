@@ -135,6 +135,18 @@ const MIGRATIONS = [
     at     INTEGER NOT NULL
   );
   `,
+  // v6: phone companion. Paired devices and their (hashed) tokens live here so a restart
+  //     never forces re-pairing and never drops a revocation.
+  `
+  CREATE TABLE companion_devices (
+    id         TEXT PRIMARY KEY,
+    label      TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    last_seen  INTEGER,
+    revoked_at INTEGER
+  );
+  `,
 ];
 
 const DEFAULT_SLOTS = [
@@ -269,6 +281,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         mentionMaxHops: api.getSetting('mentionMaxHops', 3),
         sleepAfterMin: api.getSetting('sleepAfterMin', 20), // 0 = never
         autoUpdate: api.getSetting('autoUpdate', true),
+        companionEnabled: api.getSetting('companionEnabled', false),
       };
     },
     updateSettings(patch = {}) {
@@ -655,6 +668,47 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     },
     deleteSharedFile(id) {
       db.prepare('DELETE FROM shared_files WHERE id = ?').run(id);
+    },
+
+    // ---- phone companion devices (token hashes only; never the tokens)
+    addDevice({ id, label, tokenHash }) {
+      db.prepare('INSERT INTO companion_devices (id, label, token_hash, created_at) VALUES (?, ?, ?, ?)').run(id, String(label).slice(0, 60), tokenHash, now());
+    },
+    deviceByTokenHash(hash) {
+      const d = db.prepare('SELECT * FROM companion_devices WHERE token_hash = ?').get(hash);
+      return d ? { id: d.id, label: d.label, createdAt: d.created_at, lastSeen: d.last_seen, revokedAt: d.revoked_at } : null;
+    },
+    touchDevice(id) {
+      db.prepare('UPDATE companion_devices SET last_seen = ? WHERE id = ?').run(now(), id);
+    },
+    listDevices() {
+      return db
+        .prepare('SELECT * FROM companion_devices ORDER BY created_at DESC')
+        .all()
+        .map((d) => ({ id: d.id, label: d.label, createdAt: d.created_at, lastSeen: d.last_seen, revokedAt: d.revoked_at }));
+    },
+    revokeDevice(id) {
+      db.prepare('UPDATE companion_devices SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?').run(now(), id);
+    },
+    revokeAllDevices() {
+      return db.prepare('UPDATE companion_devices SET revoked_at = ? WHERE revoked_at IS NULL').run(now()).changes;
+    },
+    forgetRevokedDevices() {
+      db.prepare('DELETE FROM companion_devices WHERE revoked_at IS NOT NULL').run();
+    },
+
+    // Latest captured reply per account (for the phone)
+    latestReplies() {
+      return db
+        .prepare(
+          `SELECT t.slot_id, t.reply, t.reply_at, t.status, b.prompt, b.id AS broadcast_id FROM broadcast_targets t
+           JOIN broadcasts b ON b.id = t.broadcast_id
+           JOIN (SELECT slot_id, MAX(reply_at) m FROM broadcast_targets WHERE reply IS NOT NULL GROUP BY slot_id) l
+             ON l.slot_id = t.slot_id AND l.m = t.reply_at
+           WHERE t.reply IS NOT NULL`,
+        )
+        .all()
+        .map((r) => ({ slotId: r.slot_id, reply: r.reply, at: r.reply_at, status: r.status, prompt: r.prompt, broadcastId: r.broadcast_id }));
     },
 
     // ---- backup / restore

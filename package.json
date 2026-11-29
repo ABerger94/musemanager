@@ -1,6 +1,6 @@
 {
   "name": "musemanager",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Local dashboard that runs several Muse accounts side by side, each in its own isolated browser profile.",
   "main": "electron/main.cjs",
   "scripts": {
@@ -32,6 +32,7 @@
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
     "playwright": "^1.63.0",
+    "qrcode-generator": "^1.4.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwindcss": "^4.3.5",
@@ -50,6 +51,7 @@
     "files": [
       "dist/**",
       "electron/**",
+      "companion/**",
       "!electron/**/*.test.cjs",
       "build/icon.png",
       "package.json"

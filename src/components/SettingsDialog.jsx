@@ -3,6 +3,7 @@ import Modal, { Field, inputCls, btn } from './Modal.jsx';
 import { errMsg } from '../lib/ui.js';
 import SecuritySection from './SecuritySection.jsx';
 import MaintenanceSection from './MaintenanceSection.jsx';
+import CompanionSection from './CompanionSection.jsx';
 
 export default function SettingsDialog({ settings, onSave, onClose }) {
   const [museUrl, setMuseUrl] = useState(settings.museUrl);
@@ -145,6 +146,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
         <button type="submit" hidden />
         {error && <p className="mt-3 text-sm text-rose-400">{error}</p>}
       </form>
+      <CompanionSection api={window.muse} />
       <SecuritySection api={window.muse} />
       <MaintenanceSection api={window.muse} autoUpdate={autoUpdate} onAutoUpdate={setAutoUpdate} />
       <details className="rounded-md border border-zinc-800 px-3 py-2">
