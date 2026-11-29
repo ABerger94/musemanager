@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { DOT, RING, timeAgo } from '../lib/ui.js';
 import { btn } from './Modal.jsx';
 
-export default function SlotCard({ slot, now, canOpen, onOpen, onEdit, onClear, onNotes, dragProps }) {
+export default function SlotCard({ slot, now, canOpen, onOpen, onPopOut, onStop, onEdit, onClear, onNotes, dragProps }) {
   const [notes, setNotes] = useState(slot.notes);
   useEffect(() => setNotes(slot.notes), [slot.notes]);
 
@@ -40,6 +40,14 @@ export default function SlotCard({ slot, now, canOpen, onOpen, onEdit, onClear, 
           <span className="rounded-full bg-zinc-800 px-2 py-0.5 font-medium text-zinc-400">○ Not signed in</span>
         )}
         {slot.profileOpen && <span className="rounded-full bg-violet-500/15 px-2 py-0.5 font-medium text-violet-300">Window open</span>}
+        {slot.paneLive && (
+          <span className="flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 font-medium text-sky-300">
+            Running
+            <button className="text-sky-400/70 hover:text-sky-200" title="Stop this account's pane to free memory" onClick={onStop}>
+              ✕
+            </button>
+          </span>
+        )}
         <span className="text-zinc-500">Active {timeAgo(slot.lastActiveAt, now)}</span>
       </div>
 
@@ -59,7 +67,10 @@ export default function SlotCard({ slot, now, canOpen, onOpen, onEdit, onClear, 
           disabled={!canOpen}
           title={canOpen ? '' : 'Set the Muse URL in Settings first'}
         >
-          {slot.profileOpen ? 'Focus' : slot.signedIn ? 'Open Muse' : 'Sign in'}
+          {slot.signedIn ? 'Open' : 'Sign in'}
+        </button>
+        <button className={btn.ghost} onClick={onPopOut} disabled={!canOpen} title="Open in its own window">
+          {slot.profileOpen ? 'Focus window' : 'Window'}
         </button>
         <button className={btn.ghost} onClick={onEdit}>
           Edit

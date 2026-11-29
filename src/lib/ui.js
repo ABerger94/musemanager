@@ -34,4 +34,7 @@ export const ACTIVITY_LABEL = {
   profile_cleared: 'Profile cleared',
   signed_in: 'Signed in',
   signed_out: 'Signed out',
+  pane_opened: 'Opened in pane',
+  prompt_sent: 'Prompt sent',
+  prompt_failed: 'Broadcast failed',
 };

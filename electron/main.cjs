@@ -2,6 +2,8 @@ const { app, BrowserWindow, ipcMain, session, shell } = require('electron');
 const path = require('node:path');
 const { openDb } = require('./db.cjs');
 const { createProfiles } = require('./profiles.cjs');
+const { createPanes } = require('./panes.cjs');
+const { sendTo } = require('./broadcast.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -10,6 +12,8 @@ if (process.env.MUSEMANAGER_USER_DATA) app.setPath('userData', process.env.MUSEM
 
 let db;
 let profiles;
+let panes;
+let broadcasting = false;
 let mainWindow;
 
 function emitChanged() {
@@ -18,9 +22,13 @@ function emitChanged() {
 
 function snapshot() {
   const open = new Set(profiles.openIds());
+  const live = new Set(panes.liveIds());
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
   return {
-    slots: db.listSlots().map((s) => ({ ...s, profileOpen: open.has(s.id) })),
+    slots: db.listSlots().map((s) => ({ ...s, profileOpen: open.has(s.id), paneLive: live.has(s.id) })),
     settings: db.getSettings(),
+    stats: { sentToday: db.countActivity('prompt_sent', startOfDay.getTime()) },
   };
 }
 
@@ -53,7 +61,11 @@ function createMainWindow() {
 
   if (DEV_URL) mainWindow.loadURL(DEV_URL);
   else mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
-  mainWindow.on('closed', () => (mainWindow = null));
+  mainWindow.on('closed', () => {
+    // Docked views die with the window; forget them so a reopened window starts clean.
+    for (const id of panes.liveIds()) panes.destroy(id);
+    mainWindow = null;
+  });
 }
 
 function handle(channel, fn) {
@@ -77,7 +89,7 @@ function registerIpc() {
     return s;
   });
   handle('slots:delete', async (id) => {
-    await profiles.clear(id);
+    await profiles.clear(id); // also tears down its pane
     db.deleteSlot(id);
     emitChanged();
   });
@@ -96,9 +108,58 @@ function registerIpc() {
 
   handle('settings:update', async (patch) => {
     const s = db.updateSettings(patch);
-    await profiles.refreshAll();
+    if ('museUrl' in patch) await profiles.refreshAll();
     emitChanged();
     return s;
+  });
+
+  // Panes: the renderer reports where each pane's rectangle is; main docks the views there.
+  handle('panes:layout', (layout) => {
+    panes.setLayout(layout);
+    emitChanged();
+  });
+  handle('panes:hidden', (h) => panes.setHidden(h));
+  handle('panes:reload', (id) => panes.reload(id));
+  handle('panes:back', (id) => panes.back(id));
+  handle('panes:home', (id) => panes.home(id));
+  handle('panes:unload', (id) => {
+    panes.destroy(id);
+    emitChanged();
+  });
+
+  handle('broadcast:send', async ({ prompt, slotIds } = {}) => {
+    const text = String(prompt ?? '');
+    if (!text.trim()) throw new Error('Prompt is empty');
+    if (text.length > 50_000) throw new Error('Prompt is too long');
+    const ids = [...new Set(Array.isArray(slotIds) ? slotIds : [])].filter((id) => db.getSlot(id));
+    if (!ids.length) throw new Error('Pick at least one account');
+    if (broadcasting) throw new Error('A broadcast is already running');
+    broadcasting = true;
+    const { composerSelector, sendSelector } = db.getSettings();
+    const results = [];
+    try {
+      // One at a time: typing needs keyboard focus, which only one page can have.
+      for (const id of ids) {
+        let r;
+        try {
+          r = await panes.withInput(id, (wc) => sendTo(wc, text, { composerSelector, sendSelector }));
+        } catch (e) {
+          r = { status: 'failed', error: e.message };
+        }
+        if (r.status !== 'failed') {
+          db.logActivity(id, 'prompt_sent', text.slice(0, 200));
+          profiles.touch(id);
+        } else {
+          db.logActivity(id, 'prompt_failed', r.error);
+        }
+        results.push({ slotId: id, ...r });
+        emitChanged();
+      }
+    } finally {
+      broadcasting = false;
+      mainWindow?.webContents.focus();
+    }
+    return results;
   });
 
   handle('activity:list', (opts) => db.listActivity(opts));
@@ -106,7 +167,8 @@ function registerIpc() {
 
 app.whenReady().then(async () => {
   db = openDb(path.join(app.getPath('userData'), 'musemanager.sqlite'));
-  profiles = createProfiles({ db, onChange: emitChanged });
+  profiles = createProfiles({ db, onChange: emitChanged, onClear: (id) => panes.destroy(id) });
+  panes = createPanes({ db, profiles, getWindow: () => mainWindow });
   registerIpc();
 
   if (!DEV_URL) {

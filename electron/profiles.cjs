@@ -4,6 +4,7 @@
 // so renaming a slot never loses its sign-in.
 const { BrowserWindow, session, shell } = require('electron');
 
+const NO_URL = 'Set the Muse URL in Settings (or on this slot) first';
 const partitionFor = (slotId) => `persist:muse-${slotId}`;
 
 // Strip "Electron/x" and the app token so sign-in pages treat the profile as a normal Chrome.
@@ -14,7 +15,7 @@ function cleanUserAgent(ua) {
     .replace(/\sMuse Manager\/\S+/gi, '');
 }
 
-function createProfiles({ db, onChange }) {
+function createProfiles({ db, onChange, onClear }) {
   const windows = new Map(); // slotId -> BrowserWindow
   const configured = new Set();
 
@@ -61,11 +62,46 @@ function createProfiles({ db, onChange }) {
     onChange();
   }
 
+  function webPreferencesFor(slotId) {
+    sessionFor(slotId);
+    return {
+      partition: partitionFor(slotId),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      // Hidden panes must keep running so broadcasts reach them.
+      backgroundThrottling: false,
+    };
+  }
+
+  // Shared by pop-out windows and docked panes.
+  function wireContents(wc, slotId) {
+    const webPreferences = webPreferencesFor(slotId);
+    // Popups (e.g. "Sign in with Google") stay inside the same profile.
+    wc.setWindowOpenHandler(({ url: target }) => {
+      if (!/^https?:/i.test(target)) return { action: 'deny' };
+      return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences } };
+    });
+    wc.on('will-navigate', (e, target) => {
+      if (!/^https?:/i.test(target)) {
+        e.preventDefault();
+        if (/^mailto:/i.test(target)) shell.openExternal(target);
+      }
+    });
+    const onActivity = () => {
+      touch(slotId);
+      refreshStatus(slotId).catch(() => {});
+    };
+    wc.on('did-navigate', onActivity);
+    wc.on('did-navigate-in-page', onActivity);
+    wc.on('focus', () => touch(slotId));
+  }
+
   function open(slotId) {
     const slot = db.getSlot(slotId);
     if (!slot) throw new Error('Unknown slot');
     const url = urlFor(slot);
-    if (!url) throw new Error('Set the Muse URL in Settings (or on this slot) first');
+    if (!url) throw new Error(NO_URL);
 
     const existing = windows.get(slotId);
     if (existing && !existing.isDestroyed()) {
@@ -74,9 +110,7 @@ function createProfiles({ db, onChange }) {
       return;
     }
 
-    const partition = partitionFor(slotId);
-    sessionFor(slotId);
-    const webPreferences = { partition, contextIsolation: true, sandbox: true, nodeIntegration: false };
+    const webPreferences = webPreferencesFor(slotId);
     const win = new BrowserWindow({
       width: 1100,
       height: 800,
@@ -93,24 +127,7 @@ function createProfiles({ db, onChange }) {
       win.setTitle(`${db.getSlot(slotId)?.name ?? slot.name} — ${title}`);
     });
 
-    // Popups (e.g. "Sign in with Google") stay inside the same profile.
-    win.webContents.setWindowOpenHandler(({ url: target }) => {
-      if (!/^https?:/i.test(target)) return { action: 'deny' };
-      return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences } };
-    });
-    win.webContents.on('will-navigate', (e, target) => {
-      if (!/^https?:/i.test(target)) {
-        e.preventDefault();
-        if (/^mailto:/i.test(target)) shell.openExternal(target);
-      }
-    });
-
-    const onActivity = () => {
-      touch(slotId);
-      refreshStatus(slotId).catch(() => {});
-    };
-    win.webContents.on('did-navigate', onActivity);
-    win.webContents.on('did-navigate-in-page', onActivity);
+    wireContents(win.webContents, slotId);
     win.on('focus', () => touch(slotId));
     win.on('closed', () => {
       windows.delete(slotId);
@@ -132,6 +149,7 @@ function createProfiles({ db, onChange }) {
   // Wipes the slot's cookies + storage: effectively signs that account out of this app.
   async function clear(slotId) {
     close(slotId);
+    onClear?.(slotId);
     const ses = sessionFor(slotId);
     await ses.clearStorageData();
     await ses.clearCache();
@@ -142,7 +160,7 @@ function createProfiles({ db, onChange }) {
 
   const openIds = () => [...windows.entries()].filter(([, w]) => !w.isDestroyed()).map(([id]) => id);
 
-  return { open, close, clear, refreshStatus, refreshAll, openIds, partitionFor };
+  return { open, close, clear, refreshStatus, refreshAll, openIds, partitionFor, webPreferencesFor, wireContents, urlFor, touch, NO_URL };
 }
 
 module.exports = { createProfiles, partitionFor, cleanUserAgent };

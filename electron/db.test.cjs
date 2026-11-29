@@ -53,3 +53,14 @@ test('reorder and cascade delete of activity', () => {
   db.deleteSlot(ids[0]);
   assert.equal(db.listActivity({ slotId: ids[0] }).length, 0);
 });
+
+test('pane layout and broadcast settings are validated', () => {
+  const db = fresh();
+  const [a, b] = db.listSlots().map((s) => s.id);
+  const s = db.updateSettings({ panes: { count: 9, slotIds: [a, 'bogus', b] }, composerSelector: '  textarea#msg ' });
+  assert.equal(s.panes.count, 2);
+  assert.deepEqual(s.panes.slotIds, [a, null, b, null]);
+  assert.equal(s.composerSelector, 'textarea#msg');
+  db.logActivity(a, 'prompt_sent', 'hi');
+  assert.equal(db.countActivity('prompt_sent', 0), 1);
+});

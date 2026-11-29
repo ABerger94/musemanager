@@ -21,6 +21,15 @@ contextBridge.exposeInMainWorld('muse', {
     clear: (id) => invoke('profile:clear', id),
     refresh: () => invoke('profile:refresh'),
   },
+  panes: {
+    layout: (layout) => invoke('panes:layout', layout),
+    hidden: (h) => invoke('panes:hidden', h),
+    reload: (id) => invoke('panes:reload', id),
+    back: (id) => invoke('panes:back', id),
+    home: (id) => invoke('panes:home', id),
+    unload: (id) => invoke('panes:unload', id),
+  },
+  broadcast: (prompt, slotIds) => invoke('broadcast:send', { prompt, slotIds }),
   settings: {
     update: (patch) => invoke('settings:update', patch),
   },

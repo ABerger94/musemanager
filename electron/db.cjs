@@ -141,10 +141,27 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       );
     },
     getSettings() {
-      return { museUrl: api.getSetting('museUrl', '') };
+      return {
+        museUrl: api.getSetting('museUrl', ''),
+        composerSelector: api.getSetting('composerSelector', ''),
+        sendSelector: api.getSetting('sendSelector', ''),
+        panes: api.getSetting('panes', { count: 2, slotIds: [] }),
+      };
     },
-    updateSettings(patch) {
+    updateSettings(patch = {}) {
       if ('museUrl' in patch) api.setSetting('museUrl', normalizeUrl(patch.museUrl, true));
+      for (const k of ['composerSelector', 'sendSelector']) {
+        if (k in patch) api.setSetting(k, String(patch[k] ?? '').trim().slice(0, 500));
+      }
+      if ('panes' in patch) {
+        const count = [1, 2, 3, 4].includes(patch.panes?.count) ? patch.panes.count : 2;
+        const known = new Set(api.listSlots().map((s) => s.id));
+        const slotIds = Array.from({ length: 4 }, (_, i) => {
+          const id = patch.panes?.slotIds?.[i];
+          return known.has(id) ? id : null;
+        });
+        api.setSetting('panes', { count, slotIds });
+      }
       return api.getSettings();
     },
 
@@ -218,6 +235,9 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     // ---- activity
     logActivity(slotId, kind, detail = '') {
       db.prepare('INSERT INTO activity (slot_id, kind, detail, at) VALUES (?, ?, ?, ?)').run(slotId, kind, String(detail), now());
+    },
+    countActivity(kind, since) {
+      return db.prepare('SELECT COUNT(*) n FROM activity WHERE kind = ? AND at >= ?').get(kind, since).n;
     },
     listActivity({ slotId = null, limit = 50 } = {}) {
       const lim = Math.max(1, Math.min(500, Number(limit) || 50));

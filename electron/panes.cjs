@@ -1,0 +1,132 @@
+// Docked chat panes: one WebContentsView per slot, placed over the rectangles the
+// dashboard reserves for them. A view stays alive after it leaves the layout,
+// so switching panes never reloads a chat, and broadcasts can reach it while hidden.
+const { WebContentsView } = require('electron');
+
+function createPanes({ db, profiles, getWindow }) {
+  const views = new Map(); // slotId -> WebContentsView
+  const attached = new Set();
+  let hidden = false;
+  let lastLayout = [];
+
+  function ensure(slotId) {
+    let view = views.get(slotId);
+    if (view && !view.webContents.isDestroyed()) return view;
+    const slot = db.getSlot(slotId);
+    if (!slot) throw new Error('Unknown slot');
+    const url = profiles.urlFor(slot);
+    if (!url) throw new Error(profiles.NO_URL);
+
+    view = new WebContentsView({ webPreferences: profiles.webPreferencesFor(slotId) });
+    view.setBackgroundColor('#0b0b10');
+    profiles.wireContents(view.webContents, slotId);
+    view.webContents.on('destroyed', () => {
+      views.delete(slotId);
+      attached.delete(slotId);
+    });
+    views.set(slotId, view);
+    db.logActivity(slotId, 'pane_opened', url);
+    profiles.touch(slotId);
+    view.webContents.loadURL(url);
+    return view;
+  }
+
+  // layout: [{ slotId, bounds: {x, y, width, height} }] in window content coordinates.
+  function setLayout(layout) {
+    lastLayout = Array.isArray(layout) ? layout : [];
+    apply();
+  }
+
+  function setHidden(h) {
+    hidden = !!h;
+    apply();
+  }
+
+  function apply() {
+    const win = getWindow();
+    if (!win || win.isDestroyed()) return;
+    const want = new Map();
+    if (!hidden) {
+      for (const { slotId, bounds } of lastLayout) {
+        if (!slotId || !bounds || bounds.width < 1 || bounds.height < 1) continue;
+        try {
+          ensure(slotId);
+        } catch {
+          continue;
+        }
+        want.set(slotId, {
+          x: Math.round(bounds.x),
+          y: Math.round(bounds.y),
+          width: Math.round(bounds.width),
+          height: Math.round(bounds.height),
+        });
+      }
+    }
+    for (const id of [...attached]) {
+      if (!want.has(id)) {
+        const v = views.get(id);
+        if (v) win.contentView.removeChildView(v);
+        attached.delete(id);
+      }
+    }
+    for (const [id, b] of want) {
+      const v = views.get(id);
+      if (!attached.has(id)) {
+        win.contentView.addChildView(v);
+        attached.add(id);
+      }
+      v.setBounds(b);
+    }
+  }
+
+  function contents(slotId) {
+    const v = views.get(slotId);
+    return v && !v.webContents.isDestroyed() ? v.webContents : null;
+  }
+
+  function reload(slotId) {
+    contents(slotId)?.reload();
+  }
+  function back(slotId) {
+    const wc = contents(slotId);
+    if (wc?.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+  }
+  function home(slotId) {
+    const slot = db.getSlot(slotId);
+    const wc = contents(slotId);
+    if (slot && wc) wc.loadURL(profiles.urlFor(slot));
+  }
+
+  function destroy(slotId) {
+    const v = views.get(slotId);
+    if (!v) return;
+    const win = getWindow();
+    if (win && !win.isDestroyed() && attached.has(slotId)) win.contentView.removeChildView(v);
+    attached.delete(slotId);
+    views.delete(slotId);
+    if (!v.webContents.isDestroyed()) v.webContents.close();
+  }
+
+  // A view only receives keyboard input while it's on screen. For accounts that aren't in a
+  // visible pane, dock the view *underneath* the dashboard (index 0) for the duration of fn:
+  // inside the window, so Chromium treats it as visible, but covered, so you never see it.
+  async function withInput(slotId, fn) {
+    const view = ensure(slotId);
+    const win = getWindow();
+    if (attached.has(slotId) || !win || win.isDestroyed()) return fn(view.webContents);
+    const [w, h] = win.getContentSize();
+    win.contentView.addChildView(view, 0);
+    view.setBounds({ x: 0, y: 0, width: w, height: h });
+    try {
+      return await fn(view.webContents);
+    } finally {
+      if (!attached.has(slotId) && !view.webContents.isDestroyed()) win.contentView.removeChildView(view);
+    }
+  }
+
+  const liveIds = () => [...views.keys()];
+
+  return { ensure, withInput, setLayout, setHidden, contents, reload, back, home, destroy, liveIds };
+}
+
+module.exports = { createPanes };
