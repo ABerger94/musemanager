@@ -13,7 +13,7 @@ const GRID = {
 
 const iconBtn = 'rounded px-1.5 py-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100';
 
-export default function PanesView({ panes, slots, onChange, api, active }) {
+export default function PanesView({ panes, slots, onChange, api, active, onCheck }) {
   const bodies = useRef([]);
   const container = useRef(null);
   const slotsById = Object.fromEntries(slots.map((s) => [s.id, s]));
@@ -108,6 +108,9 @@ export default function PanesView({ panes, slots, onChange, api, active }) {
                     onClick={() => api.panes.mute(slot.id, !slot.muted)}
                   >
                     {slot.muted ? '🔇' : '🔊'}
+                  </button>
+                  <button className={iconBtn} title="Check capture: what the app sees on this page" aria-label="Check capture" onClick={() => onCheck(slot)}>
+                    🔍
                   </button>
                   <button className={iconBtn} title="Back" aria-label="Back" onClick={() => api.panes.back(slot.id)}>
                     ←

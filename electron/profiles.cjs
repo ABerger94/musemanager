@@ -248,9 +248,14 @@ function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
 
   const slotForSession = (ses) => slotBySession.get(ses) ?? null;
 
+  const windowContents = (slotId) => {
+    const w = windows.get(slotId);
+    return w && !w.isDestroyed() ? w.webContents : null;
+  };
+
   const openIds = () => [...windows.entries()].filter(([, w]) => !w.isDestroyed()).map(([id]) => id);
 
-  return { open, close, clear, ready, reloadWindow, setLocked, sessionFor, slotForSession, refreshStatus, refreshAll, openIds, partitionFor, webPreferencesFor, wireContents, urlFor, touch, NO_URL };
+  return { windowContents, open, close, clear, ready, reloadWindow, setLocked, sessionFor, slotForSession, refreshStatus, refreshAll, openIds, partitionFor, webPreferencesFor, wireContents, urlFor, touch, NO_URL };
 }
 
 module.exports = { createProfiles, partitionFor, cleanUserAgent };

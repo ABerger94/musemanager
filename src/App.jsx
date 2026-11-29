@@ -12,6 +12,7 @@ import SendsChart from './components/SendsChart.jsx';
 import LockScreen from './components/LockScreen.jsx';
 import FlowsView from './components/FlowsView.jsx';
 import BriefView from './components/BriefView.jsx';
+import CaptureCheck from './components/CaptureCheck.jsx';
 import { btn } from './components/Modal.jsx';
 import { DOT, errMsg } from './lib/ui.js';
 
@@ -29,8 +30,16 @@ export default function App() {
   const [teamFilter, setTeamFilter] = useState(null);
   const [activityFilter, setActivityFilter] = useState(null);
   const [selectedBroadcast, setSelectedBroadcast] = useState(null);
-  const [draft, setDraft] = useState(null); // { text?, files? } handed to the broadcast box
+  // The broadcast box's message and attachments (kept here so they survive switching tabs)
+  const [composer, setComposer] = useState({ prompt: '', files: [], focus: 0 });
+  const usePrompt = (text) => setComposer((c) => ({ ...c, prompt: text, focus: c.focus + 1 }));
+  const attachToComposer = (files) =>
+    setComposer((c) => {
+      const have = new Set(c.files.map((f) => f.path));
+      return { ...c, files: [...c.files, ...files.filter((f) => !have.has(f.path))].slice(0, 20), focus: c.focus + 1 };
+    });
   const [focusRun, setFocusRun] = useState(null); // run to show in the Flows tab
+  const [checking, setChecking] = useState(null); // account whose capture is being checked
   const [version, setVersion] = useState(0); // bumps on every change so lists refetch
   const [toast, setToast] = useState('');
   const [now, setNow] = useState(Date.now());
@@ -102,7 +111,7 @@ export default function App() {
   );
 
   // Docked panes draw above the page, so hide them while a dialog is open.
-  const overlay = !!editing || showSettings || showTeams;
+  const overlay = !!editing || showSettings || showTeams || !!checking;
   useEffect(() => {
     api.panes.hidden(overlay).catch(() => {}); // refused while locked, which is fine
   }, [overlay]);
@@ -275,7 +284,7 @@ export default function App() {
             version={version}
             initialRun={focusRun}
             onUseText={(text) => {
-              setDraft({ text });
+              usePrompt(text);
               setTab('panes');
             }}
           />
@@ -289,7 +298,7 @@ export default function App() {
             proposals={state.proposals}
             sharedFiles={state.sharedFiles}
             onAttach={(files) => {
-              setDraft({ files });
+              attachToComposer(files);
               setTab('panes');
             }}
           />
@@ -304,7 +313,7 @@ export default function App() {
             selectedId={selectedBroadcast}
             onSelect={setSelectedBroadcast}
             onUsePrompt={(text) => {
-              setDraft({ text });
+              usePrompt(text);
               setTab('panes');
             }}
             onOpenPane={openInPane}
@@ -320,12 +329,13 @@ export default function App() {
         </main>
       ) : tab === 'panes' ? (
         <main className="flex min-h-0 flex-1 flex-col gap-2 p-2">
-          <PanesView panes={panes} slots={slots} onChange={savePanes} api={api} active={tab === 'panes'} />
+          <PanesView panes={panes} slots={slots} onChange={savePanes} api={api} active={tab === 'panes'} onCheck={setChecking} />
           <BroadcastBar
             slots={slots}
             teams={teams}
             templates={state.templates}
-            draft={draft}
+            composer={composer}
+            setComposer={setComposer}
             onCompare={(id) => {
               setSelectedBroadcast(id);
               setTab('replies');
@@ -421,6 +431,7 @@ export default function App() {
           })}
         />
       )}
+      {checking && <CaptureCheck api={api} slot={slotsById[checking.id] ?? checking} onClose={() => setChecking(null)} />}
       {showTeams && <TeamsDialog teams={teams} slots={slots} api={api} onClose={() => setShowTeams(false)} />}
       {showSettings && <SettingsDialog settings={state.settings} onSave={api.settings.update} onClose={() => setShowSettings(false)} />}
 
