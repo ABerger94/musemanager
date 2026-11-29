@@ -12,6 +12,7 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
     isBackup: slot?.isBackup ?? false,
     notes: slot?.notes ?? '',
     role: slot?.role ?? '',
+    selectors: { ...(slot?.selectors ?? {}) },
     teamIds: teams.filter((t) => slot && t.slotIds.includes(slot.id)).map((t) => t.id),
     vpnEnabled: slot?.vpnEnabled ?? false,
     vpnProxy: slot?.vpnProxy ?? '',
@@ -156,6 +157,32 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
         <Field label="Role" hint="A standing briefing for this agent, e.g. “You are the editor: tighten, never add facts.” Sent at the start of each new chat (Settings), or with Send role; also {{role}}.">
           <textarea className={`${inputCls} resize-y`} rows={2} value={form.role} onChange={set('role')} aria-label="Role" />
         </Field>
+        <details className="rounded-md border border-zinc-800 px-3 py-2">
+          <summary className="cursor-pointer text-sm text-zinc-300">This account’s page (advanced)</summary>
+          <div className="mt-3 space-y-3">
+            <p className="text-xs text-zinc-500">
+              For an account on a different chat site than your other accounts (for example claude.ai). Leave blank to use Settings, and the built-in defaults
+              for claude.ai and ChatGPT. Each is a CSS selector.
+            </p>
+            {[
+              ['reply', 'Reply bubbles', 'e.g. .font-claude-response'],
+              ['busy', '“Working” indicator', 'e.g. [data-is-streaming="true"]'],
+              ['composer', 'Chat box', 'auto'],
+              ['send', 'Send button', 'press Enter'],
+              ['fileInput', 'File input', 'auto'],
+            ].map(([k, label, ph]) => (
+              <Field key={k} label={label}>
+                <input
+                  className={inputCls}
+                  value={form.selectors[k] ?? ''}
+                  placeholder={ph}
+                  aria-label={`${label} selector`}
+                  onChange={(e) => setForm((f) => ({ ...f, selectors: { ...f.selectors, [k]: e.target.value } }))}
+                />
+              </Field>
+            ))}
+          </div>
+        </details>
         <Field label="Notes">
           <textarea className={`${inputCls} resize-none`} rows={2} value={form.notes} onChange={set('notes')} />
         </Field>

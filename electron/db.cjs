@@ -5,6 +5,7 @@ const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
 
 const PANE_COUNTS = [1, 2, 3, 4, 6, 9];
+const SELECTOR_KEYS = ['reply', 'busy', 'composer', 'send', 'fileInput'];
 const MAX_PANES = 9;
 
 const COLORS = ['violet', 'sky', 'emerald', 'amber', 'rose', 'fuchsia', 'teal', 'orange', 'lime', 'indigo'];
@@ -147,6 +148,8 @@ const MIGRATIONS = [
     revoked_at INTEGER
   );
   `,
+  // v7: per-account page selectors (an account on a different chat site than Muse)
+  `ALTER TABLE slots ADD COLUMN selectors TEXT NOT NULL DEFAULT '{}';`,
 ];
 
 const DEFAULT_SLOTS = [
@@ -169,6 +172,15 @@ const EDITABLE = {
   is_backup: (v) => (v ? 1 : 0),
   muse_url: (v) => normalizeUrl(v, true),
   role: (v) => String(v ?? '').slice(0, 4000),
+  // { reply, busy, composer, send, fileInput }: blank = use Settings / the built-in site defaults
+  selectors: (v) => {
+    const out = {};
+    for (const k of SELECTOR_KEYS) {
+      const t = String(v?.[k] ?? '').trim().slice(0, 500);
+      if (t) out[k] = t;
+    }
+    return JSON.stringify(out);
+  },
 };
 
 function normalizeUrl(v, allowEmpty) {
@@ -223,12 +235,19 @@ function rowToSlot(r) {
     vpnProxy: r.vpn_proxy,
     vpnHasPassword: !!r.vpn_secret,
     role: r.role ?? '',
+    selectors: (() => {
+      try {
+        return JSON.parse(r.selectors || '{}');
+      } catch {
+        return {};
+      }
+    })(),
     createdAt: r.created_at,
   };
 }
 
 // renderer uses camelCase; map to columns
-const CAMEL_TO_COL = { name: 'name', login: 'login', notes: 'notes', color: 'color', isBackup: 'is_backup', museUrl: 'muse_url', role: 'role' };
+const CAMEL_TO_COL = { name: 'name', login: 'login', notes: 'notes', color: 'color', isBackup: 'is_backup', museUrl: 'muse_url', role: 'role', selectors: 'selectors' };
 
 function openDb(file, { now = () => Date.now(), seed = true } = {}) {
   const db = new DatabaseSync(file);
@@ -751,6 +770,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
           vpnEnabled: s.vpnEnabled,
           vpnProxy: s.vpnProxy,
           role: s.role,
+          selectors: s.selectors,
         })),
         teams: api.listTeams(),
         templates: api.listTemplates(),
@@ -792,7 +812,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
                vpn_enabled = excluded.vpn_enabled, vpn_proxy = excluded.vpn_proxy,
                vpn_secret = CASE WHEN excluded.vpn_proxy = slots.vpn_proxy THEN slots.vpn_secret ELSE '' END`,
           ).run(s.id, ...vals, i, s.vpnEnabled && proxy ? 1 : 0, proxy, now());
-          db.prepare('UPDATE slots SET role = ? WHERE id = ?').run(EDITABLE.role(s.role), s.id);
+          db.prepare('UPDATE slots SET role = ?, selectors = ? WHERE id = ?').run(EDITABLE.role(s.role), EDITABLE.selectors(s.selectors), s.id);
         });
         const slotIds = new Set(data.slots.map((s) => s.id));
         (data.teams ?? []).forEach((t, i) => {

@@ -686,6 +686,19 @@ function registerIpc() {
     return r;
   });
 
+  // Read a saved reply again from what the account's pane shows now (fixes a bad capture)
+  handle('broadcasts:reread', async (broadcastId, slotId) => {
+    const b = db.getBroadcast(broadcastId);
+    const t = b?.targets.find((x) => x.slotId === slotId);
+    if (!t) throw new Error('That reply no longer exists');
+    if (!panes.contents(slotId)) panes.ensure(slotId);
+    const r = await monitor.reread(slotId, t.sentPrompt || b.prompt);
+    if (!r.ok) throw new Error(r.error);
+    db.setTargetReply(broadcastId, slotId, r.reply, 'replied');
+    emitChanged();
+    return r;
+  });
+
   handle('broadcasts:list', (opts) => db.listBroadcasts(opts));
   handle('broadcasts:get', (id) => db.getBroadcast(id));
   handle('broadcasts:delete', (id) => {

@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 
 // attach: 'input' (hidden multi-file input + label), 'single' (one file at a time),
 //         'dynamic' (input created when the Attach button is clicked), 'drop' (drop onto the chat box only)
-const CHAT = ({ rich, plain, attach = 'input' }) => `<!doctype html><meta charset=utf-8><title>Fake Muse</title>
+const CHAT = ({ rich, plain, claudeish, attach = 'input' }) => `<!doctype html><meta charset=utf-8><title>Fake Muse</title>
 <body style="background:#1d1d24;color:#ddd;font:15px sans-serif;margin:0;display:flex;flex-direction:column;height:100vh">
 <div style="padding:8px 12px;border-bottom:1px solid #333">Fake Muse${rich ? ' (rich editor)' : ''}${plain ? ' (plain)' : ''}</div>
 <div id=log style="flex:1;overflow:auto;padding:12px"></div>
@@ -19,7 +19,8 @@ ${attach === 'input' ? '<label aria-label="Attach files" style="margin:0 12px 8p
 ${attach === 'single' ? '<label aria-label="Attach file" style="margin:0 12px 8px;cursor:pointer">📎<input id=file type=file hidden></label>' : ''}
 ${attach === 'dynamic' ? '<button id=attachBtn aria-label="Attach files" style="margin:0 12px 8px">📎</button>' : ''}
 <script>
-const PLAIN = ${!!plain};
+const PLAIN = ${!!plain || !!claudeish};
+const CLAUDEISH = ${!!claudeish};
 let pending = [];
 function addPending(list) {
   for (const f of list) pending.push(f);
@@ -50,7 +51,25 @@ async function refresh() {
   const m = await (await fetch('/msgs')).json();
   log.innerHTML = ''; for (const x of m) bubble(x.role, x.text);
 }
+// Claude-style page: your bubble, then an icon toolbar (icon-font glyphs) and "just now",
+// a few seconds of thinking with no Stop button, then the reply streams into
+// <div data-is-streaming><div class="font-claude-response">.
+async function streamClaudeish(text) {
+  const bar = document.createElement('div');
+  bar.innerHTML = '<span>\uE10A</span><span>\uE11B</span><span>\uE12C</span><span>\uE13D</span><span>\uE14E</span><span class="ts">just now</span>';
+  log.appendChild(bar);
+  await new Promise((r) => setTimeout(r, 4000));
+  const wrap = document.createElement('div');
+  wrap.setAttribute('data-is-streaming', 'true');
+  const el = document.createElement('div');
+  el.className = 'font-claude-response';
+  wrap.appendChild(el);
+  log.appendChild(wrap);
+  for (let i = 0; i < text.length; i += 4) { el.textContent = text.slice(0, i + 4); await new Promise((r) => setTimeout(r, 40)); }
+  wrap.setAttribute('data-is-streaming', 'false');
+}
 async function stream(text) {
+  if (CLAUDEISH) return streamClaudeish(text);
   stop.style.display = '';
   const el = bubble('assistant', '');
   for (let i = 0; i < text.length; i += 4) { el.textContent = text.slice(0, i + 4); await new Promise(r => setTimeout(r, 40)); }
@@ -133,7 +152,7 @@ function createFakeMuse(port) {
     if (path === '/popup') return res.end(POPUP);
     if (path === '/voice') return res.end(VOICE.replace('PORT', port));
     const attach = { '/single': 'single', '/dynamic': 'dynamic', '/drop': 'drop' }[path] ?? 'input';
-    res.end(CHAT({ rich: path.startsWith('/ce'), plain: path.startsWith('/plain'), attach }));
+    res.end(CHAT({ rich: path.startsWith('/ce'), plain: path.startsWith('/plain'), claudeish: path.startsWith('/claudeish'), attach }));
   });
   return new Promise((resolve) =>
     server.listen(port, () =>

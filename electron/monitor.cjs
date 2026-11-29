@@ -17,44 +17,88 @@ const ASSISTANT_GUESS = [
   '[class*="bot-message" i]',
 ].join(',');
 
-function probeScript({ replySelector, busySelector, prompt }) {
-  return `(() => {
-    const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
-    const all = (sel) => { try { return [...document.querySelectorAll(sel)].filter(vis); } catch { return null; } };
-    const busySel = ${JSON.stringify(busySelector || '')};
-    let busy;
-    if (busySel) busy = (all(busySel) || []).length > 0;
-    else busy = [...document.querySelectorAll('button,[role="button"]')].some((b) => {
+// Known chat sites other than Muse, used when no reply / busy selector is set for the account
+// or in Settings. Best effort: sites change their pages, and these can't be checked without
+// signing in, so any account can override them (Edit → This account's page).
+const SITE_PROFILES = [
+  { host: '(^|\\.)claude\\.ai$', reply: '.font-claude-response, .font-claude-message, [data-testid="assistant-message"]', busy: '[data-is-streaming="true"]' },
+  { host: '(^|\\.)(chatgpt\\.com|chat\\.openai\\.com)$', reply: '[data-message-author-role="assistant"]', busy: 'button[data-testid="stop-button"]' },
+];
+
+// Runs INSIDE the chat page (passed as real code, then called with its options).
+// Returns { busy, method, count, reply } or { error }.
+function pageProbe(o) {
+  const vis = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+  };
+  const all = (sel) => {
+    try {
+      return [...document.querySelectorAll(sel)].filter(vis);
+    } catch {
+      return null;
+    }
+  };
+  // Text people would read: no icon-font glyphs (private-use characters), no zero-width marks,
+  // no lines that are only a timestamp like "just now" or "2 minutes ago".
+  const clean = (t) =>
+    String(t || '')
+      .replace(/[-​-‍﻿]|[\uDB80-\uDBFF][\uDC00-\uDFFF]/g, '')
+      .split('\n')
+      .map((l) => l.replace(/\s+$/, ''))
+      .filter((l) => l.trim() && !/^\s*(just now|now|\d+\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)\s*ago|edited)\s*$/i.test(l))
+      .join('\n')
+      .trim();
+
+  const site = o.sites.find((p) => new RegExp(p.host).test(location.hostname));
+  const busySel = o.busySelector || site?.busy || '';
+  let busy;
+  if (busySel) busy = (all(busySel) || []).length > 0 || document.querySelectorAll(busySel).length > 0;
+  else
+    busy = [...document.querySelectorAll('button,[role="button"]')].some((b) => {
       if (!vis(b) || b.disabled) return false;
       const label = (b.getAttribute('aria-label') || b.title || b.innerText || '').trim();
-      return /^stop\\b|stop (generating|responding|streaming)|cancel (generation|response)/i.test(label);
+      return /^stop\b|stop (generating|responding|streaming)|cancel (generation|response)/i.test(label);
     });
-    const replySel = ${JSON.stringify(replySelector || '')};
-    const prompt = ${JSON.stringify(prompt || '')};
-    let els = all(replySel || ${JSON.stringify(ASSISTANT_GUESS)});
-    if (replySel && els === null) return { error: 'bad-reply-selector', busy };
-    if (els && els.length) return { busy, method: replySel ? 'selector' : 'auto', count: els.length, reply: els[els.length - 1].innerText.trim().slice(0, 50000) };
-    if (prompt) {
-      // Fallback: find the bubble that holds exactly your prompt, and take the text that follows it.
-      const want = prompt.trim().replace(/\\s+/g, ' ');
-      const norm = (t) => (t || '').trim().replace(/\\s+/g, ' ');
-      const mine = [...document.querySelectorAll('body *')].filter((el) => vis(el) && !el.matches('textarea,[contenteditable],input') && norm(el.innerText) === want);
-      const anchor = mine[mine.length - 1];
-      if (anchor) {
-        const parts = [];
-        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-          if (anchor.contains(n) || !(anchor.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-          const el = n.parentElement;
-          if (!el || !vis(el) || el.closest('textarea,[contenteditable],button,script,style,[role="button"]')) continue;
-          const t = n.textContent.trim();
-          if (t) parts.push(t);
-        }
-        return { busy, method: 'after-prompt', count: 0, reply: parts.join('\\n').slice(0, 50000) };
+
+  const replySel = o.replySelector || site?.reply || '';
+  const els = all(replySel || o.guess);
+  if (o.replySelector && els === null) return { error: 'bad-reply-selector', busy };
+  if (els && els.length) return { busy, method: o.replySelector ? 'selector' : site ? 'site' : 'auto', count: els.length, reply: clean(els[els.length - 1].innerText).slice(0, 50000) };
+  if (o.prompt) {
+    // Fallback: find the bubble that holds exactly your prompt, and take the readable text after it,
+    // skipping toolbars, buttons, hidden bits and timestamps.
+    const norm = (t) => (t || '').trim().replace(/\s+/g, ' ');
+    const want = norm(o.prompt);
+    const mine = [...document.querySelectorAll('body *')].filter((el) => vis(el) && !el.matches('textarea,[contenteditable],input') && norm(el.innerText) === want);
+    const anchor = mine[mine.length - 1];
+    if (anchor) {
+      const skip =
+        'textarea,[contenteditable],button,label,script,style,svg,time,nav,header,footer,[role="button"],[role="toolbar"],[role="menu"],[role="tooltip"],[role="status"],[aria-hidden="true"]';
+      // The reply sits between your prompt and the chat box; what comes after the chat box is
+      // the page's own interface (model pickers, disclaimers, attach buttons...).
+      const composer = [...document.querySelectorAll('textarea,[contenteditable="true"],[contenteditable=""],[role="textbox"]')]
+        .filter(vis)
+        .sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];
+      const parts = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (anchor.contains(n) || !(anchor.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+        if (composer && (composer.contains(n) || composer.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
+        const el = n.parentElement;
+        if (!el || !vis(el) || el.closest(skip)) continue;
+        const t = clean(n.textContent);
+        if (t) parts.push(t);
       }
+      return { busy, method: 'after-prompt', count: 0, reply: parts.join('\n').slice(0, 50000) };
     }
-    return { busy, method: null, count: 0, reply: '' };
-  })()`;
+  }
+  return { busy, method: null, count: 0, reply: '' };
+}
+
+function probeScript({ replySelector, busySelector, prompt }) {
+  const opts = { replySelector: replySelector || '', busySelector: busySelector || '', prompt: prompt || '', guess: ASSISTANT_GUESS, sites: SITE_PROFILES };
+  return `(${pageProbe.toString()})(${JSON.stringify(opts)})`;
 }
 
 const STABLE_MS = 2500; // a reply that hasn't changed for this long (and no Stop button) is finished
@@ -80,8 +124,9 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
   async function probe(id, prompt) {
     const wc = panes.contents(id);
     if (!wc || wc.isLoading()) return null;
-    const { replySelector, busySelector } = db.getSettings();
-    return wc.executeJavaScript(probeScript({ replySelector, busySelector, prompt })).catch((e) => ({ error: String(e?.message || e) }));
+    const g = db.getSettings();
+    const own = db.getSlot(id)?.selectors ?? {};
+    return wc.executeJavaScript(probeScript({ replySelector: own.reply || g.replySelector, busySelector: own.busy || g.busySelector, prompt })).catch((e) => ({ error: String(e?.message || e) }));
   }
 
   // A turn's reply as a promise (resolves with the text, '' if none came, null if the send failed).
@@ -227,7 +272,16 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
   schedule();
   const isBusy = (id) => get(id).state === 'working';
 
-  return { beginTurn, waitForReply, markSent, markFailed, seen, statusOf, forget, isBusy, probeScript };
+  // Read the reply to a given prompt again from what the page shows now (to fix a bad capture).
+  async function reread(id, prompt) {
+    const p = await probe(id, prompt);
+    if (!p || p.error) return { ok: false, error: p?.error === 'bad-reply-selector' ? 'The reply selector is invalid' : "Couldn't read the page (is the pane open?)" };
+    if (p.busy) return { ok: false, error: 'Still writing; try again when it has finished' };
+    if (!p.reply) return { ok: false, error: 'No reply found on the page' };
+    return { ok: true, reply: p.reply, method: p.method };
+  }
+
+  return { reread, beginTurn, waitForReply, markSent, markFailed, seen, statusOf, forget, isBusy, probeScript };
 }
 
-module.exports = { createMonitor, probeScript };
+module.exports = { createMonitor, probeScript, pageProbe, SITE_PROFILES };

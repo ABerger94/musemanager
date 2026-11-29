@@ -232,3 +232,13 @@ test('flows, runs, triggers, proposals, shared files and roles', () => {
   assert.equal(c.listTriggers()[0].time, '09:00');
   assert.match(c.getSettings().brief, /March 3/);
 });
+
+test('per-account page selectors: only known keys, blanks dropped, kept in backups', () => {
+  const db = fresh();
+  const [claude] = db.listSlots().map((s) => s.id);
+  const s = db.updateSlot(claude, { selectors: { reply: ' .font-claude-response ', busy: '', evil: 'x' } });
+  assert.deepEqual(s.selectors, { reply: '.font-claude-response' });
+  const c = fresh();
+  c.importData(JSON.parse(JSON.stringify(db.exportData())));
+  assert.deepEqual(c.getSlot(claude).selectors, { reply: '.font-claude-response' });
+});

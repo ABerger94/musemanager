@@ -83,6 +83,8 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 - **Notifications:** a desktop notification when an agent replies while you're in another app (Settings → Notify me). While the app is locked, the notification doesn't include the reply text.
 - **Templates:** `{{name}}`, `{{notes}}`, `{{team}}`, `{{teams}}` and `{{login}}` are filled in per account, so one broadcast can give each agent its own instructions. For example, put each agent's assignment in its notes and send `{{name}}: {{notes}}`. **Preview** shows every account's version before you send; templates are saved from the broadcast box.
 - **Notes:** the "what is it working on" line shows the last prompt sent when you haven't written a note.
+- **Accounts on other chat sites** (for example a Claude account next to your Muse ones): claude.ai and ChatGPT have built-in defaults. Any account can set its own reply, "working", chat-box, send-button and file-input selectors under **Edit → This account's page (advanced)**, which override Settings for that account. If a reply was captured wrong, use **Re-read** on it in the Replies tab to read it again from the pane.
+- **What the fallback ignores:** when a page has no recognisable reply markup, the app reads the text between your prompt and the chat box. It ignores icon glyphs, timestamps like "just now", toolbars and buttons, and keeps waiting while the agent is still thinking.
 - **Fine-tuning:** status and reply capture work from common chat-page patterns. If Muse's page needs it, set the **Reply** and **"Working"** selectors under Settings → Broadcast and replies (advanced).
 
 ### Panes: more of them, and lighter
