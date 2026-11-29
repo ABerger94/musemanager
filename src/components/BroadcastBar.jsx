@@ -17,8 +17,11 @@ const linkBtn = 'rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800';
 const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
 const fileIcon = (t = '') => (t.startsWith('image/') ? '🖼' : t.startsWith('audio/') ? '🎵' : t.startsWith('video/') ? '🎬' : t === 'application/pdf' ? '📕' : '📄');
 
-export default function BroadcastBar({ slots, teams = [], templates = [], visibleIds, api, draft, onCompare }) {
-  const [prompt, setPrompt] = useState('');
+// composer / setComposer: the message and attachments live in the app (not here), so they survive
+// switching tabs, and "Attach" / "Use as prompt" elsewhere add to them exactly once.
+export default function BroadcastBar({ slots, teams = [], templates = [], visibleIds, api, composer, setComposer, onCompare }) {
+  const prompt = composer.prompt;
+  const setPrompt = (v) => setComposer((c) => ({ ...c, prompt: typeof v === 'function' ? v(c.prompt) : v }));
   const [targets, setTargets] = useState(() => new Set(visibleIds));
   const [results, setResults] = useState(null);
   const [lastId, setLastId] = useState(null);
@@ -27,7 +30,8 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
   const [error, setError] = useState('');
   const [naming, setNaming] = useState(null); // template name being typed, or null
   const [showPreview, setShowPreview] = useState(false);
-  const [files, setFiles] = useState([]); // [{ path, name, size, type }]
+  const files = composer.files; // [{ path, name, size, type }]
+  const setFiles = (v) => setComposer((c) => ({ ...c, files: typeof v === 'function' ? v(c.files) : v }));
   const [lastFiles, setLastFiles] = useState([]);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -78,17 +82,10 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
   };
   const inputRef = useRef(null);
 
-  // Text handed over from elsewhere ("Use as prompt", "Edit & resend")
+  // Something was handed over (Use as prompt / Attach): put the cursor in the box
   useEffect(() => {
-    if (!draft) return;
-    if (draft.text != null) setPrompt(draft.text);
-    if (draft.files?.length)
-      setFiles((cur) => {
-        const have = new Set(cur.map((f) => f.path));
-        return [...cur, ...draft.files.filter((f) => !have.has(f.path))].slice(0, 20);
-      });
-    inputRef.current?.focus();
-  }, [draft]);
+    if (composer.focus) inputRef.current?.focus();
+  }, [composer.focus]);
 
   // Follow the visible panes until the user picks targets by hand.
   const touched = useRef(false);
