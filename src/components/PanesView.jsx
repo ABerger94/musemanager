@@ -76,8 +76,23 @@ export default function PanesView({ panes, slots, onChange, api, active }) {
                 ))}
               </select>
               {slot && !slot.signedIn && <span className="text-xs text-amber-300">not signed in</span>}
+              {slot?.audible && !slot.muted && (
+                <span className="flex items-center gap-1 text-xs text-emerald-300" title="Playing audio">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                  playing
+                </span>
+              )}
               {slot && (
                 <div className="ml-auto flex shrink-0 items-center text-xs">
+                  <button
+                    className={`${iconBtn} ${slot.muted ? 'text-rose-300' : ''}`}
+                    title={slot.muted ? 'Unmute this account' : 'Mute this account'}
+                    aria-label={slot.muted ? 'Unmute' : 'Mute'}
+                    aria-pressed={slot.muted}
+                    onClick={() => api.panes.mute(slot.id, !slot.muted)}
+                  >
+                    {slot.muted ? '🔇' : '🔊'}
+                  </button>
                   <button className={iconBtn} title="Back" aria-label="Back" onClick={() => api.panes.back(slot.id)}>
                     ←
                   </button>

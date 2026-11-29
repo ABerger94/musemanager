@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('muse', {
     back: (id) => invoke('panes:back', id),
     home: (id) => invoke('panes:home', id),
     unload: (id) => invoke('panes:unload', id),
+    mute: (id, muted) => invoke('panes:mute', id, muted),
   },
   broadcast: (prompt, slotIds) => invoke('broadcast:send', { prompt, slotIds }),
   settings: {

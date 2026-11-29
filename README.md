@@ -58,6 +58,14 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 - Team buttons in the broadcast box pick everyone on that team in one click.
 - If Muse's page ever confuses the auto-detection, set the chat box / send button CSS selectors under **Settings → Broadcast (advanced)**.
 
+### Voice and pop-ups
+
+- **Microphone:** Muse can use the mic for voice chat. Only Muse's own site (and its subdomains) gets it; other sites and embedded frames are refused, and the camera is never granted. The first time an account uses the mic it's noted in the activity log. To turn it off for every account, untick **Settings → Microphone for voice chat**.
+  - **Windows:** if voice doesn't work, check *Settings → Privacy & security → Microphone* and make sure **Let desktop apps access your microphone** is on.
+  - **macOS:** the system asks once whether Muse Manager may use the microphone.
+- **Speakers:** spoken replies play without needing a click first. Each pane has a **🔊** button to mute that account and shows **playing** while it's making sound, which helps when several accounts talk at once.
+- **Pop-ups** open as small windows inside the app, signed in as the same account and on the same VPN route. That's what "Sign in with Google"-style pop-ups need. To send pop-ups to your normal browser instead, use **Settings → Pop-up windows** (but pop-ups there won't be signed in to that account).
+
 ### Teams
 
 **Manage teams** (Dashboard, above the cards) creates teams like *Builders* or *Writers*. Click accounts to add them; an account can be on more than one team. Teams filter the dashboard, show as tags on cards, and appear as one-click targets in the broadcast box. You can also set an account's teams from its **Edit** dialog.
@@ -71,7 +79,7 @@ Tiles for accounts online, running, sent today, failed today, and on VPN, plus a
 In a slot's **Edit** dialog, tick **VPN** and enter a proxy endpoint: `socks5://host:port`, `http://host:port`, or `http://user:password@host:port`. Many VPN providers (Mullvad, NordVPN, Proton, PIA, …) give you SOCKS5/HTTP endpoints for exactly this.
 
 - Only that account's profile uses it; the rest of the app and your laptop stay on your normal connection.
-- **Fails closed:** if the proxy is down, that account goes offline instead of falling back to your real IP. WebRTC is also kept from leaking it.
+- **Fails closed:** if the proxy is down, that account goes offline instead of falling back to your real IP. While the VPN is on, WebRTC (which live voice uses) is also kept from leaking it. Voice still works, but it may connect more slowly through the proxy.
 - Passwords are encrypted with your OS keychain (Windows DPAPI / macOS Keychain) and never shown again. Chromium can't log in to SOCKS proxies, so a proxy that needs a password must be HTTP/HTTPS.
 - **Test** shows the IP the account appears from, by asking `api.ipify.org` through that account's route.
 
@@ -84,6 +92,7 @@ In a slot's **Edit** dialog, tick **VPN** and enter a proxy endpoint: `socks5://
 | Signed-in status | A heuristic: the slot counts as signed in if its profile holds an httpOnly cookie for the Muse site. **Refresh status** re-checks every slot. |
 | Docked panes | `electron/panes.cjs`. One `WebContentsView` per account, placed over rectangles the dashboard reports. Views stay alive when hidden, so switching panes never reloads a chat. |
 | Broadcast | `electron/broadcast.cjs`. Finds the lowest visible text box, types with real input events, then submits and checks that the box cleared. |
+| Permissions and pop-ups | `electron/permissions.cjs`: which permissions each profile gets and which pop-ups may open. It doesn't depend on Electron, so it's unit-tested. |
 | Teams | `teams` + `slot_teams` tables |
 | Per-slot VPN | `electron/network.cjs`. Sets a proxy on the slot's own session before anything loads; answers proxy logins only with that slot's credentials. |
 | Activity log | `activity` table: slot created, opened, signed in or out, prompt sent or failed, profile cleared. The header shows **sent today**. |

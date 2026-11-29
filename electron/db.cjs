@@ -169,6 +169,8 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         composerSelector: api.getSetting('composerSelector', ''),
         sendSelector: api.getSetting('sendSelector', ''),
         panes: api.getSetting('panes', { count: 2, slotIds: [] }),
+        micEnabled: api.getSetting('micEnabled', true),
+        popupMode: api.getSetting('popupMode', 'app'), // 'app' | 'browser'
       };
     },
     updateSettings(patch = {}) {
@@ -176,6 +178,8 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       for (const k of ['composerSelector', 'sendSelector']) {
         if (k in patch) api.setSetting(k, String(patch[k] ?? '').trim().slice(0, 500));
       }
+      if ('micEnabled' in patch) api.setSetting('micEnabled', !!patch.micEnabled);
+      if ('popupMode' in patch) api.setSetting('popupMode', patch.popupMode === 'browser' ? 'browser' : 'app');
       if ('panes' in patch) {
         const count = [1, 2, 3, 4].includes(patch.panes?.count) ? patch.panes.count : 2;
         const known = new Set(api.listSlots().map((s) => s.id));

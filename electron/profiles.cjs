@@ -2,7 +2,15 @@
 // Each slot gets its own persistent Electron session partition: separate cookies,
 // localStorage, IndexedDB, cache. Partitions are keyed by the slot's id (not its name),
 // so renaming a slot never loses its sign-in.
-const { BrowserWindow, session, shell } = require('electron');
+const { BrowserWindow, session, shell, systemPreferences } = require('electron');
+const { decide, popupAllowed } = require('./permissions.cjs');
+
+// macOS also asks the user once, at the OS level, before any app can use the microphone.
+async function osAllowsMic() {
+  if (process.platform !== 'darwin') return true;
+  if (systemPreferences.getMediaAccessStatus('microphone') === 'granted') return true;
+  return systemPreferences.askForMediaAccess('microphone');
+}
 
 const NO_URL = 'Set the Muse URL in Settings (or on this slot) first';
 const partitionFor = (slotId) => `persist:muse-${slotId}`;
@@ -19,6 +27,7 @@ function createProfiles({ db, onChange, onClear, onSession }) {
   const windows = new Map(); // slotId -> BrowserWindow
   const configured = new Set();
   const slotBySession = new WeakMap();
+  const micLogged = new Set(); // log the first microphone use per account per run
   const readyBySlot = new Map(); // slotId -> Promise that resolves once the network route is applied
 
   const urlFor = (slot) => slot.museUrl || db.getSettings().museUrl || '';
@@ -28,8 +37,28 @@ function createProfiles({ db, onChange, onClear, onSession }) {
     if (!configured.has(slotId)) {
       configured.add(slotId);
       ses.setUserAgent(cleanUserAgent(ses.getUserAgent()));
-      // Profiles never get camera/mic/notifications etc. unless we decide otherwise later.
-      ses.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
+      // Microphone (Muse's own site only), speaker selection, fullscreen, clipboard. Nothing else.
+      const ctx = () => {
+        const slot = db.getSlot(slotId);
+        return { museUrl: slot ? urlFor(slot) : '', micEnabled: db.getSettings().micEnabled };
+      };
+      ses.setPermissionRequestHandler((wc, permission, cb, details = {}) => {
+        const ok = decide({ permission, requestingUrl: details.requestingUrl || wc?.getURL(), mediaTypes: details.mediaTypes, ...ctx() });
+        if (!ok || permission !== 'media') return cb(ok);
+        osAllowsMic()
+          .then((granted) => {
+            if (granted && !micLogged.has(slotId)) {
+              micLogged.add(slotId);
+              db.logActivity(slotId, 'mic_allowed', details.requestingUrl || '');
+              onChange();
+            }
+            cb(granted);
+          })
+          .catch(() => cb(false));
+      });
+      ses.setPermissionCheckHandler((wc, permission, origin, details = {}) =>
+        decide({ permission, requestingUrl: details.requestingUrl || origin, mediaTypes: details.mediaType, ...ctx() }),
+      );
       slotBySession.set(ses, slotId);
       readyBySlot.set(slotId, Promise.resolve(onSession?.(slotId, ses)).catch((e) => console.error('network setup failed', e)));
     }
@@ -81,21 +110,38 @@ function createProfiles({ db, onChange, onClear, onSession }) {
       nodeIntegration: false,
       // Hidden panes must keep running so broadcasts reach them.
       backgroundThrottling: false,
+      // Let Muse's spoken replies play without an extra click first.
+      autoplayPolicy: 'no-user-gesture-required',
     };
   }
 
   // Shared by pop-out windows and docked panes.
   function wireContents(wc, slotId) {
-    // Keep WebRTC from revealing the real IP when the slot goes through a proxy.
-    wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+    // On VPN, keep WebRTC (voice) from revealing the real IP. Off VPN, leave it alone so voice works normally.
+    // Re-checked on every load, so toggling the VPN takes effect on the next reload.
+    const applyRtcPolicy = () => {
+      if (!wc.isDestroyed()) wc.setWebRTCIPHandlingPolicy(db.getSlot(slotId)?.vpnEnabled ? 'disable_non_proxied_udp' : 'default');
+    };
+    applyRtcPolicy();
+    wc.on('did-start-loading', applyRtcPolicy);
+
     const webPreferences = webPreferencesFor(slotId);
-    // Popups (e.g. "Sign in with Google") stay inside the same profile.
+    // Popups (e.g. "Sign in with Google", voice or share windows) open inside the same profile,
+    // so they see the same sign-in and route. Settings can send them to the default browser instead.
     wc.setWindowOpenHandler(({ url: target }) => {
-      if (!/^https?:/i.test(target)) return { action: 'deny' };
-      return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences } };
+      if (!popupAllowed(target)) return { action: 'deny' };
+      if (db.getSettings().popupMode === 'browser' && /^https?:/i.test(target)) {
+        shell.openExternal(target);
+        return { action: 'deny' };
+      }
+      const slotName = db.getSlot(slotId)?.name ?? '';
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: { autoHideMenuBar: true, title: slotName, backgroundColor: '#ffffff', webPreferences },
+      };
     });
     wc.on('will-navigate', (e, target) => {
-      if (!/^https?:/i.test(target)) {
+      if (!/^https?:/i.test(target) && !/^about:blank/i.test(target)) {
         e.preventDefault();
         if (/^mailto:/i.test(target)) shell.openExternal(target);
       }
