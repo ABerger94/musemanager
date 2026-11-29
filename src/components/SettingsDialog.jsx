@@ -54,10 +54,10 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
               </span>
             </span>
           </label>
-          <Field label="Pop-up windows" hint="In the browser, pop-ups won't be signed in as that account, so \"Sign in with Google\" style pop-ups need the in-app option.">
+          <Field label="Pop-up windows" hint="In your browser, pop-ups aren't signed in as that account, so sign-in pop-ups (like Sign in with Google) need the in-app option.">
             <select className={inputCls} value={popupMode} onChange={(e) => setPopupMode(e.target.value)}>
-              <option value="app">Open in the app, signed in as that account (recommended)</option>
-              <option value="browser">Open in my default browser</option>
+              <option value="app">In the app, as that account (recommended)</option>
+              <option value="browser">In my default browser</option>
             </select>
           </Field>
         </div>
