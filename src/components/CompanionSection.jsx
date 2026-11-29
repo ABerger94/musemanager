@@ -99,6 +99,44 @@ export default function CompanionSection({ api }) {
             {st.status.state === 'error' && <span className="text-rose-300">{st.status.error}</span>}
           </p>
         )}
+        {st.enabled && (
+          <div className="space-y-2 rounded-md border border-zinc-800 p-3">
+            <label className="flex items-start gap-2 text-zinc-200">
+              <input
+                type="checkbox"
+                checked={st.https}
+                aria-label="Use HTTPS"
+                onChange={act(() => api.companion.setHttps(!st.https))}
+                className="mt-0.5 accent-violet-500"
+              />
+              <span>
+                Use HTTPS (Tailscale certificate)
+                <span className="block text-xs text-zinc-500">
+                  Removes Safari’s “Not Secure”, lets the page open on the phone even when the laptop can’t be reached, and is needed for phone notifications. Needs
+                  HTTPS Certificates turned on in the Tailscale admin console (DNS page). Phones paired before switching need pairing again from the new address.
+                </span>
+              </span>
+            </label>
+            {st.https && st.status.https && (
+              <p className="text-xs text-emerald-300" data-testid="https-status">
+                Secure address <code>{st.status.url}</code> · certificate good until {new Date(st.status.validTo).toLocaleDateString()}
+                {st.status.warning && <span className="block text-amber-300">{st.status.warning}</span>}
+              </p>
+            )}
+            {st.https && st.status.state === 'listening' && !st.status.https && (
+              <p className="text-xs text-amber-300" data-testid="https-status">
+                Still using http: {st.status.httpsError || 'no certificate yet'}
+              </p>
+            )}
+            <label className="flex items-start gap-2 text-zinc-200">
+              <input type="checkbox" checked={st.pushPreview} aria-label="Reply text in notifications" onChange={act(() => api.companion.setPreview(!st.pushPreview))} className="mt-0.5 accent-violet-500" />
+              <span>
+                Show reply text in phone notifications
+                <span className="block text-xs text-zinc-500">Off: notifications only say who replied. Either way they are encrypted end to end; the push service can’t read them.</span>
+              </span>
+            </label>
+          </div>
+        )}
         {!st.enabled && st.devices.length > 0 && <p className="text-xs text-zinc-500">Turning it off revoked every paired phone; turn it on and pair again to use one.</p>}
 
         {st.enabled && st.status.state === 'listening' && (
@@ -129,7 +167,7 @@ export default function CompanionSection({ api }) {
             {active.map((d) => (
               <li key={d.id} className="flex items-center gap-2 rounded-md border border-zinc-800 px-3 py-2">
                 <span className="min-w-0 flex-1">
-                  📱 {d.label}
+                  📱 {d.label} {d.push && <span title="Notifications on">🔔</span>}
                   <span className="block text-xs text-zinc-500">
                     paired {timeAgo(d.createdAt, now)} · last seen {d.lastSeen ? timeAgo(d.lastSeen, now) : 'never'}
                   </span>

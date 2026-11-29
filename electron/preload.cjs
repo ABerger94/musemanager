@@ -129,6 +129,8 @@ contextBridge.exposeInMainWorld('muse', {
     cancelPair: () => invoke('companion:cancelPair'),
     revoke: (id) => invoke('companion:revoke', id),
     forgetRevoked: () => invoke('companion:forgetRevoked'),
+    setHttps: (on) => invoke('companion:setHttps', on),
+    setPreview: (on) => invoke('companion:setPreview', on),
   },
   shared: {
     saveText: (opts) => invoke('shared:saveText', opts),

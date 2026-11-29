@@ -150,6 +150,11 @@ const MIGRATIONS = [
   `,
   // v7: per-account page selectors (an account on a different chat site than Muse)
   `ALTER TABLE slots ADD COLUMN selectors TEXT NOT NULL DEFAULT '{}';`,
+  // v8: push notifications per paired phone (subscription endpoint + keys, and which events)
+  `
+  ALTER TABLE companion_devices ADD COLUMN push_sub TEXT;
+  ALTER TABLE companion_devices ADD COLUMN push_prefs TEXT NOT NULL DEFAULT '{}';
+  `,
 ];
 
 const DEFAULT_SLOTS = [
@@ -301,6 +306,8 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         sleepAfterMin: api.getSetting('sleepAfterMin', 20), // 0 = never
         autoUpdate: api.getSetting('autoUpdate', true),
         companionEnabled: api.getSetting('companionEnabled', false),
+        companionHttps: api.getSetting('companionHttps', false),
+        pushPreview: api.getSetting('pushPreview', false), // show reply text in phone notifications
       };
     },
     updateSettings(patch = {}) {
@@ -314,6 +321,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       if ('roleMode' in patch) api.setSetting('roleMode', patch.roleMode === 'off' ? 'off' : 'new-chat');
       if ('mentionMaxHops' in patch) api.setSetting('mentionMaxHops', Math.max(1, Math.min(10, Number(patch.mentionMaxHops) || 3)));
       if ('autoUpdate' in patch) api.setSetting('autoUpdate', !!patch.autoUpdate);
+      for (const k of ['companionHttps', 'pushPreview']) if (k in patch) api.setSetting(k, !!patch[k]);
       if ('notifyOnDone' in patch) api.setSetting('notifyOnDone', !!patch.notifyOnDone);
       for (const k of ['composerSelector', 'sendSelector', 'replySelector', 'busySelector', 'fileInputSelector']) {
         if (k in patch) api.setSetting(k, String(patch[k] ?? '').trim().slice(0, 500));
@@ -704,16 +712,41 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       return db
         .prepare('SELECT * FROM companion_devices ORDER BY created_at DESC')
         .all()
-        .map((d) => ({ id: d.id, label: d.label, createdAt: d.created_at, lastSeen: d.last_seen, revokedAt: d.revoked_at }));
+        .map((d) => ({ id: d.id, label: d.label, createdAt: d.created_at, lastSeen: d.last_seen, revokedAt: d.revoked_at, push: !!d.push_sub }));
     },
     revokeDevice(id) {
-      db.prepare('UPDATE companion_devices SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?').run(now(), id);
+      db.prepare('UPDATE companion_devices SET revoked_at = COALESCE(revoked_at, ?), push_sub = NULL WHERE id = ?').run(now(), id);
     },
     revokeAllDevices() {
-      return db.prepare('UPDATE companion_devices SET revoked_at = ? WHERE revoked_at IS NULL').run(now()).changes;
+      return db.prepare('UPDATE companion_devices SET revoked_at = ?, push_sub = NULL WHERE revoked_at IS NULL').run(now()).changes;
+    },
+    setDevicePush(id, sub, prefs) {
+      db.prepare('UPDATE companion_devices SET push_sub = ?, push_prefs = ? WHERE id = ? AND revoked_at IS NULL').run(sub ? JSON.stringify(sub) : null, JSON.stringify(prefs ?? {}), id);
+    },
+    // Active devices with notifications on: [{ id, label, sub, prefs }]
+    pushDevices() {
+      return db
+        .prepare('SELECT * FROM companion_devices WHERE revoked_at IS NULL AND push_sub IS NOT NULL')
+        .all()
+        .map((d) => ({ id: d.id, label: d.label, sub: JSON.parse(d.push_sub), prefs: JSON.parse(d.push_prefs || '{}') }));
+    },
+    devicePush(id) {
+      const d = db.prepare('SELECT push_sub, push_prefs FROM companion_devices WHERE id = ?').get(id);
+      return d ? { on: !!d.push_sub, prefs: JSON.parse(d.push_prefs || '{}') } : { on: false, prefs: {} };
     },
     forgetRevokedDevices() {
       db.prepare('DELETE FROM companion_devices WHERE revoked_at IS NOT NULL').run();
+    },
+
+    // Recent broadcast replies for one account (for the phone's account view)
+    accountHistory(slotId, limit = 10) {
+      return db
+        .prepare(
+          `SELECT b.id, b.prompt, b.created_at, t.sent_prompt, t.status, t.reply, t.reply_at FROM broadcast_targets t
+           JOIN broadcasts b ON b.id = t.broadcast_id WHERE t.slot_id = ? ORDER BY b.id DESC LIMIT ?`,
+        )
+        .all(slotId, limit)
+        .map((r) => ({ broadcastId: r.id, prompt: r.sent_prompt || r.prompt, createdAt: r.created_at, status: r.status, reply: r.reply, replyAt: r.reply_at }));
     },
 
     // Latest captured reply per account (for the phone)

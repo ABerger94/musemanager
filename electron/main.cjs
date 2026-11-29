@@ -17,6 +17,8 @@ const { fillFlowVars, findMentions, findProposals } = require('./text.cjs');
 const { createRunner } = require('./runner.cjs');
 const { createCompanionAuth } = require('./companion-auth.cjs');
 const { createCompanionServer, resolveTailscaleIPv4, PORT: COMPANION_PORT } = require('./companion-server.cjs');
+const webpush = require('./webpush.cjs');
+const { ensureCertificate } = require('./tailscale-tls.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -84,6 +86,7 @@ function notifyReply(slotId, reply, broadcastId) {
 function notifySignedOut(slotId) {
   const slot = db.getSlot(slotId);
   db.logActivity(slotId, 'signed_out_alert');
+  phonePush('signouts', { title: `${slot?.name ?? 'An account'} was signed out`, body: 'Sign in again on the laptop.', tag: `signout-${slotId}`, url: '/' });
   if (!Notification.isSupported()) return;
   const n = new Notification({ title: `${slot?.name ?? 'An account'} was signed out`, body: 'Open it in Muse Manager to sign in again.' });
   n.on('click', () => {
@@ -128,6 +131,18 @@ function startBroadcast({ text: rawText, slotIds, filePaths = [] }) {
   return { broadcastId, ids, done };
 }
 
+async function rereadReply(broadcastId, slotId) {
+  const b = db.getBroadcast(broadcastId);
+  const t = b?.targets.find((x) => x.slotId === slotId);
+  if (!t) throw new Error('That reply no longer exists');
+  if (!panes.contents(slotId)) panes.ensure(slotId);
+  const r = await monitor.reread(slotId, t.sentPrompt || b.prompt);
+  if (!r.ok) throw new Error(r.error);
+  db.setTargetReply(broadcastId, slotId, r.reply, 'replied');
+  emitChanged();
+  return r;
+}
+
 // ---- Phone companion: a second front-end on the same engine (see companion-server.cjs)
 function companionHandlers() {
   const names = () => Object.fromEntries(db.listSlots().map((s) => [s.id, s.name]));
@@ -140,6 +155,8 @@ function companionHandlers() {
       teams: db.listTeams().map((t) => ({ id: t.id, name: t.name, color: t.color, slotIds: t.slotIds })),
       sentToday: db.countActivity('prompt_sent', startOfDay()),
       desktopLocked: lock.isLocked(),
+      templates: db.listTemplates(),
+      proposals: db.listProposals().length,
       activeRuns: runner.active().length,
       pendingApprovals: runner.active().filter((r) => r.pending).length,
     }),
@@ -215,7 +232,155 @@ function companionHandlers() {
         return { ok: false, error: e.message };
       }
     },
+    listBroadcasts: (limit) => {
+      const n = names();
+      return db.listBroadcasts({ limit }).map((b) => ({
+        id: b.id,
+        prompt: b.prompt,
+        createdAt: b.createdAt,
+        runId: b.runId,
+        attachments: b.attachments.map((f) => f.name),
+        targets: b.targets.map((t) => ({ slotId: t.slotId, name: n[t.slotId], status: t.status === 'pending' ? 'queued' : t.status, reply: t.reply ? t.reply.slice(0, 20000) : null, replyAt: t.replyAt })),
+      }));
+    },
+    reread: async (broadcastId, slotId) => {
+      try {
+        return { ok: true, ...(await rereadReply(broadcastId, slotId)) };
+      } catch (e) {
+        return { ok: false, error: e.message };
+      }
+    },
+    account: (id) => {
+      const s = db.getSlot(id);
+      if (!s) return null;
+      return {
+        id: s.id,
+        name: s.name,
+        color: s.color,
+        role: s.role,
+        notes: s.notes,
+        signedIn: s.signedIn,
+        status: monitor.statusOf(id).state,
+        lastActiveAt: s.lastActiveAt,
+        lastPrompt: db.lastPrompts()[id] ?? '',
+        history: db.accountHistory(id, 10),
+      };
+    },
+    brief: () => {
+      const n = names();
+      return { brief: db.getSettings().brief, proposals: db.listProposals().map((p) => ({ ...p, name: n[p.slotId] ?? 'an agent' })) };
+    },
+    decideProposal: (id, accept) => {
+      db.decideProposal(id, accept);
+      emitChanged();
+    },
+    pushKey: () => vapidKeys().publicKey,
+    pushSubscribe: (deviceId, sub, prefs) => {
+      const endpoint = String(sub?.endpoint ?? '');
+      const keys = { p256dh: String(sub?.keys?.p256dh ?? ''), auth: String(sub?.keys?.auth ?? '') };
+      if (!webpush.pushEndpointAllowed(endpoint, testPushHosts())) return { ok: false, error: 'That isn’t a push service this app will send to' };
+      if (webpush.unb64u(keys.p256dh).length !== 65 || webpush.unb64u(keys.auth).length < 16) return { ok: false, error: 'Bad subscription keys' };
+      const p = Object.fromEntries(PUSH_KINDS.map((k) => [k, prefs?.[k] !== false]));
+      db.setDevicePush(deviceId, { endpoint, keys }, p);
+      emitChanged();
+      return { ok: true, prefs: p };
+    },
+    pushUnsubscribe: (deviceId) => {
+      db.setDevicePush(deviceId, null, db.devicePush(deviceId).prefs);
+      emitChanged();
+    },
+    pushState: (deviceId) => ({ ...db.devicePush(deviceId), preview: db.getSettings().pushPreview }),
+    pushTest: async (deviceId) => {
+      const r = await phonePush('test', { title: 'Muse Manager', body: 'Notifications are working.', tag: 'test', url: '/' }, { onlyDevice: deviceId });
+      return r.length ? { ok: r[0].status >= 200 && r[0].status < 300, status: r[0].status, error: r[0].error } : { ok: false, error: 'Notifications are off for this phone' };
+    },
   };
+}
+
+// ---- Push notifications to paired phones (encrypted end to end; see webpush.cjs)
+const PUSH_SUBJECT = 'mailto:muse-manager@users.noreply.github.com';
+const PUSH_KINDS = ['replies', 'approvals', 'flows', 'signouts'];
+function vapidKeys() {
+  let k = db.getSetting('vapidKeys', null);
+  if (!k) {
+    k = webpush.generateVapidKeys();
+    db.setSetting('vapidKeys', k);
+  }
+  return k;
+}
+const testPushHosts = () => (process.env.MUSEMANAGER_TEST_PUSH_HOST ? [process.env.MUSEMANAGER_TEST_PUSH_HOST] : []);
+
+async function phonePush(kind, payload, { urgency = 'normal', onlyDevice = null } = {}) {
+  if (!db.getSettings().companionEnabled) return [];
+  const out = [];
+  for (const d of db.pushDevices()) {
+    if (onlyDevice && d.id !== onlyDevice) continue;
+    if (kind !== 'test' && d.prefs[kind] === false) continue;
+    const r = await webpush.send(d.sub, { kind, ...payload }, { vapidKeys: vapidKeys(), subject: PUSH_SUBJECT, urgency, topic: payload.tag?.replace(/[^\w-]/g, '').slice(0, 32) });
+    if (r.status === 404 || r.status === 410) db.setDevicePush(d.id, null, d.prefs); // the phone dropped this subscription
+    out.push({ device: d.label, status: r.status, error: r.error });
+  }
+  return out;
+}
+
+// Replies that land within a few seconds of each other become one notification
+let replyBatch = null;
+function queueReplyPush(slotId, reply) {
+  const name = db.getSlot(slotId)?.name ?? 'An agent';
+  if (!replyBatch) {
+    replyBatch = { names: [], first: reply };
+    setTimeout(() => {
+      const b = replyBatch;
+      replyBatch = null;
+      const preview = db.getSettings().pushPreview;
+      const title = b.names.length === 1 ? `${b.names[0]} replied` : `${b.names.length} agents replied`;
+      const body = b.names.length === 1 ? (preview ? b.first.replace(/\s+/g, ' ').slice(0, 140) : 'Open to read the reply.') : b.names.join(', ');
+      phonePush('replies', { title, body, tag: 'replies', url: '/#tab=replies' }).catch(() => {});
+    }, 5000);
+  }
+  if (!replyBatch.names.includes(name)) replyBatch.names.push(name);
+}
+
+// Flow runs: tell phones when one needs approval, and when one ends
+const seenPending = new Set();
+let lastActiveRuns = new Set();
+function watchRunsForPhones() {
+  if (!runner) return;
+  const active = runner.active();
+  const nowActive = new Set(active.map((a) => a.runId));
+  for (const a of active) {
+    if (!a.pending) continue;
+    const key = `${a.runId}:${a.messages}:${a.pending.slotId}`;
+    if (seenPending.has(key)) continue;
+    seenPending.add(key);
+    const run = db.getRun(a.runId);
+    const to = db.getSlot(a.pending.slotId)?.name ?? 'an agent';
+    phonePush('approvals', { title: 'A flow needs your OK', body: `${run?.name ?? 'Flow'}: send the next message to ${to}?`, tag: `approve-${a.runId}`, url: `/#tab=flows&run=${a.runId}` }, { urgency: 'high' }).catch(() => {});
+  }
+  for (const id of lastActiveRuns) {
+    if (nowActive.has(id)) continue;
+    const run = db.getRun(id);
+    if (!run || run.origin === 'mention') continue;
+    const last = run.events.filter((e) => e.kind === 'reply').at(-1)?.text ?? '';
+    const preview = db.getSettings().pushPreview;
+    const word = { done: 'finished', stopped: 'stopped', failed: 'failed' }[run.status] ?? run.status;
+    phonePush('flows', {
+      title: `${run.name} ${word}`,
+      body: run.status === 'done' ? (preview && last ? last.replace(/\s+/g, ' ').slice(0, 140) : 'Open to see the result.') : run.reason || '',
+      tag: `run-${id}`,
+      url: `/#tab=flows&run=${id}`,
+    }).catch(() => {});
+  }
+  lastActiveRuns = nowActive;
+}
+
+// HTTPS certificate from Tailscale (checked at most every 10 minutes unless asked)
+let tlsCache = { at: 0, result: null };
+async function companionTls(force = false) {
+  if (!db.getSettings().companionHttps) return null;
+  if (!force && tlsCache.result && Date.now() - tlsCache.at < 10 * 60_000) return tlsCache.result;
+  tlsCache = { at: Date.now(), result: await ensureCertificate(path.join(app.getPath('userData'), 'tls')) };
+  return tlsCache.result;
 }
 
 // Every mutating phone call is logged: device label and id, never the token.
@@ -232,6 +397,8 @@ function companionState() {
     port: COMPANION_PORT,
     devices: db.listDevices(),
     pairingPending: companionAuth.hasPendingPairing(),
+    https: db.getSettings().companionHttps,
+    pushPreview: db.getSettings().pushPreview,
   };
 }
 
@@ -249,6 +416,8 @@ const triggerLastFired = new Map();
 function onReply(slotId, reply, broadcastId, meta) {
   notifyReply(slotId, reply, broadcastId);
   companion?.push('reply', { slotId, broadcastId });
+  // Phone notification for replies to you (flows send one when they finish instead)
+  if (!meta?.runId) queueReplyPush(slotId, reply);
   const settings = db.getSettings();
   const from = db.getSlot(slotId);
   if (!from) return;
@@ -346,6 +515,7 @@ function emitChanged() {
     companionPushTimer = setTimeout(() => {
       companionPushTimer = null;
       companion.push('changed', {});
+      watchRunsForPhones();
     }, 400);
   }
 }
@@ -664,6 +834,17 @@ function registerIpc() {
     return { url: `${st.url}/#pair=${code}`, expiresAt };
   });
   handle('companion:cancelPair', () => companionAuth.cancelPairing());
+  handle('companion:setHttps', async (on) => {
+    db.updateSettings({ companionHttps: !!on });
+    tlsCache = { at: 0, result: null };
+    if (on) await companionTls(true);
+    if (db.getSettings().companionEnabled) await companion.resync();
+    return companionState();
+  });
+  handle('companion:setPreview', (on) => {
+    db.updateSettings({ pushPreview: !!on });
+    return companionState();
+  });
   handle('companion:revoke', (id) => {
     db.revokeDevice(id);
     companion.dropDevice(id);
@@ -687,17 +868,7 @@ function registerIpc() {
   });
 
   // Read a saved reply again from what the account's pane shows now (fixes a bad capture)
-  handle('broadcasts:reread', async (broadcastId, slotId) => {
-    const b = db.getBroadcast(broadcastId);
-    const t = b?.targets.find((x) => x.slotId === slotId);
-    if (!t) throw new Error('That reply no longer exists');
-    if (!panes.contents(slotId)) panes.ensure(slotId);
-    const r = await monitor.reread(slotId, t.sentPrompt || b.prompt);
-    if (!r.ok) throw new Error(r.error);
-    db.setTargetReply(broadcastId, slotId, r.reply, 'replied');
-    emitChanged();
-    return r;
-  });
+  handle('broadcasts:reread', (broadcastId, slotId) => rereadReply(broadcastId, slotId));
 
   handle('broadcasts:list', (opts) => db.listBroadcasts(opts));
   handle('broadcasts:get', (id) => db.getBroadcast(id));
@@ -870,6 +1041,7 @@ app.whenReady().then(async () => {
     log: companionLog,
     // Tests on a machine without Tailscale bind to loopback instead; never used otherwise.
     getBindAddress: process.env.MUSEMANAGER_TEST_COMPANION_BIND ? () => process.env.MUSEMANAGER_TEST_COMPANION_BIND : resolveTailscaleIPv4,
+    getTls: () => companionTls(),
   });
   if (db.getSettings().companionEnabled) companion.start().catch(() => {});
   // Files on the shared shelf can be attached like any file you added yourself
