@@ -1,0 +1,39 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+const invoke = (ch, ...args) => ipcRenderer.invoke(ch, ...args);
+
+contextBridge.exposeInMainWorld('muse', {
+  getState: () => invoke('state:get'),
+  onChanged: (cb) => {
+    const fn = () => cb();
+    ipcRenderer.on('state:changed', fn);
+    return () => ipcRenderer.removeListener('state:changed', fn);
+  },
+  slots: {
+    create: (input) => invoke('slots:create', input),
+    update: (id, patch) => invoke('slots:update', id, patch),
+    remove: (id) => invoke('slots:delete', id),
+    reorder: (ids) => invoke('slots:reorder', ids),
+  },
+  profile: {
+    open: (id) => invoke('profile:open', id),
+    close: (id) => invoke('profile:close', id),
+    clear: (id) => invoke('profile:clear', id),
+    refresh: () => invoke('profile:refresh'),
+  },
+  panes: {
+    layout: (layout) => invoke('panes:layout', layout),
+    hidden: (h) => invoke('panes:hidden', h),
+    reload: (id) => invoke('panes:reload', id),
+    back: (id) => invoke('panes:back', id),
+    home: (id) => invoke('panes:home', id),
+    unload: (id) => invoke('panes:unload', id),
+  },
+  broadcast: (prompt, slotIds) => invoke('broadcast:send', { prompt, slotIds }),
+  settings: {
+    update: (patch) => invoke('settings:update', patch),
+  },
+  activity: {
+    list: (opts) => invoke('activity:list', opts),
+  },
+});

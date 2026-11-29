@@ -1,0 +1,84 @@
+import { useEffect, useState } from 'react';
+import { DOT, RING, timeAgo } from '../lib/ui.js';
+import { btn } from './Modal.jsx';
+
+export default function SlotCard({ slot, now, canOpen, onOpen, onPopOut, onStop, onEdit, onClear, onNotes, dragProps }) {
+  const [notes, setNotes] = useState(slot.notes);
+  useEffect(() => setNotes(slot.notes), [slot.notes]);
+
+  return (
+    <div
+      {...dragProps}
+      className={`group flex flex-col rounded-xl border border-zinc-800 border-t-4 bg-zinc-900/70 p-4 ${RING[slot.color]} ${
+        dragProps?.['data-dragging'] ? 'opacity-40' : ''
+      }`}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${DOT[slot.color]}`} />
+            <h3 className="truncate text-lg font-semibold">{slot.name}</h3>
+            {slot.isBackup && (
+              <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-400">
+                Backup
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 truncate text-sm text-zinc-400" title={slot.login}>
+            {slot.login || <span className="italic text-zinc-600">no login set</span>}
+          </p>
+        </div>
+        <span className="cursor-grab select-none text-zinc-700 opacity-0 group-hover:opacity-100" title="Drag to reorder">
+          ⋮⋮
+        </span>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+        {slot.signedIn ? (
+          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-300">● Signed in</span>
+        ) : (
+          <span className="rounded-full bg-zinc-800 px-2 py-0.5 font-medium text-zinc-400">○ Not signed in</span>
+        )}
+        {slot.profileOpen && <span className="rounded-full bg-violet-500/15 px-2 py-0.5 font-medium text-violet-300">Window open</span>}
+        {slot.paneLive && (
+          <span className="flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 font-medium text-sky-300">
+            Running
+            <button className="text-sky-400/70 hover:text-sky-200" title="Stop this account's pane to free memory" onClick={onStop}>
+              ✕
+            </button>
+          </span>
+        )}
+        <span className="text-zinc-500">Active {timeAgo(slot.lastActiveAt, now)}</span>
+      </div>
+
+      <textarea
+        value={notes}
+        onChange={(e) => setNotes(e.target.value)}
+        onBlur={() => notes !== slot.notes && onNotes(notes)}
+        placeholder="What is this agent working on?"
+        rows={2}
+        className="mt-3 w-full resize-none rounded-md border border-transparent bg-zinc-950/50 px-2 py-1.5 text-sm text-zinc-200 placeholder:text-zinc-600 hover:border-zinc-800 focus:border-violet-500 focus:outline-none"
+      />
+
+      <div className="mt-3 flex items-center gap-1">
+        <button
+          className={btn.primary}
+          onClick={onOpen}
+          disabled={!canOpen}
+          title={canOpen ? '' : 'Set the Muse URL in Settings first'}
+        >
+          {slot.signedIn ? 'Open' : 'Sign in'}
+        </button>
+        <button className={btn.ghost} onClick={onPopOut} disabled={!canOpen} title="Open in its own window">
+          {slot.profileOpen ? 'Focus window' : 'Window'}
+        </button>
+        <button className={btn.ghost} onClick={onEdit}>
+          Edit
+        </button>
+        <button className={`${btn.danger} ml-auto opacity-0 group-hover:opacity-100`} onClick={onClear} title="Wipe this profile's cookies and storage">
+          Clear session
+        </button>
+      </div>
+    </div>
+  );
+}
