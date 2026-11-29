@@ -224,6 +224,7 @@ function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
       title: `${slot.name} — Muse`,
       backgroundColor: '#0b0b10',
       autoHideMenuBar: true,
+      icon: path.join(__dirname, '..', 'build', 'icon.png'),
       webPreferences,
     });
     windows.set(slotId, win);
