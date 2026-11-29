@@ -440,7 +440,7 @@ function strip() {
     'div',
     { class: 'strip', 'data-testid': 'strip' },
     st.slots.map((s) =>
-      h('button', { class: 'chip', title: STATUS[s.status], onclick: () => openAccount(s.id) }, h('span', { class: `dot c-${s.color}` }), s.name, h('small', { class: `st-${s.status}` }, STATUS[s.status] || s.status)),
+      h('button', { class: 'chip', title: STATUS[s.status], onclick: () => openAccount(s.id) }, avatarEl(s), s.name, h('small', { class: `st-${s.status}` }, STATUS[s.status] || s.status)),
     ),
     h('span', { class: 'chip' }, h('small', {}, `${st.sentToday} sent today`)),
     st.desktopLocked ? h('span', { class: 'chip' }, h('small', {}, '🔒 desktop locked')) : null,
@@ -469,7 +469,7 @@ function sendView() {
     h(
       'div',
       { class: 'wrapline', 'data-testid': 'targets' },
-      st.slots.map((s) => h('button', { class: `chip${S.targets.has(s.id) ? ' on' : ''}`, onclick: () => toggle(s.id), 'aria-pressed': String(S.targets.has(s.id)) }, h('span', { class: `dot c-${s.color}` }), s.name)),
+      st.slots.map((s) => h('button', { class: `chip${S.targets.has(s.id) ? ' on' : ''}`, onclick: () => toggle(s.id), 'aria-pressed': String(S.targets.has(s.id)) }, avatarEl(s), s.name)),
     ),
     h(
       'div',
@@ -539,6 +539,13 @@ function replyActions(name, text, broadcastId, slotId) {
 
 function repliesView() {
   const color = (id) => S.state?.slots.find((s) => s.id === id)?.color || 'violet';
+
+const slotById = (id) => S.state?.slots.find((s) => s.id === id);
+// The agent's profile picture, or a colored initial when none is set.
+const avatarEl = (slot, cls = 'avatar') =>
+  slot?.avatar
+    ? h('img', { class: cls, src: slot.avatar, alt: '' })
+    : h('span', { class: `${cls} avatar-initial c-${slot?.color || 'violet'}` }, (slot?.name || '?').trim().charAt(0).toUpperCase());
   const seg = h(
     'div',
     { class: 'seg' },
@@ -563,7 +570,7 @@ function repliesView() {
           h(
             'div',
             { class: 'card reply', 'data-slot': t.name },
-            h('div', { class: 'row' }, h('span', { class: `dot c-${color(t.slotId)}` }), h('b', { class: 'grow' }, t.name), h('span', { class: `pill ${t.status}` }, t.status.replace('_', ' '))),
+            h('div', { class: 'row' }, avatarEl(slotById(t.slotId)), h('b', { class: 'grow' }, t.name), h('span', { class: `pill ${t.status}` }, t.status.replace('_', ' '))),
             t.reply ? h('div', { class: 'text' }, t.reply) : h('div', { class: 'dim', style: 'margin-top:6px' }, t.status === 'failed' ? 'Not sent.' : 'No reply yet.'),
             t.reply ? replyActions(t.name, t.reply, b.id, t.slotId) : null,
           ),
@@ -691,7 +698,7 @@ function sheetView() {
         { class: 'wrapline' },
         (S.state?.slots || [])
           .filter((s) => s.name !== sh.name)
-          .map((s) => h('button', { class: `chip${S.forwardTo.has(s.id) ? ' on' : ''}`, onclick: () => (S.forwardTo.has(s.id) ? S.forwardTo.delete(s.id) : S.forwardTo.add(s.id), render()) }, h('span', { class: `dot c-${s.color}` }), s.name)),
+          .map((s) => h('button', { class: `chip${S.forwardTo.has(s.id) ? ' on' : ''}`, onclick: () => (S.forwardTo.has(s.id) ? S.forwardTo.delete(s.id) : S.forwardTo.add(s.id), render()) }, avatarEl(s), s.name)),
       ),
       h('button', { class: 'btn big', style: 'margin-top:12px', disabled: !S.forwardTo.size, onclick: forward }, `Forward to ${S.forwardTo.size || '…'}`),
     ];
@@ -699,7 +706,7 @@ function sheetView() {
     const a = sh.data;
     body = a
       ? [
-          h('div', { class: 'row', style: 'padding-right:36px' }, h('span', { class: `dot c-${a.color}` }), h('h1', { class: 'grow' }, a.name), h('small', { class: `st-${a.status}` }, STATUS[a.status] || a.status)),
+          h('div', { class: 'row', style: 'padding-right:36px' }, avatarEl(a, 'avatar avatar-lg'), h('h1', { class: 'grow' }, a.name), h('small', { class: `st-${a.status}` }, STATUS[a.status] || a.status)),
           a.role ? h('p', { class: 'dim' }, `🎭 ${a.role}`) : null,
           a.notes ? h('p', { class: 'dim' }, a.notes) : null,
           h('button', { class: 'btn big', style: 'margin:8px 0', onclick: () => ((S.targets = new Set([a.id])), localStorage.setItem('mm.targets', JSON.stringify([a.id])), (S.sheet = null), (S.tab = 'send'), render()) }, `Send only to ${a.name}`),

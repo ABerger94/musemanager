@@ -1,7 +1,7 @@
 // Muse Manager phone companion: service worker.
 // - Keeps the page itself (never your data) so it opens even when the laptop can't be reached.
 // - Shows push notifications and opens the right tab when you tap one.
-const SHELL = 'mm-shell-v1';
+const SHELL = 'mm-shell-v2';
 const FILES = ['/', '/app.js', '/style.css', '/icon.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

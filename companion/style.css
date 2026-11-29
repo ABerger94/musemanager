@@ -37,6 +37,10 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: v
 .chip.on { border-color: rgba(139, 92, 246, .6); background: var(--accent-soft); }
 .chip small { color: var(--muted); font-size: 12px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.avatar { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; flex: none; }
+.avatar-lg { width: 30px; height: 30px; }
+.avatar-initial { display: inline-flex; align-items: center; justify-content: center; color: #09090b; font-size: 11px; font-weight: 700; }
+.avatar-lg.avatar-initial { font-size: 15px; }
 .c-violet { background: #a78bfa; } .c-sky { background: #38bdf8; } .c-emerald { background: #34d399; } .c-amber { background: #fbbf24; } .c-rose { background: #fb7185; }
 .c-fuchsia { background: #e879f9; } .c-teal { background: #2dd4bf; } .c-orange { background: #fb923c; } .c-lime { background: #a3e635; } .c-indigo { background: #818cf8; }
 .st-working { color: var(--info); } .st-ready { color: #c4b5fd; } .st-idle { color: var(--ok); } .st-signed_out, .st-asleep { color: var(--dim); } .st-error { color: var(--bad); }
