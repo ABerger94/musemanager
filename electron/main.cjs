@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, session, shell, screen, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell, screen, Notification, dialog } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const { openDb } = require('./db.cjs');
 const { createProfiles } = require('./profiles.cjs');
@@ -8,6 +9,7 @@ const { createNetwork } = require('./network.cjs');
 const { buildMenu } = require('./menu.cjs');
 const { createMonitor } = require('./monitor.cjs');
 const { renderPrompt } = require('./template.cjs');
+const { toCsv } = require('./csv.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -54,6 +56,19 @@ function notifyReply(slotId, reply, broadcastId) {
   n.show();
 }
 
+function notifySignedOut(slotId) {
+  const slot = db.getSlot(slotId);
+  db.logActivity(slotId, 'signed_out_alert');
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: `${slot?.name ?? 'An account'} was signed out`, body: 'Open it in Muse Manager to sign in again.' });
+  n.on('click', () => {
+    mainWindow?.show();
+    mainWindow?.focus();
+    mainWindow?.webContents.send('menu', 'tab:dashboard');
+  });
+  n.show();
+}
+
 const sendMenu = (action) => {
   if (!mainWindow) return;
   mainWindow.webContents.focus(); // pull keyboard focus out of a Muse pane
@@ -96,6 +111,7 @@ function snapshot() {
       sentToday: db.countActivity('prompt_sent', today),
       failedToday: db.countActivity('prompt_failed', today),
       perSlotToday: db.activityCounts(today),
+      dailySends: db.dailySends(14, today), // oldest first, today last
     },
   };
 }
@@ -306,6 +322,30 @@ function registerIpc() {
   });
 
   handle('activity:list', (opts) => db.listActivity(opts));
+
+  // CSV exports go wherever you choose; nothing is sent anywhere.
+  async function saveCsv(defaultName, header, rows) {
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      defaultPath: path.join(app.getPath('documents'), defaultName),
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    });
+    if (canceled || !filePath) return null;
+    fs.writeFileSync(filePath, toCsv(header, rows));
+    return filePath;
+  }
+  const stamp = () => new Date().toISOString().slice(0, 10);
+  handle('activity:export', (opts = {}) => {
+    const rows = db.listActivity({ ...opts, limit: 100_000 });
+    return saveCsv(`muse-activity-${stamp()}.csv`, ['time', 'account', 'event', 'detail'], rows.map((a) => [new Date(a.at).toISOString(), a.slotName, a.kind, a.detail]));
+  });
+  handle('broadcasts:export', (opts = {}) => {
+    const names = Object.fromEntries(db.listSlots().map((s) => [s.id, s.name]));
+    const rows = [];
+    for (const b of db.listBroadcasts({ ...opts, limit: 500 })) {
+      for (const t of b.targets) rows.push([new Date(b.createdAt).toISOString(), b.prompt, names[t.slotId] ?? '', t.sentPrompt, t.status, t.error, t.reply ?? '']);
+    }
+    return saveCsv(`muse-replies-${stamp()}.csv`, ['time', 'prompt', 'account', 'prompt sent', 'status', 'error', 'reply'], rows);
+  });
   handle('app:info', () => ({ version: app.getVersion(), dataPath: app.getPath('userData') }));
   handle('app:openDataFolder', () => shell.openPath(app.getPath('userData')));
 }
@@ -316,6 +356,7 @@ app.whenReady().then(async () => {
   db.pruneActivity(Date.now() - 180 * 86_400_000); // keep six months of history
   profiles = createProfiles({
     db,
+    onSignedOut: notifySignedOut,
     onChange: emitChanged,
     onClear: (id) => panes.destroy(id),
     onSession: (id, ses) => network.apply(id, ses),
@@ -339,6 +380,8 @@ app.whenReady().then(async () => {
   buildMenu({ send: sendMenu, isDev: !!DEV_URL || !app.isPackaged });
   createMainWindow();
   profiles.refreshAll().catch(() => {});
+  // Sign-in watchdog: re-check every few minutes so a dropped account shows up before you broadcast to it.
+  setInterval(() => profiles.refreshAll().catch(() => {}), 5 * 60_000);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();

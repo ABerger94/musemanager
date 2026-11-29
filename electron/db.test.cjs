@@ -130,3 +130,15 @@ test('broadcast history with replies, search, and templates', () => {
   assert.deepEqual(db.listTemplates().map((x) => x.name), ['Haiku v2']);
   assert.throws(() => db.saveTemplate({ name: 'Empty', body: ' ' }), /empty/);
 });
+
+test('activity search and time filter', () => {
+  const db = fresh();
+  const [milk, boo] = db.listSlots().map((s) => s.id);
+  db.logActivity(milk, 'prompt_sent', 'launch thread');
+  db.logActivity(boo, 'prompt_failed', 'Chat box not found');
+  assert.deepEqual(db.listActivity({ search: 'launch' }).map((a) => a.slotName), ['Milk']);
+  assert.deepEqual(db.listActivity({ search: 'Boo' }).map((a) => a.kind), ['prompt_failed', 'slot_created']);
+  assert.equal(db.listActivity({ search: 'prompt_failed' }).length, 1);
+  const cutoff = db.listActivity({ limit: 1 })[0].at;
+  assert.equal(db.listActivity({ since: cutoff }).length, 1);
+});

@@ -23,7 +23,7 @@ function cleanUserAgent(ua) {
     .replace(/\sMuse Manager\/\S+/gi, '');
 }
 
-function createProfiles({ db, onChange, onClear, onSession }) {
+function createProfiles({ db, onChange, onClear, onSession, onSignedOut }) {
   const windows = new Map(); // slotId -> BrowserWindow
   const configured = new Set();
   const slotBySession = new WeakMap();
@@ -78,7 +78,10 @@ function createProfiles({ db, onChange, onClear, onSession }) {
 
   async function refreshStatus(slotId) {
     const signedIn = await detectSignedIn(slotId);
-    if (db.setSignedIn(slotId, signedIn)) onChange();
+    if (db.setSignedIn(slotId, signedIn)) {
+      if (!signedIn) onSignedOut?.(slotId); // was signed in, isn't any more
+      onChange();
+    }
     return signedIn;
   }
 

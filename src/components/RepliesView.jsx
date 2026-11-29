@@ -54,6 +54,12 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
   return (
     <div className="flex min-h-0 flex-1 gap-3 p-3">
       <aside className="flex w-72 shrink-0 flex-col rounded-xl border border-zinc-800 bg-zinc-900/40">
+        <div className="flex items-center gap-1 px-2 pt-2">
+          <span className="flex-1 text-xs font-medium uppercase tracking-wide text-zinc-500">Broadcasts</span>
+          <button className="rounded px-2 py-1 text-xs text-zinc-400 hover:bg-zinc-800" onClick={run(() => api.broadcasts.exportCsv({ search }))}>
+            Export CSV
+          </button>
+        </div>
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}

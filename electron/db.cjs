@@ -480,14 +480,29 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     countActivity(kind, since) {
       return db.prepare('SELECT COUNT(*) n FROM activity WHERE kind = ? AND at >= ?').get(kind, since).n;
     },
-    listActivity({ slotId = null, limit = 50 } = {}) {
-      const lim = Math.max(1, Math.min(500, Number(limit) || 50));
-      const rows = slotId
-        ? db.prepare('SELECT * FROM activity WHERE slot_id = ? ORDER BY at DESC, id DESC LIMIT ?').all(slotId, lim)
-        : db.prepare('SELECT * FROM activity ORDER BY at DESC, id DESC LIMIT ?').all(lim);
-      return rows.map((r) => ({ id: r.id, slotId: r.slot_id, kind: r.kind, detail: r.detail, at: r.at }));
+    // Filters: one account, since a time, and free-text search over the event, its detail and the account name.
+    listActivity({ slotId = null, limit = 50, since = 0, search = '' } = {}) {
+      const lim = Math.max(1, Math.min(100_000, Number(limit) || 50));
+      const where = ['a.at >= ?'];
+      const args = [Number(since) || 0];
+      if (slotId) {
+        where.push('a.slot_id = ?');
+        args.push(slotId);
+      }
+      const q = String(search || '').trim();
+      if (q) {
+        where.push("(a.kind LIKE ? OR a.detail LIKE ? OR COALESCE(s.name, '') LIKE ?)");
+        args.push(`%${q}%`, `%${q}%`, `%${q}%`);
+      }
+      const rows = db
+        .prepare(
+          `SELECT a.*, s.name AS slot_name FROM activity a LEFT JOIN slots s ON s.id = a.slot_id
+           WHERE ${where.join(' AND ')} ORDER BY a.at DESC, a.id DESC LIMIT ?`,
+        )
+        .all(...args, lim);
+      return rows.map((r) => ({ id: r.id, slotId: r.slot_id, slotName: r.slot_name ?? '', kind: r.kind, detail: r.detail, at: r.at }));
     },
-  };
+    };
 
   if (seed && !api.getSetting('seeded', false)) {
     if (db.prepare('SELECT COUNT(*) n FROM slots').get().n === 0) {

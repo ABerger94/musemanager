@@ -8,6 +8,7 @@ import BroadcastBar from './components/BroadcastBar.jsx';
 import TeamsDialog from './components/TeamsDialog.jsx';
 import StatsStrip from './components/StatsStrip.jsx';
 import RepliesView from './components/RepliesView.jsx';
+import SendsChart from './components/SendsChart.jsx';
 import { btn } from './components/Modal.jsx';
 import { DOT, errMsg } from './lib/ui.js';
 
@@ -18,7 +19,6 @@ const tabCls = (on) =>
 
 export default function App() {
   const [state, setState] = useState(null);
-  const [activity, setActivity] = useState([]);
   const [tab, setTab] = useState('dashboard');
   const [editing, setEditing] = useState(null); // slot | 'new' | null
   const [showSettings, setShowSettings] = useState(false);
@@ -33,11 +33,9 @@ export default function App() {
   const [dragId, setDragId] = useState(null);
 
   const load = useCallback(async () => {
-    const [s, a] = await Promise.all([api.getState(), api.activity.list({ limit: 100, slotId: activityFilter })]);
-    setState(s);
-    setActivity(a);
+    setState(await api.getState());
     setVersion((v) => v + 1);
-  }, [activityFilter]);
+  }, []);
 
   useEffect(() => {
     load();
@@ -267,6 +265,7 @@ export default function App() {
             )}
 
             <StatsStrip slots={slots} stats={state.stats} now={now} selected={activityFilter} onSelect={setActivityFilter} />
+            <SendsChart counts={state.stats.dailySends} />
 
             <div className="flex flex-wrap items-center gap-1.5 text-sm">
               <button className={`rounded-full px-3 py-1 ${!shownTeam ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`} onClick={() => setTeamFilter(null)}>
@@ -308,7 +307,8 @@ export default function App() {
             )}
 
             <ActivityPanel
-              items={activity}
+              api={api}
+              version={version}
               slots={slots}
               slotsById={slotsById}
               now={now}
