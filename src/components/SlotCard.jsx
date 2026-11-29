@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { DOT, RING, timeAgo } from '../lib/ui.js';
+import { CHIP, DOT, RING, proxyHost, timeAgo } from '../lib/ui.js';
 import { btn } from './Modal.jsx';
 
-export default function SlotCard({ slot, now, canOpen, onOpen, onPopOut, onStop, onEdit, onClear, onNotes, dragProps }) {
+export default function SlotCard({ slot, teams = [], now, canOpen, onOpen, onPopOut, onStop, onEdit, onClear, onNotes, dragProps }) {
   const [notes, setNotes] = useState(slot.notes);
   useEffect(() => setNotes(slot.notes), [slot.notes]);
 
@@ -48,8 +48,22 @@ export default function SlotCard({ slot, now, canOpen, onOpen, onPopOut, onStop,
             </button>
           </span>
         )}
+        {slot.vpnEnabled && (
+          <span className="rounded-full bg-teal-500/15 px-2 py-0.5 font-medium text-teal-300" title={`Routed through ${slot.vpnProxy}`}>
+            VPN · {proxyHost(slot.vpnProxy)}
+          </span>
+        )}
         <span className="text-zinc-500">Active {timeAgo(slot.lastActiveAt, now)}</span>
       </div>
+      {teams.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {teams.map((t) => (
+            <span key={t.id} className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${CHIP[t.color]}`}>
+              {t.name}
+            </span>
+          ))}
+        </div>
+      )}
 
       <textarea
         value={notes}

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import Modal, { Field, inputCls, btn } from './Modal.jsx';
 import { COLORS, DOT, errMsg } from '../lib/ui.js';
 
-export default function SlotEditor({ slot, onSave, onDelete, onClose }) {
+export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose }) {
   const isNew = !slot;
   const [form, setForm] = useState({
     name: slot?.name ?? '',
@@ -11,10 +11,30 @@ export default function SlotEditor({ slot, onSave, onDelete, onClose }) {
     museUrl: slot?.museUrl ?? '',
     isBackup: slot?.isBackup ?? false,
     notes: slot?.notes ?? '',
+    teamIds: teams.filter((t) => slot && t.slotIds.includes(slot.id)).map((t) => t.id),
+    vpnEnabled: slot?.vpnEnabled ?? false,
+    vpnProxy: slot?.vpnProxy ?? '',
   });
+  const [probe, setProbe] = useState(null); // { busy } | test result
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e }));
+
+  const toggleTeam = (id) =>
+    setForm((f) => ({ ...f, teamIds: f.teamIds.includes(id) ? f.teamIds.filter((t) => t !== id) : [...f.teamIds, id] }));
+
+  // Applies the network settings as typed, then checks which IP this account appears from.
+  async function testNetwork() {
+    setProbe({ busy: true });
+    setError('');
+    try {
+      await api.slots.setNetwork(slot.id, { enabled: form.vpnEnabled, proxy: form.vpnProxy });
+      setProbe(await api.network.test(slot.id));
+    } catch (err) {
+      setProbe(null);
+      setError(errMsg(err));
+    }
+  }
 
   async function save(e) {
     e?.preventDefault();
@@ -84,6 +104,54 @@ export default function SlotEditor({ slot, onSave, onDelete, onClose }) {
           <input type="checkbox" checked={form.isBackup} onChange={set('isBackup')} className="accent-violet-500" />
           Backup slot — kept signed in and idle as a fallback
         </label>
+        {teams.length > 0 && (
+          <Field label="Teams">
+            <div className="flex flex-wrap gap-1.5">
+              {teams.map((t) => {
+                const on = form.teamIds.includes(t.id);
+                return (
+                  <button
+                    type="button"
+                    key={t.id}
+                    onClick={() => toggleTeam(t.id)}
+                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${
+                      on ? 'border-violet-500/60 bg-violet-500/10 text-zinc-100' : 'border-zinc-800 text-zinc-500 hover:text-zinc-300'
+                    }`}
+                  >
+                    <span className={`h-2 w-2 rounded-full ${DOT[t.color]}`} />
+                    {t.name}
+                  </button>
+                );
+              })}
+            </div>
+          </Field>
+        )}
+        <div className="rounded-md border border-zinc-800 p-3">
+          <label className="flex items-center gap-2 text-sm text-zinc-200">
+            <input type="checkbox" checked={form.vpnEnabled} onChange={set('vpnEnabled')} className="accent-violet-500" />
+            VPN — route this account through its own proxy
+          </label>
+          <div className="mt-2 flex gap-2">
+            <input
+              className={inputCls}
+              value={form.vpnProxy}
+              onChange={set('vpnProxy')}
+              placeholder="socks5://10.64.0.1:1080  or  http://user:pass@host:8080"
+            />
+            <button type="button" className={btn.outline} onClick={testNetwork} disabled={isNew || probe?.busy} title={isNew ? 'Save the slot first' : ''}>
+              {probe?.busy ? 'Testing…' : 'Test'}
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-zinc-500">
+            Only this account's profile uses it. If the proxy is down, this account goes offline rather than using your normal connection.
+            {slot?.vpnHasPassword && ' A password is saved (encrypted); retype the full address with the password to change it.'}
+          </p>
+          {probe && !probe.busy && (
+            <p className={`mt-1 text-xs ${probe.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
+              {probe.ok ? `Appears as ${probe.ip} ${probe.viaProxy ? '(through the proxy)' : '(direct — VPN is off)'}` : probe.error}
+            </p>
+          )}
+        </div>
         <Field label="Notes">
           <textarea className={`${inputCls} resize-none`} rows={2} value={form.notes} onChange={set('notes')} />
         </Field>

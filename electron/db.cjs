@@ -49,6 +49,8 @@ const MIGRATIONS = [
     value TEXT NOT NULL
   );
   `,
+  // v2: proxy password, encrypted by the OS keychain (never stored in plain text)
+  `ALTER TABLE slots ADD COLUMN vpn_secret TEXT NOT NULL DEFAULT '';`,
 ];
 
 const DEFAULT_SLOTS = [
@@ -88,6 +90,26 @@ function normalizeUrl(v, allowEmpty) {
   return u.toString();
 }
 
+// Proxy endpoint for a slot: socks5://host:port, http://user@host:port, ...
+// Returns { url (no password), password } or throws.
+function parseProxy(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return { url: '', password: '' };
+  let u;
+  try {
+    u = new URL(/^[a-z0-9]+:\/\//i.test(s) ? s : `socks5://${s}`);
+  } catch {
+    throw new Error(`Not a valid proxy address: ${s}`);
+  }
+  const scheme = u.protocol.replace(':', '').toLowerCase();
+  if (!['socks5', 'socks4', 'http', 'https'].includes(scheme)) throw new Error('Proxy must be socks5://, socks4://, http:// or https://');
+  if (!u.hostname) throw new Error('Proxy needs a host');
+  if (!u.port) throw new Error('Proxy needs a port, e.g. socks5://10.64.0.1:1080');
+  const password = decodeURIComponent(u.password);
+  const user = u.username ? `${u.username}@` : '';
+  return { url: `${scheme}://${user}${u.hostname}:${u.port}`, password };
+}
+
 function rowToSlot(r) {
   return {
     id: r.id,
@@ -102,6 +124,7 @@ function rowToSlot(r) {
     lastActiveAt: r.last_active_at ?? null,
     vpnEnabled: !!r.vpn_enabled,
     vpnProxy: r.vpn_proxy,
+    vpnHasPassword: !!r.vpn_secret,
     createdAt: r.created_at,
   };
 }
@@ -203,6 +226,84 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       if (sets.length) db.prepare(`UPDATE slots SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
       return api.getSlot(id);
     },
+    // main-process only: the secret arrives already encrypted
+    setSlotNetwork(id, { enabled, proxyUrl, secret }) {
+      const prev = api.getSlot(id);
+      if (!prev) throw new Error('Unknown slot');
+      if (enabled && !proxyUrl) throw new Error('Enter a proxy address to turn the VPN on');
+      db.prepare('UPDATE slots SET vpn_enabled = ?, vpn_proxy = ?, vpn_secret = COALESCE(?, vpn_secret) WHERE id = ?').run(
+        enabled ? 1 : 0,
+        proxyUrl,
+        secret ?? null,
+        id,
+      );
+      if (prev.vpnEnabled !== !!enabled) api.logActivity(id, enabled ? 'vpn_on' : 'vpn_off', enabled ? proxyUrl : '');
+      return api.getSlot(id);
+    },
+    getSlotSecret(id) {
+      return db.prepare('SELECT vpn_secret FROM slots WHERE id = ?').get(id)?.vpn_secret ?? '';
+    },
+
+    // ---- teams (a slot can be in several)
+    listTeams() {
+      const members = db.prepare('SELECT slot_id, team_id FROM slot_teams').all();
+      return db
+        .prepare('SELECT * FROM teams ORDER BY sort_order, created_at')
+        .all()
+        .map((t) => ({
+          id: t.id,
+          name: t.name,
+          color: t.color,
+          slotIds: members.filter((m) => m.team_id === t.id).map((m) => m.slot_id),
+        }));
+    },
+    createTeam({ name, color } = {}) {
+      const id = crypto.randomUUID();
+      const n = db.prepare('SELECT COUNT(*) n, COALESCE(MAX(sort_order), -1) m FROM teams').get();
+      db.prepare('INSERT INTO teams (id, name, color, sort_order, created_at) VALUES (?, ?, ?, ?, ?)').run(
+        id,
+        EDITABLE.name(name),
+        color ? EDITABLE.color(color) : COLORS[(n.n + 1) % COLORS.length],
+        n.m + 1,
+        now(),
+      );
+      return api.listTeams().find((t) => t.id === id);
+    },
+    updateTeam(id, { name, color, slotIds } = {}) {
+      if (name !== undefined) db.prepare('UPDATE teams SET name = ? WHERE id = ?').run(EDITABLE.name(name), id);
+      if (color !== undefined) db.prepare('UPDATE teams SET color = ? WHERE id = ?').run(EDITABLE.color(color), id);
+      if (Array.isArray(slotIds)) {
+        const known = new Set(api.listSlots().map((s) => s.id));
+        db.exec('BEGIN');
+        try {
+          db.prepare('DELETE FROM slot_teams WHERE team_id = ?').run(id);
+          const ins = db.prepare('INSERT OR IGNORE INTO slot_teams (slot_id, team_id) VALUES (?, ?)');
+          for (const sid of slotIds) if (known.has(sid)) ins.run(sid, id);
+          db.exec('COMMIT');
+        } catch (e) {
+          db.exec('ROLLBACK');
+          throw e;
+        }
+      }
+      return api.listTeams().find((t) => t.id === id) ?? null;
+    },
+    deleteTeam(id) {
+      db.prepare('DELETE FROM teams WHERE id = ?').run(id);
+    },
+    setSlotTeams(slotId, teamIds) {
+      const known = new Set(api.listTeams().map((t) => t.id));
+      db.exec('BEGIN');
+      try {
+        db.prepare('DELETE FROM slot_teams WHERE slot_id = ?').run(slotId);
+        const ins = db.prepare('INSERT OR IGNORE INTO slot_teams (slot_id, team_id) VALUES (?, ?)');
+        for (const tid of teamIds ?? []) if (known.has(tid)) ins.run(slotId, tid);
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    },
+
     deleteSlot(id) {
       db.prepare('DELETE FROM slots WHERE id = ?').run(id);
     },
@@ -236,6 +337,24 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     logActivity(slotId, kind, detail = '') {
       db.prepare('INSERT INTO activity (slot_id, kind, detail, at) VALUES (?, ?, ?, ?)').run(slotId, kind, String(detail), now());
     },
+    // Per-slot counts of each activity kind since a time: { [slotId]: { prompt_sent: 3, ... } }
+    activityCounts(since) {
+      const out = {};
+      for (const r of db.prepare('SELECT slot_id, kind, COUNT(*) n FROM activity WHERE at >= ? GROUP BY slot_id, kind').all(since)) {
+        (out[r.slot_id] ??= {})[r.kind] = r.n;
+      }
+      return out;
+    },
+    // Sends per day for the last `days` days (oldest first), for the strip's sparkline.
+    dailySends(days, startOfToday) {
+      const DAY = 86_400_000;
+      const from = startOfToday - (days - 1) * DAY;
+      const counts = Array(days).fill(0);
+      for (const r of db.prepare("SELECT at FROM activity WHERE kind = 'prompt_sent' AND at >= ?").all(from)) {
+        counts[Math.min(days - 1, Math.floor((r.at - from) / DAY))]++;
+      }
+      return counts;
+    },
     countActivity(kind, since) {
       return db.prepare('SELECT COUNT(*) n FROM activity WHERE kind = ? AND at >= ?').get(kind, since).n;
     },
@@ -258,4 +377,4 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
   return api;
 }
 
-module.exports = { openDb, normalizeUrl, COLORS };
+module.exports = { openDb, normalizeUrl, parseProxy, COLORS };

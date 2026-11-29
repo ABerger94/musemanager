@@ -64,3 +64,37 @@ test('pane layout and broadcast settings are validated', () => {
   db.logActivity(a, 'prompt_sent', 'hi');
   assert.equal(db.countActivity('prompt_sent', 0), 1);
 });
+
+test('teams: create, membership both ways, delete cascades', () => {
+  const db = fresh();
+  const [milk, boo, aeva] = db.listSlots().map((s) => s.id);
+  const builders = db.createTeam({ name: 'Builders' });
+  const writers = db.createTeam({ name: 'Writers', color: 'rose' });
+  db.updateTeam(builders.id, { slotIds: [milk, boo, 'bogus'] });
+  db.setSlotTeams(aeva, [writers.id, builders.id]);
+  const byName = Object.fromEntries(db.listTeams().map((t) => [t.name, t]));
+  assert.deepEqual(new Set(byName.Builders.slotIds), new Set([milk, boo, aeva]));
+  assert.deepEqual(byName.Writers.slotIds, [aeva]);
+  db.deleteSlot(aeva);
+  assert.equal(db.listTeams().find((t) => t.name === 'Writers').slotIds.length, 0);
+  db.deleteTeam(builders.id);
+  assert.deepEqual(db.listTeams().map((t) => t.name), ['Writers']);
+});
+
+test('proxy parsing and network settings', () => {
+  const { parseProxy } = require('./db.cjs');
+  assert.deepEqual(parseProxy('10.64.0.1:1080'), { url: 'socks5://10.64.0.1:1080', password: '' });
+  assert.deepEqual(parseProxy('http://me:p%40ss@proxy.example.com:8080'), { url: 'http://me@proxy.example.com:8080', password: 'p@ss' });
+  assert.throws(() => parseProxy('socks5://host'), /port/);
+  assert.throws(() => parseProxy('ftp://host:21'), /socks5/);
+  const db = fresh();
+  const [milk] = db.listSlots();
+  assert.throws(() => db.setSlotNetwork(milk.id, { enabled: true, proxyUrl: '' }), /proxy address/);
+  let s = db.setSlotNetwork(milk.id, { enabled: true, proxyUrl: 'http://me@h:1', secret: 'enc' });
+  assert.equal(s.vpnEnabled, true);
+  assert.equal(s.vpnHasPassword, true);
+  s = db.setSlotNetwork(milk.id, { enabled: false, proxyUrl: 'http://me@h:1', secret: null }); // keep secret
+  assert.equal(db.getSlotSecret(milk.id), 'enc');
+  assert.deepEqual(db.listActivity({ slotId: milk.id }).map((a) => a.kind).slice(0, 2), ['vpn_off', 'vpn_on']);
+  assert.equal(db.activityCounts(0)[milk.id].vpn_on, 1);
+});
