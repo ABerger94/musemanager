@@ -43,6 +43,7 @@ export const ACTIVITY_LABEL = {
   reply_received: 'Replied',
   mention_blocked: 'Hand-off limit reached',
   trigger_failed: 'Trigger failed',
+  phone_action: 'Phone',
   pane_slept: 'Pane put to sleep',
   signed_out_alert: 'Signed out unexpectedly',
   vpn_off: 'VPN off',

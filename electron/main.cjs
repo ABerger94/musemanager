@@ -15,6 +15,8 @@ const { describe: describeFile } = require('./attach.cjs');
 const { createDelivery } = require('./delivery.cjs');
 const { fillFlowVars, findMentions, findProposals } = require('./text.cjs');
 const { createRunner } = require('./runner.cjs');
+const { createCompanionAuth } = require('./companion-auth.cjs');
+const { createCompanionServer, resolveTailscaleIPv4, PORT: COMPANION_PORT } = require('./companion-server.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -31,6 +33,8 @@ let lock;
 let updater;
 let delivery;
 let runner;
+let companion;
+let companionAuth;
 
 // Files you've added to the broadcast box. Only these can be attached to a Muse page:
 // ones you picked, dropped or pasted (pasted ones are saved to a temporary outbox first).
@@ -44,7 +48,6 @@ function grant(p) {
   granted.set(info.path, info);
   return info;
 }
-let broadcasting = false;
 let mainWindow;
 
 // One copy at a time: two would fight over the same profiles and database.
@@ -91,6 +94,147 @@ function notifySignedOut(slotId) {
   n.show();
 }
 
+// One broadcast: validated, recorded, then delivered to each account in turn through the shared
+// delivery queue. Returns its id at once; `done` resolves with per-account results.
+// Used by the desktop broadcast box and the phone companion alike.
+function startBroadcast({ text: rawText, slotIds, filePaths = [] }) {
+  const text = String(rawText ?? '');
+  const files = (Array.isArray(filePaths) ? filePaths : []).map((p) => {
+    if (!granted.has(p)) throw new Error('Add files with the Attach button, or by dropping or pasting them');
+    return describeFile(p); // re-check: still there, current size
+  });
+  if (files.length > MAX_FILES) throw new Error(`Up to ${MAX_FILES} files at a time`);
+  if (files.reduce((n, f) => n + f.size, 0) > MAX_TOTAL_BYTES) throw new Error('Files add up to more than 500 MB');
+  if (!text.trim() && !files.length) throw new Error('Prompt is empty');
+  if (text.length > 50_000) throw new Error('Prompt is too long');
+  const ids = [...new Set(Array.isArray(slotIds) ? slotIds : [])].filter((id) => db.getSlot(id));
+  if (!ids.length) throw new Error('Pick at least one account');
+  const teams = db.listTeams();
+  const broadcastId = db.createBroadcast(text, files);
+  for (const id of ids) db.setTarget(broadcastId, id, { sentPrompt: '', status: 'pending' });
+  emitChanged();
+  const done = (async () => {
+    const results = [];
+    for (const id of ids) {
+      const slot = db.getSlot(id);
+      const withBrief = fillFlowVars(text, { brief: briefText() });
+      const sentPrompt = renderPrompt(withBrief, slot, teams.filter((t) => t.slotIds.includes(id)).map((t) => t.name));
+      const r = await delivery.deliver(id, sentPrompt, { files, broadcastId });
+      results.push({ slotId: id, ...r });
+      emitChanged();
+    }
+    return results;
+  })();
+  return { broadcastId, ids, done };
+}
+
+// ---- Phone companion: a second front-end on the same engine (see companion-server.cjs)
+function companionHandlers() {
+  const names = () => Object.fromEntries(db.listSlots().map((s) => [s.id, s.name]));
+  const startOfDay = () => new Date().setHours(0, 0, 0, 0);
+  return {
+    touchDevice: (id) => db.touchDevice(id),
+    deviceActive: (id) => db.listDevices().some((d) => d.id === id && !d.revokedAt),
+    state: () => ({
+      slots: db.listSlots().map((s) => ({ id: s.id, name: s.name, color: s.color, isBackup: s.isBackup, signedIn: s.signedIn, status: monitor.statusOf(s.id).state })),
+      teams: db.listTeams().map((t) => ({ id: t.id, name: t.name, color: t.color, slotIds: t.slotIds })),
+      sentToday: db.countActivity('prompt_sent', startOfDay()),
+      desktopLocked: lock.isLocked(),
+      activeRuns: runner.active().length,
+      pendingApprovals: runner.active().filter((r) => r.pending).length,
+    }),
+    replies: () => {
+      const n = names();
+      return db.latestReplies().map((r) => ({ ...r, name: n[r.slotId] ?? 'Deleted account' }));
+    },
+    stageAttachment: (name, bytes) => {
+      const dir = path.join(outboxDir(), `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      fs.mkdirSync(dir, { recursive: true });
+      const p = path.join(dir, name);
+      fs.writeFileSync(p, bytes);
+      return grant(p);
+    },
+    broadcast: ({ targets, text, files }) => {
+      let started;
+      try {
+        started = startBroadcast({ text, slotIds: targets, filePaths: files });
+      } catch (e) {
+        throw Object.assign(e, { status: 400 }); // a message for the phone, e.g. "Pick at least one account"
+      }
+      const { broadcastId, ids, done } = started;
+      done.catch(() => {});
+      const n = names();
+      return { broadcastId, targets: ids.map((id) => ({ slotId: id, name: n[id], status: 'queued' })), targetNames: ids.map((id) => n[id]) };
+    },
+    getBroadcast: (id) => {
+      const b = db.getBroadcast(id);
+      if (!b) return null;
+      const n = names();
+      // 'pending' = still queued behind other accounts
+      return { ...b, targets: b.targets.map((t) => ({ ...t, name: n[t.slotId], status: t.status === 'pending' ? 'queued' : t.status })) };
+    },
+    flows: () => {
+      const active = runner.active();
+      return {
+        flows: db.listFlows().map((f) => ({ id: f.id, name: f.name, steps: f.steps.length, approval: f.options?.approval === 'each' })),
+        activeRuns: active.map((a) => {
+          const r = db.getRun(a.runId);
+          return { ...a, name: r?.name, flowId: r?.flowId, status: r?.status, pendingName: a.pending ? names()[a.pending.slotId] : null };
+        }),
+        recentRuns: db.listRuns({ limit: 10 }),
+      };
+    },
+    runFlow: (flowId, input) => {
+      const flow = db.getFlow(flowId);
+      if (!flow) throw Object.assign(new Error('That flow no longer exists'), { status: 404 });
+      return { runId: runner.start(flow, { input, origin: 'phone' }), name: flow.name };
+    },
+    // Idempotent: stopping a flow with nothing running is a successful no-op
+    stopFlow: (flowId) => {
+      const runs = runner.active().filter((a) => db.getRun(a.runId)?.flowId === flowId);
+      runs.forEach((a) => runner.stop(a.runId));
+      return { ok: true, stopped: runs.length };
+    },
+    stopRun: (runId) => {
+      const isActive = runner.active().some((a) => a.runId === runId);
+      if (isActive) runner.stop(runId);
+      return { ok: true, alreadyFinished: !isActive };
+    },
+    getRun: (id) => {
+      const r = db.getRun(id);
+      if (!r) return null;
+      const n = names();
+      const a = runner.active().find((x) => x.runId === id);
+      return { ...r, events: r.events.map((e) => ({ ...e, name: n[e.slotId] ?? null })), pending: a?.pending ? { ...a.pending, name: n[a.pending.slotId] } : null, maxMessages: a?.maxMessages };
+    },
+    decide: (runId, decision) => {
+      try {
+        runner.decide(runId, decision);
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, error: e.message };
+      }
+    },
+  };
+}
+
+// Every mutating phone call is logged: device label and id, never the token.
+function companionLog(device, action, detail) {
+  db.logActivity(null, 'phone_action', `${device.label} (device ${device.id.slice(0, 8)}): ${action}${detail ? ` ${detail}` : ''}`);
+  emitChanged();
+}
+
+function companionState() {
+  const st = companion.status();
+  return {
+    enabled: db.getSettings().companionEnabled,
+    status: st,
+    port: COMPANION_PORT,
+    devices: db.listDevices(),
+    pairingPending: companionAuth.hasPendingPairing(),
+  };
+}
+
 // The project brief as it goes into a prompt ({{brief}}), with the invitation to suggest additions.
 function briefText() {
   const { brief, briefInvite } = db.getSettings();
@@ -104,6 +248,7 @@ function briefText() {
 const triggerLastFired = new Map();
 function onReply(slotId, reply, broadcastId, meta) {
   notifyReply(slotId, reply, broadcastId);
+  companion?.push('reply', { slotId, broadcastId });
   const settings = db.getSettings();
   const from = db.getSlot(slotId);
   if (!from) return;
@@ -193,8 +338,16 @@ function savedBounds() {
   return visible ? b : { width: b.width, height: b.height };
 }
 
+let companionPushTimer = null;
 function emitChanged() {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('state:changed');
+  // The phone gets a (throttled) nudge to refresh what it shows
+  if (companion && !companionPushTimer) {
+    companionPushTimer = setTimeout(() => {
+      companionPushTimer = null;
+      companion.push('changed', {});
+    }, 400);
+  }
 }
 
 function snapshot() {
@@ -395,37 +548,9 @@ function registerIpc() {
   });
 
   handle('broadcast:send', async ({ prompt, slotIds, files: filePaths = [] } = {}) => {
-    const text = String(prompt ?? '');
-    const files = (Array.isArray(filePaths) ? filePaths : []).map((p) => {
-      if (!granted.has(p)) throw new Error('Add files with the Attach button, or by dropping or pasting them');
-      return describeFile(p); // re-check: still there, current size
-    });
-    if (files.length > MAX_FILES) throw new Error(`Up to ${MAX_FILES} files at a time`);
-    if (files.reduce((n, f) => n + f.size, 0) > MAX_TOTAL_BYTES) throw new Error('Files add up to more than 500 MB');
-    if (!text.trim() && !files.length) throw new Error('Prompt is empty');
-    if (text.length > 50_000) throw new Error('Prompt is too long');
-    const ids = [...new Set(Array.isArray(slotIds) ? slotIds : [])].filter((id) => db.getSlot(id));
-    if (!ids.length) throw new Error('Pick at least one account');
-    if (broadcasting) throw new Error('A broadcast is already running');
-    broadcasting = true;
-    const teams = db.listTeams();
-    const broadcastId = db.createBroadcast(text, files);
-    const results = [];
-    try {
-      for (const id of ids) db.setTarget(broadcastId, id, { sentPrompt: '', status: 'pending' });
-      emitChanged();
-      for (const id of ids) {
-        const slot = db.getSlot(id);
-        const withBrief = fillFlowVars(text, { brief: briefText() });
-        const sentPrompt = renderPrompt(withBrief, slot, teams.filter((t) => t.slotIds.includes(id)).map((t) => t.name));
-        const r = await delivery.deliver(id, sentPrompt, { files, broadcastId });
-        results.push({ slotId: id, ...r });
-        emitChanged();
-      }
-    } finally {
-      broadcasting = false;
-      mainWindow?.webContents.focus();
-    }
+    const { broadcastId, done } = startBroadcast({ text: prompt, slotIds, filePaths });
+    const results = await done;
+    mainWindow?.webContents.focus();
     return { broadcastId, results };
   });
 
@@ -514,6 +639,43 @@ function registerIpc() {
       .filter((f) => f && fs.existsSync(f.path))
       .map((f) => grant(f.path)),
   );
+
+  // Phone companion (off by default)
+  handle('companion:state', () => companionState());
+  handle('companion:setEnabled', async (on) => {
+    db.setSetting('companionEnabled', !!on);
+    if (on) await companion.start();
+    else {
+      // Kill switch: turning it off revokes every paired phone at once, not just future pairings
+      const n = db.revokeAllDevices();
+      companionAuth.cancelPairing();
+      companion.stop();
+      if (n) db.logActivity(null, 'phone_action', `Phone companion turned off: ${n} device${n === 1 ? '' : 's'} revoked`);
+    }
+    emitChanged();
+    return companionState();
+  });
+  handle('companion:pair', async () => {
+    if (!db.getSettings().companionEnabled) throw new Error('Turn on the phone companion first');
+    const st = await companion.start();
+    if (st.state !== 'listening') throw new Error(st.state === 'no-tailscale' ? 'Tailscale isn’t running on this computer, so the phone can’t reach it' : st.error || 'The companion isn’t running');
+    const { code, expiresAt } = companionAuth.newPairingCode();
+    // The code travels in the #fragment: browsers never send that part to the server or into logs
+    return { url: `${st.url}/#pair=${code}`, expiresAt };
+  });
+  handle('companion:cancelPair', () => companionAuth.cancelPairing());
+  handle('companion:revoke', (id) => {
+    db.revokeDevice(id);
+    companion.dropDevice(id);
+    const d = db.listDevices().find((x) => x.id === id);
+    db.logActivity(null, 'phone_action', `Revoked ${d?.label ?? 'a device'} (device ${String(id).slice(0, 8)})`);
+    emitChanged();
+    return companionState();
+  });
+  handle('companion:forgetRevoked', () => {
+    db.forgetRevokedDevices();
+    return companionState();
+  });
 
   // Standing role: send it to the account now
   handle('slots:sendRole', async (id) => {
@@ -685,6 +847,18 @@ app.whenReady().then(async () => {
     onChange: emitChanged,
   });
   setInterval(() => checkRoutines(), 20_000);
+
+  companionAuth = createCompanionAuth({ db });
+  companion = createCompanionServer({
+    auth: companionAuth,
+    handlers: companionHandlers(),
+    staticDir: path.join(__dirname, '..', 'companion'),
+    iconPath: path.join(__dirname, '..', 'build', 'icon.png'),
+    log: companionLog,
+    // Tests on a machine without Tailscale bind to loopback instead; never used otherwise.
+    getBindAddress: process.env.MUSEMANAGER_TEST_COMPANION_BIND ? () => process.env.MUSEMANAGER_TEST_COMPANION_BIND : resolveTailscaleIPv4,
+  });
+  if (db.getSettings().companionEnabled) companion.start().catch(() => {});
   // Files on the shared shelf can be attached like any file you added yourself
   for (const f of db.listSharedFiles()) if (fs.existsSync(f.path)) granted.set(f.path, describeFile(f.path));
   panes.setLocked(lock.isLocked());

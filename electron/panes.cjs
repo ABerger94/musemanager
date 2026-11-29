@@ -133,7 +133,8 @@ function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = (
     const view = ensure(slotId);
     used(slotId);
     const win = getWindow();
-    if (locked) throw new Error('Muse Manager is locked');
+    // While the app is locked nothing is docked on screen, so this takes the hidden path below:
+    // the view sits underneath the lock screen while it's typed into, never visible.
     if (attached.has(slotId) || !win || win.isDestroyed()) return fn(view.webContents);
     const [w, h] = win.getContentSize();
     win.contentView.addChildView(view, 0);

@@ -121,6 +121,14 @@ contextBridge.exposeInMainWorld('muse', {
   proposals: {
     decide: (id, accept) => invoke('proposals:decide', id, accept),
   },
+  companion: {
+    state: () => invoke('companion:state'),
+    setEnabled: (on) => invoke('companion:setEnabled', on),
+    pair: () => invoke('companion:pair'),
+    cancelPair: () => invoke('companion:cancelPair'),
+    revoke: (id) => invoke('companion:revoke', id),
+    forgetRevoked: () => invoke('companion:forgetRevoked'),
+  },
   shared: {
     saveText: (opts) => invoke('shared:saveText', opts),
     remove: (id) => invoke('shared:delete', id),

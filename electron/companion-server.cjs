@@ -1,0 +1,324 @@
+// Phone companion server: a small HTTP server (built-in Node only) that serves the phone page
+// and its API, bound ONLY to this computer's Tailscale address. It is a second front-end on the
+// same engine: every action goes through handlers supplied by the main process.
+const http = require('node:http');
+const os = require('node:os');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const PORT = 3939;
+const MAX_JSON = 1024 * 1024;
+const MAX_UPLOAD = 25 * 1024 * 1024;
+const UPLOAD_TYPES = /^(image\/(png|jpe?g|gif|webp|heic|heif)|application\/pdf|text\/(plain|markdown|csv)|application\/json|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)|audio\/(mpeg|mp4|x-m4a|wav))$/;
+const UPLOAD_EXT = /\.(png|jpe?g|gif|webp|heic|heif|pdf|txt|md|csv|json|docx|xlsx|pptx|mp3|m4a|wav)$/i;
+
+// Tailscale gives each machine an address in 100.64.0.0/10. Found fresh every time (never hardcoded):
+// tailnet addresses can change.
+function resolveTailscaleIPv4(interfaces = os.networkInterfaces()) {
+  const candidates = [];
+  for (const [name, addrs] of Object.entries(interfaces ?? {})) {
+    for (const a of addrs ?? []) {
+      if (a.internal || (a.family !== 'IPv4' && a.family !== 4)) continue;
+      const [o1, o2] = a.address.split('.').map(Number);
+      if (o1 === 100 && o2 >= 64 && o2 <= 127) candidates.push({ name, address: a.address });
+    }
+  }
+  candidates.sort((x, y) => /tailscale/i.test(y.name) - /tailscale/i.test(x.name));
+  return candidates[0]?.address ?? null;
+}
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Cache-Control': 'no-store',
+};
+const PAGE_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+const STATIC = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/index.html': ['index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
+};
+
+function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBindAddress = resolveTailscaleIPv4, port = PORT }) {
+  let server = null;
+  let boundIp = null;
+  let status = { state: 'off' }; // off | listening | no-tailscale | error
+  const sockets = new Set();
+  const streams = new Set(); // { res, deviceId }
+  const idempotent = new Map(); // key -> { at, result }
+  const uploads = new Map(); // attachmentId -> { path, name, size, at }
+  let pairAttempts = [];
+  let watchTimer = null;
+  let lastTouch = new Map();
+
+  const send = (res, code, body, headers = {}) => {
+    const json = JSON.stringify(body);
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', ...SECURITY_HEADERS, ...headers });
+    res.end(json);
+  };
+
+  function readBody(req, limit) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      req.on('data', (c) => {
+        size += c.length;
+        if (size > limit) {
+          reject(Object.assign(new Error('Too large'), { status: 413 }));
+          req.destroy();
+        } else chunks.push(c);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', reject);
+    });
+  }
+  const readJson = async (req) => {
+    const b = await readBody(req, MAX_JSON);
+    if (!b.length) return {};
+    try {
+      return JSON.parse(b.toString('utf8'));
+    } catch {
+      throw Object.assign(new Error('Bad JSON'), { status: 400 });
+    }
+  };
+
+  // Only answer requests addressed to this machine (defends against DNS rebinding).
+  function hostAllowed(req) {
+    const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+    return host === boundIp || host.endsWith('.ts.net') || host === os.hostname().toLowerCase();
+  }
+
+  // Same answer for the same Idempotency-Key within 10 minutes (double-tapped Run / Send).
+  async function once(req, deviceId, fn) {
+    const key = req.headers['idempotency-key'];
+    if (!key) return fn();
+    const k = `${deviceId}:${String(key).slice(0, 100)}`;
+    const hit = idempotent.get(k);
+    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.result;
+    const result = await fn();
+    idempotent.set(k, { at: Date.now(), result });
+    return result;
+  }
+
+  async function route(req, res) {
+    const url = new URL(req.url, 'http://x');
+    const p = url.pathname;
+
+    if (req.method === 'GET' && STATIC[p]) {
+      const [file, type] = STATIC[p];
+      res.writeHead(200, { 'Content-Type': type, 'Content-Security-Policy': PAGE_CSP, ...SECURITY_HEADERS });
+      return res.end(fs.readFileSync(path.join(staticDir, file)));
+    }
+    if (req.method === 'GET' && p === '/icon.png') {
+      res.writeHead(200, { 'Content-Type': 'image/png', ...SECURITY_HEADERS, 'Cache-Control': 'max-age=86400' });
+      return res.end(fs.readFileSync(iconPath));
+    }
+
+    // Health: tells the phone "reachable and paired", "reachable but this token is revoked/unknown".
+    // (If Tailscale is down or the companion is off, the phone can't reach this at all.)
+    if (req.method === 'GET' && p === '/api/health') {
+      if (!req.headers.authorization) return send(res, 200, { ok: true, app: 'Muse Manager', paired: false });
+      const c = auth.check(req.headers.authorization);
+      if (!c.ok) return send(res, 401, { ok: false, error: c.reason });
+      return send(res, 200, { ok: true, app: 'Muse Manager', paired: true, device: { label: c.device.label } });
+    }
+
+    if (req.method === 'POST' && p === '/api/pair') {
+      const now = Date.now();
+      pairAttempts = pairAttempts.filter((t) => now - t < 60_000);
+      if (pairAttempts.length >= 10) return send(res, 429, { error: 'Too many pairing attempts; wait a minute' });
+      pairAttempts.push(now);
+      const { code, label } = await readJson(req);
+      const r = auth.pair(code, label);
+      if (!r.ok) return send(res, 400, { error: r.error });
+      log(r.device, 'paired', '');
+      return send(res, 200, { token: r.token, device: r.device });
+    }
+
+    // Event stream: authenticated by a one-minute single-use ticket (EventSource can't send headers)
+    if (req.method === 'GET' && p === '/api/events') {
+      const deviceId = auth.redeemTicket(url.searchParams.get('ticket'));
+      if (!deviceId) return send(res, 401, { error: 'ticket' });
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', ...SECURITY_HEADERS, Connection: 'keep-alive' });
+      res.write('retry: 3000\n\n');
+      const s = { res, deviceId };
+      streams.add(s);
+      const ping = setInterval(() => res.write(': ping\n\n'), 20_000);
+      req.on('close', () => {
+        clearInterval(ping);
+        streams.delete(s);
+      });
+      return;
+    }
+
+    // Everything else needs a valid device token in the Authorization header.
+    const c = auth.check(req.headers.authorization);
+    if (!c.ok) return send(res, 401, { error: c.reason });
+    const device = c.device;
+    if (Date.now() - (lastTouch.get(device.id) ?? 0) > 60_000) {
+      lastTouch.set(device.id, Date.now());
+      handlers.touchDevice(device.id);
+    }
+    let m;
+
+    if (req.method === 'POST' && p === '/api/events/ticket') return send(res, 200, { ticket: auth.mintTicket(device.id) });
+    if (req.method === 'GET' && p === '/api/state') return send(res, 200, await handlers.state());
+    if (req.method === 'GET' && p === '/api/replies') return send(res, 200, await handlers.replies());
+
+    if (req.method === 'POST' && p === '/api/attachments') {
+      const name = decodeURIComponent(String(req.headers['x-filename'] || 'file')).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 120) || 'file';
+      const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (!UPLOAD_TYPES.test(type) && !UPLOAD_EXT.test(name)) return send(res, 415, { error: 'That file type isn’t allowed from the phone' });
+      if (Number(req.headers['content-length'] || 0) > MAX_UPLOAD) return send(res, 413, { error: 'Files from the phone can be up to 25 MB' });
+      const bytes = await readBody(req, MAX_UPLOAD);
+      if (!bytes.length) return send(res, 400, { error: 'Empty file' });
+      const file = await handlers.stageAttachment(name, bytes);
+      const attachmentId = crypto.randomUUID();
+      uploads.set(attachmentId, { ...file, at: Date.now() });
+      for (const [k, v] of uploads) if (Date.now() - v.at > 3600_000) uploads.delete(k);
+      log(device, 'uploaded', `${file.name} (${file.size} bytes)`);
+      return send(res, 200, { attachmentId, name: file.name, size: file.size });
+    }
+
+    if (req.method === 'POST' && p === '/api/broadcast') {
+      const body = await readJson(req);
+      const targets = Array.isArray(body.targets) ? body.targets.map(String) : [];
+      const ids = [].concat(body.attachmentId ?? [], body.attachmentIds ?? []).filter(Boolean);
+      const files = ids.map((id) => uploads.get(id));
+      if (files.some((f) => !f)) return send(res, 400, { error: 'Unknown attachment; upload it again' });
+      const result = await once(req, device.id, async () => {
+        const r = await handlers.broadcast({ targets, text: String(body.text ?? ''), files: files.map((f) => f.path) });
+        log(device, 'broadcast', `to ${r.targetNames.join(', ')}${files.length ? ` with ${files.length} file(s)` : ''}: ${String(body.text ?? '').slice(0, 80)}`);
+        return r;
+      });
+      return send(res, 200, result);
+    }
+    if (req.method === 'GET' && (m = p.match(/^\/api\/broadcasts\/(\d+)$/))) {
+      const b = await handlers.getBroadcast(Number(m[1]));
+      return b ? send(res, 200, b) : send(res, 404, { error: 'Not found' });
+    }
+
+    if (req.method === 'GET' && p === '/api/flows') return send(res, 200, await handlers.flows());
+    if (req.method === 'POST' && (m = p.match(/^\/api\/flows\/([\w-]+)\/run$/))) {
+      const body = await readJson(req);
+      const result = await once(req, device.id, async () => {
+        const r = await handlers.runFlow(m[1], String(body.input ?? ''));
+        log(device, 'ran flow', `${r.name} (run ${r.runId})`);
+        return r;
+      });
+      return send(res, 200, result);
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/flows\/([\w-]+)\/stop$/))) {
+      const r = await handlers.stopFlow(m[1]);
+      log(device, 'stopped flow', `${m[1]} (${r.stopped} run${r.stopped === 1 ? '' : 's'})`);
+      return send(res, 200, r);
+    }
+    if (req.method === 'GET' && (m = p.match(/^\/api\/runs\/(\d+)$/))) {
+      const r = await handlers.getRun(Number(m[1]));
+      return r ? send(res, 200, r) : send(res, 404, { error: 'Not found' });
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/runs\/(\d+)\/stop$/))) {
+      const r = await handlers.stopRun(Number(m[1]));
+      log(device, 'stopped run', `${m[1]}${r.alreadyFinished ? ' (already finished)' : ''}`);
+      return send(res, 200, r);
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/runs\/(\d+)\/decide$/))) {
+      const body = await readJson(req);
+      const action = ['approve', 'skip', 'stop'].includes(body.action) ? body.action : null;
+      if (!action) return send(res, 400, { error: 'action must be approve, skip or stop' });
+      const r = await handlers.decide(Number(m[1]), { action, text: typeof body.text === 'string' ? body.text : undefined });
+      if (!r.ok) return send(res, 409, { error: r.error });
+      log(device, `${action === 'approve' ? 'approved' : action === 'skip' ? 'skipped' : 'stopped at'} a flow step`, `run ${m[1]}`);
+      return send(res, 200, r);
+    }
+    return send(res, 404, { error: 'Not found' });
+  }
+
+  function onRequest(req, res) {
+    if (!hostAllowed(req)) return send(res, 421, { error: 'Wrong host' });
+    route(req, res).catch((e) => {
+      if (!res.headersSent) send(res, e.status || 500, { error: e.status ? e.message : 'Something went wrong on the desktop' });
+      if (!e.status) console.error('companion', e);
+    });
+  }
+
+  function listen(ip) {
+    return new Promise((resolve) => {
+      const s = http.createServer(onRequest);
+      s.on('connection', (sock) => {
+        sockets.add(sock);
+        sock.on('close', () => sockets.delete(sock));
+      });
+      s.once('error', (e) => {
+        status = { state: 'error', error: e.code === 'EADDRINUSE' ? `Port ${port} is in use by another program` : e.message, ip };
+        resolve(false);
+      });
+      s.listen(port, ip, () => {
+        server = s;
+        boundIp = ip;
+        status = { state: 'listening', ip, url: `http://${ip}:${port}` };
+        resolve(true);
+      });
+    });
+  }
+
+  function closeServer() {
+    for (const st of streams) st.res.end();
+    streams.clear();
+    for (const sock of sockets) sock.destroy();
+    sockets.clear();
+    server?.close();
+    server = null;
+    boundIp = null;
+  }
+
+  // Start (or re-bind if the Tailscale address changed, or appeared/disappeared).
+  async function sync() {
+    const ip = getBindAddress();
+    if (ip && ip === boundIp && server) return;
+    closeServer();
+    if (!ip) {
+      status = { state: 'no-tailscale' };
+      return;
+    }
+    await listen(ip);
+  }
+
+  return {
+    async start() {
+      await sync();
+      clearInterval(watchTimer);
+      watchTimer = setInterval(() => sync().catch(() => {}), 30_000);
+      return status;
+    },
+    stop() {
+      clearInterval(watchTimer);
+      watchTimer = null;
+      closeServer();
+      status = { state: 'off' };
+    },
+    status: () => status,
+    // Push to every open event stream (devices are re-checked, so a revoked phone stops hearing).
+    push(event, data) {
+      for (const s of [...streams]) {
+        if (!handlers.deviceActive(s.deviceId)) {
+          s.res.end();
+          streams.delete(s);
+          continue;
+        }
+        s.res.write(`event: ${event}\ndata: ${JSON.stringify(data ?? {})}\n\n`);
+      }
+    },
+    dropDevice(deviceId) {
+      for (const s of [...streams]) if (s.deviceId === deviceId) (s.res.end(), streams.delete(s));
+    },
+  };
+}
+
+module.exports = { createCompanionServer, resolveTailscaleIPv4, PORT };
