@@ -98,6 +98,7 @@ contextBridge.exposeInMainWorld('muse', {
     list: (opts) => invoke('broadcasts:list', opts),
     get: (id) => invoke('broadcasts:get', id),
     remove: (id) => invoke('broadcasts:delete', id),
+    reread: (broadcastId, slotId) => invoke('broadcasts:reread', broadcastId, slotId),
     exportCsv: (opts) => invoke('broadcasts:export', opts),
   },
   seen: (ids) => invoke('status:seen', ids),

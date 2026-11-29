@@ -83,6 +83,8 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 - **Notifications:** a desktop notification when an agent replies while you're in another app (Settings → Notify me). While the app is locked, the notification doesn't include the reply text.
 - **Templates:** `{{name}}`, `{{notes}}`, `{{team}}`, `{{teams}}` and `{{login}}` are filled in per account, so one broadcast can give each agent its own instructions. For example, put each agent's assignment in its notes and send `{{name}}: {{notes}}`. **Preview** shows every account's version before you send; templates are saved from the broadcast box.
 - **Notes:** the "what is it working on" line shows the last prompt sent when you haven't written a note.
+- **Accounts on other chat sites** (for example a Claude account next to your Muse ones): claude.ai and ChatGPT have built-in defaults. Any account can set its own reply, "working", chat-box, send-button and file-input selectors under **Edit → This account's page (advanced)**, which override Settings for that account. If a reply was captured wrong, use **Re-read** on it in the Replies tab to read it again from the pane.
+- **What the fallback ignores:** when a page has no recognisable reply markup, the app reads the text between your prompt and the chat box. It ignores icon glyphs, timestamps like "just now", toolbars and buttons, and keeps waiting while the agent is still thinking.
 - **Fine-tuning:** status and reply capture work from common chat-page patterns. If Muse's page needs it, set the **Reply** and **"Working"** selectors under Settings → Broadcast and replies (advanced).
 
 ### Panes: more of them, and lighter
@@ -139,6 +141,26 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 
   Either can ask before each message.
 
+### Phone companion (over Tailscale)
+
+<img src="docs/phone.png" width="260" alt="Phone companion">
+
+Your phone becomes a remote for the laptop. You can broadcast to any account or team (files too), read captured replies as they arrive, and run, approve and **stop** flows. All accounts stay signed in on the laptop only. The phone never loads Muse and holds no Muse sign-ins.
+
+**Set up (once)**
+1. Install Tailscale on the laptop and the iPhone, signed in to the same tailnet.
+2. In Muse Manager, go to **Settings → Phone companion** and tick it on. The first time, Windows may ask whether Muse Manager can use the network; click **Allow**.
+3. Click **Pair a phone** and scan the QR code with the iPhone camera. Name the phone and tap **Pair**. Optionally, use Safari's Share → **Add to Home Screen**.
+
+**How it's protected**
+- **Tailscale only:** the server listens only on the laptop's Tailscale address, port 3939 (found when the app starts and re-checked every 30 s). It never listens on Wi-Fi or other networks. If Tailscale is down, it can't be reached at all. Traffic is encrypted by Tailscale, even though the address starts with `http://`.
+- **Pairing codes:** single-use and valid for 5 minutes. The phone then gets its own device token, and the laptop stores only a hash of it. The token travels in an `Authorization` header, never in a URL. The live-update stream uses one-minute, single-use tickets instead.
+- **Revoking:** revoke any phone in Settings. Turning the companion **off revokes every phone at once**. Pairings and revocations are kept in the database, so they survive restarts.
+- **Logging:** every action from the phone appears in the activity log as "Phone", with the device name (never the token).
+- **Same limits as the desktop:** the phone can do what the desktop does with broadcasts and flows (including approvals), and nothing more. Settings, sign-ins, account changes and live panes stay on the laptop.
+- **What the phone shows:** **"Can't reach the laptop"** means Tailscale is off, the laptop is asleep, or Muse Manager or the companion is off. **"This phone's access was turned off"** means it was revoked; pair again.
+- **While the desktop is locked:** with the app lock on, the phone keeps working. Messages are typed into accounts out of sight, underneath the lock screen.
+
 ### Voice and pop-ups
 
 - **Microphone:** Muse can use the mic for voice chat. Only Muse's own site (and its subdomains) gets it; other sites and embedded frames are refused, and the camera is never granted. The first time an account uses the mic it's noted in the activity log. To turn it off for every account, untick **Settings → Microphone for voice chat**.
@@ -177,6 +199,7 @@ In a slot's **Edit** dialog, tick **VPN** and enter a proxy endpoint: `socks5://
 | Teams | `teams` + `slot_teams` tables |
 | Per-slot VPN | `electron/network.cjs`. Sets a proxy on the slot's own session before anything loads; answers proxy logins only with that slot's credentials. |
 | Files | `electron/attach.cjs`: hands files to the page's upload input (through the browser's DevTools protocol, like a file dialog), answers its file picker, or drops them onto the chat box. Only files you added through the app can be attached. |
+| Phone companion | `electron/companion-server.cjs` (HTTP server and API, built-in Node only), `electron/companion-auth.cjs` (pairing, hashed device tokens, tickets), `companion/` (the phone page). Devices are stored in `companion_devices`. |
 | Flows | `electron/runner.cjs` (the step engine and guardrails), `electron/delivery.cjs` (the one place messages are typed into Muse), `electron/text.cjs` (mentions, BRIEF+, similarity). Runs are stored in `runs` / `run_events`. |
 | Status and replies | `electron/monitor.cjs` reads each running pane every 1–4 s (generating? newest reply?). Replies and broadcasts are stored in `broadcasts` / `broadcast_targets`. |
 | App lock | `electron/lock.cjs`, with the PIN stored as a scrypt hash in `settings` |
@@ -214,3 +237,4 @@ The app never sees or stores passwords. **Clear session** wipes a profile's cook
 
 6. ✅ Files in broadcasts
 7. ✅ Agents working together: flows, judge/agreement, brief and shelf, roles, @mentions, triggers and routines, guardrails
+8. ✅ Phone companion over Tailscale (Route 2)

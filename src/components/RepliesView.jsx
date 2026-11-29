@@ -239,6 +239,15 @@ export default function RepliesView({ api, slots, version, selectedId, onSelect,
                           Open pane
                         </button>
                       )}
+                      {s && t.status !== 'failed' && t.status !== 'pending' && (
+                        <button
+                          className={btn.ghost}
+                          title="Read this reply again from what the pane shows now (if it was captured wrong)"
+                          onClick={run(() => api.broadcasts.reread(current.id, t.slotId))}
+                        >
+                          Re-read
+                        </button>
+                      )}
                       {t.status === 'failed' && backups.length > 0 && (
                         <button
                           className={`${btn.outline} ml-auto`}

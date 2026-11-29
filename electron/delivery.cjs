@@ -18,7 +18,13 @@ function createDelivery({ db, panes, monitor, profiles }) {
   async function deliverNow(slotId, text, { files, broadcastId, meta, withRole }) {
     const slot = db.getSlot(slotId);
     if (!slot) return { status: 'failed', error: 'Account no longer exists', sentText: text };
-    const { composerSelector, sendSelector, fileInputSelector, roleMode } = db.getSettings();
+    const g = db.getSettings();
+    const own = slot.selectors ?? {};
+    // This account's own page selectors win over the ones in Settings
+    const composerSelector = own.composer || g.composerSelector;
+    const sendSelector = own.send || g.sendSelector;
+    const fileInputSelector = own.fileInput || g.fileInputSelector;
+    const roleMode = g.roleMode;
     let sentText = text;
     let r;
     try {
