@@ -75,6 +75,12 @@ const ago = (t) => {
   return new Date(t).toLocaleDateString();
 };
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
+const slotById = (id) => S.state?.slots.find((s) => s.id === id);
+// The agent's profile picture, or a colored initial when none is set.
+const avatarEl = (slot, cls = 'avatar') =>
+  slot?.avatar
+    ? h('img', { class: cls, src: slot.avatar, alt: '' })
+    : h('span', { class: `${cls} avatar-initial c-${slot?.color || 'violet'}` }, (slot?.name || '?').trim().charAt(0).toUpperCase());
 
 // ---------- network ----------
 async function api(path, opts = {}) {
@@ -540,12 +546,6 @@ function replyActions(name, text, broadcastId, slotId) {
 function repliesView() {
   const color = (id) => S.state?.slots.find((s) => s.id === id)?.color || 'violet';
 
-const slotById = (id) => S.state?.slots.find((s) => s.id === id);
-// The agent's profile picture, or a colored initial when none is set.
-const avatarEl = (slot, cls = 'avatar') =>
-  slot?.avatar
-    ? h('img', { class: cls, src: slot.avatar, alt: '' })
-    : h('span', { class: `${cls} avatar-initial c-${slot?.color || 'violet'}` }, (slot?.name || '?').trim().charAt(0).toUpperCase());
   const seg = h(
     'div',
     { class: 'seg' },
