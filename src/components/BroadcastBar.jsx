@@ -14,6 +14,9 @@ const RESULT_STYLE = {
 
 const linkBtn = 'rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800';
 
+const fmtSize = (n) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
+const fileIcon = (t = '') => (t.startsWith('image/') ? '🖼' : t.startsWith('audio/') ? '🎵' : t.startsWith('video/') ? '🎬' : t === 'application/pdf' ? '📕' : '📄');
+
 export default function BroadcastBar({ slots, teams = [], templates = [], visibleIds, api, draft, onCompare }) {
   const [prompt, setPrompt] = useState('');
   const [targets, setTargets] = useState(() => new Set(visibleIds));
@@ -24,6 +27,55 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
   const [error, setError] = useState('');
   const [naming, setNaming] = useState(null); // template name being typed, or null
   const [showPreview, setShowPreview] = useState(false);
+  const [files, setFiles] = useState([]); // [{ path, name, size, type }]
+  const [lastFiles, setLastFiles] = useState([]);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+
+  async function addFiles(list) {
+    try {
+      setError('');
+      let added;
+      if (!list) added = await api.files.pick();
+      else {
+        // File lists don't cross into the app's bridge, so handle each file here
+        added = [];
+        for (const f of Array.from(list)) {
+          const p = api.files.pathFor(f);
+          if (p) added.push(...(await api.files.grant([p])));
+          else added.push(await api.files.stage(f.name || 'pasted-file', new Uint8Array(await f.arrayBuffer())));
+        }
+      }
+      setFiles((cur) => {
+        const have = new Set(cur.map((f) => f.path));
+        return [...cur, ...added.filter((f) => !have.has(f.path))].slice(0, 20);
+      });
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  }
+
+  // Drag files anywhere onto the broadcast box
+  const dropProps = {
+    onDragEnter: (e) => {
+      if (![...e.dataTransfer.types].includes('Files')) return;
+      dragDepth.current++;
+      setDragging(true);
+    },
+    onDragOver: (e) => {
+      if ([...e.dataTransfer.types].includes('Files')) e.preventDefault();
+    },
+    onDragLeave: () => {
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (!dragDepth.current) setDragging(false);
+    },
+    onDrop: (e) => {
+      e.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+    },
+  };
   const inputRef = useRef(null);
 
   // Text handed over from elsewhere ("Use as prompt", "Edit & resend")
@@ -56,17 +108,25 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
   const backups = slots.filter((s) => s.isBackup);
   const failed = results ? Object.entries(results).filter(([, r]) => r.status === 'failed') : [];
 
-  async function send(text = prompt, ids = chosen.map((s) => s.id)) {
-    if (!text.trim() || !ids.length || busy) return;
+  async function send(text = prompt, ids = chosen.map((s) => s.id), withFiles = files) {
+    if ((!text.trim() && !withFiles.length) || !ids.length || busy) return;
     setBusy(true);
     setError('');
     setResults(Object.fromEntries(ids.map((id) => [id, { status: 'pending' }])));
     try {
-      const { broadcastId, results: res } = await api.broadcast(text, ids);
+      const { broadcastId, results: res } = await api.broadcast(
+        text,
+        ids,
+        withFiles.map((f) => f.path),
+      );
       setLastId(broadcastId);
       setLastText(text);
+      setLastFiles(withFiles);
       setResults(Object.fromEntries(res.map((r) => [r.slotId, r])));
-      if (res.every((r) => r.status === 'sent')) setPrompt('');
+      if (res.every((r) => r.status === 'sent')) {
+        setPrompt('');
+        setFiles([]);
+      }
     } catch (e) {
       setError(errMsg(e));
       setResults(null);
@@ -86,7 +146,16 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
   }
 
   return (
-    <div className="shrink-0 rounded-lg border border-zinc-800 bg-zinc-900/70 p-3">
+    <div
+      {...dropProps}
+      data-testid="broadcast-box"
+      className={`relative shrink-0 rounded-lg border bg-zinc-900/70 p-3 ${dragging ? 'border-violet-500 ring-2 ring-violet-500/40' : 'border-zinc-800'}`}
+    >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-violet-950/80 text-sm font-medium text-violet-100">
+          Drop files to send them to {chosen.length === 1 ? chosen[0].name : `all ${chosen.length} selected accounts`}
+        </div>
+      )}
       <div data-testid="targets" className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
         <span className="mr-1 font-semibold uppercase tracking-wide text-zinc-500">Send to</span>
         {slots.map((s) => {
@@ -140,6 +209,13 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
             ref={inputRef}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onPaste={(e) => {
+              // Pasted screenshots and files become attachments; pasted text stays text
+              if (e.clipboardData.files.length) {
+                e.preventDefault();
+                addFiles(e.clipboardData.files);
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
@@ -147,10 +223,31 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
               }
             }}
             rows={2}
-            placeholder={`One prompt for every selected account. {{name}}, {{notes}}, {{team}} fill in per account. (${isMac ? '⌘' : 'Ctrl'}+Enter sends)`}
+            placeholder={`One prompt for every selected account. Drop or paste files to send them too. {{name}}, {{notes}}, {{team}} fill in per account. (${isMac ? '⌘' : 'Ctrl'}+Enter sends)`}
             className="min-h-12 w-full resize-y rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-violet-500 focus:outline-none"
           />
+          {files.length > 0 && (
+            <ul className="flex flex-wrap gap-1.5" data-testid="attachments">
+              {files.map((f) => (
+                <li key={f.path} className="flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-950 py-0.5 pl-2 pr-1 text-xs" title={f.path}>
+                  <span aria-hidden>{fileIcon(f.type)}</span>
+                  <span className="max-w-48 truncate text-zinc-200">{f.name}</span>
+                  <span className="text-zinc-500">{fmtSize(f.size)}</span>
+                  <button
+                    className="rounded px-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+                    aria-label={`Remove ${f.name}`}
+                    onClick={() => setFiles((cur) => cur.filter((x) => x.path !== f.path))}
+                  >
+                    ✕
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="flex flex-wrap items-center gap-1 text-xs">
+            <button className={linkBtn} onClick={() => addFiles(null)} title="Attach files (or drop / paste them)">
+              📎 Attach
+            </button>
             <select
               value=""
               onChange={(e) => {
@@ -211,8 +308,13 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
             )}
           </div>
         </div>
-        <button className={`${btn.primary} mb-7 h-12 px-5`} onClick={() => send()} disabled={busy || !prompt.trim() || !chosen.length}>
+        <button
+          className={`${btn.primary} mb-7 h-12 px-5`}
+          onClick={() => send()}
+          disabled={busy || (!prompt.trim() && !files.length) || !chosen.length}
+        >
           {busy ? 'Sending…' : `Send to ${chosen.length}`}
+          {!busy && files.length > 0 && <span className="ml-1 opacity-80">· 📎{files.length}</span>}
         </button>
       </div>
 
@@ -238,7 +340,7 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
             const backup = backups.find((b) => b.signedIn) ?? backups[0];
             const failedSlot = slots.find((s) => s.id === failed[0][0]);
             // The failed account's own version of the prompt, so {{name}} etc. still refer to it
-            send(renderPrompt(lastText, failedSlot, teamNames(failedSlot?.id)), [backup.id]);
+            send(renderPrompt(lastText, failedSlot, teamNames(failedSlot?.id)), [backup.id], lastFiles);
           }}
           title="Send the same prompt to your backup slot"
         >

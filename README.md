@@ -59,6 +59,12 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 - **Broadcast** box under the panes: type once, pick accounts (defaults to the visible panes; also *All signed in* / *None*), and press **Send** or Ctrl/⌘+Enter. It goes to each account in turn, the way you would: focus Muse's chat box, type, press Enter. Accounts that aren't in a pane get it too, in the background.
 - Each account reports **sent** (the chat box cleared), **unconfirmed** (typed, but the box didn't clear — look at that pane), or **failed** with a reason (e.g. signed out, chat box not found).
 - Team buttons in the broadcast box pick everyone on that team in one click.
+- **Files:** drag files onto the broadcast box, paste them (screenshots too), or click **📎 Attach**. They go to every selected account along with the prompt, up to 20 files and 500 MB at a time.
+  - **How they're attached:** the same way you would by hand. The app uses the page's own upload box, or else clicks its attach button and answers the file picker, or else drops them onto the chat box. It waits for uploads to finish before sending.
+  - **Files with no message:** allowed, but reported as *unconfirmed*, since there's no text to check.
+  - **Pasted files** are saved to a temporary `outbox` folder in the data folder and removed after a day. Dragged and picked files are read from where they are.
+  - **History** lists the file names, but the files themselves aren't kept, so attach them again to resend.
+  - **Selector:** if Muse's upload box isn't found, set **Settings → Broadcast and replies (advanced) → File input selector**.
 - If Muse's page ever confuses the auto-detection, set the chat box / send button CSS selectors under **Settings → Broadcast (advanced)**.
 
 ### What each agent is doing, and what it said
@@ -137,6 +143,7 @@ In a slot's **Edit** dialog, tick **VPN** and enter a proxy endpoint: `socks5://
 | Permissions and pop-ups | `electron/permissions.cjs`: which permissions each profile gets and which pop-ups may open. It doesn't depend on Electron, so it's unit-tested. |
 | Teams | `teams` + `slot_teams` tables |
 | Per-slot VPN | `electron/network.cjs`. Sets a proxy on the slot's own session before anything loads; answers proxy logins only with that slot's credentials. |
+| Files | `electron/attach.cjs`: hands files to the page's upload input (through the browser's DevTools protocol, like a file dialog), answers its file picker, or drops them onto the chat box. Only files you added through the app can be attached. |
 | Status and replies | `electron/monitor.cjs` reads each running pane every 1–4 s (generating? newest reply?). Replies and broadcasts are stored in `broadcasts` / `broadcast_targets`. |
 | App lock | `electron/lock.cjs`, with the PIN stored as a scrypt hash in `settings` |
 | Updates | `electron/updater.cjs` (electron-updater, GitHub Releases) |

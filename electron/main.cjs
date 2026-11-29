@@ -12,6 +12,7 @@ const { renderPrompt } = require('./template.cjs');
 const { toCsv } = require('./csv.cjs');
 const { createLock } = require('./lock.cjs');
 const { createUpdater } = require('./updater.cjs');
+const { attachFiles, describe: describeFile } = require('./attach.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -26,6 +27,19 @@ let network;
 let monitor;
 let lock;
 let updater;
+
+// Files you've added to the broadcast box. Only these can be attached to a Muse page:
+// ones you picked, dropped or pasted (pasted ones are saved to a temporary outbox first).
+const MAX_FILES = 20;
+const MAX_TOTAL_BYTES = 500 * 1024 * 1024;
+const MAX_PASTE_BYTES = 50 * 1024 * 1024;
+const granted = new Map(); // path -> { path, name, size, type }
+const outboxDir = () => path.join(app.getPath('userData'), 'outbox');
+function grant(p) {
+  const info = describeFile(p);
+  granted.set(info.path, info);
+  return info;
+}
 let broadcasting = false;
 let mainWindow;
 
@@ -266,17 +280,41 @@ function registerIpc() {
 
   // Sends one prompt (a template: {{name}} etc. are filled in per account) to each chosen account,
   // records it in the broadcast history, and lets the monitor collect each reply.
-  handle('broadcast:send', async ({ prompt, slotIds } = {}) => {
+  // Attachments for the broadcast box
+  handle('files:pick', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, { properties: ['openFile', 'multiSelections'] });
+    return canceled ? [] : filePaths.map(grant);
+  });
+  handle('files:grant', (paths) => (Array.isArray(paths) ? paths : []).filter((p) => typeof p === 'string' && p).map(grant));
+  handle('files:stage', ({ name, data } = {}) => {
+    const bytes = Buffer.from(data ?? []);
+    if (!bytes.length) throw new Error('That file is empty');
+    if (bytes.length > MAX_PASTE_BYTES) throw new Error('Pasted files can be up to 50 MB; drag bigger ones in from a folder instead');
+    const safe = String(name || 'pasted-file').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 120) || 'pasted-file';
+    const dir = path.join(outboxDir(), `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const p = path.join(dir, safe);
+    fs.writeFileSync(p, bytes);
+    return grant(p);
+  });
+
+  handle('broadcast:send', async ({ prompt, slotIds, files: filePaths = [] } = {}) => {
     const text = String(prompt ?? '');
-    if (!text.trim()) throw new Error('Prompt is empty');
+    const files = (Array.isArray(filePaths) ? filePaths : []).map((p) => {
+      if (!granted.has(p)) throw new Error('Add files with the Attach button, or by dropping or pasting them');
+      return describeFile(p); // re-check: still there, current size
+    });
+    if (files.length > MAX_FILES) throw new Error(`Up to ${MAX_FILES} files at a time`);
+    if (files.reduce((n, f) => n + f.size, 0) > MAX_TOTAL_BYTES) throw new Error('Files add up to more than 500 MB');
+    if (!text.trim() && !files.length) throw new Error('Prompt is empty');
     if (text.length > 50_000) throw new Error('Prompt is too long');
     const ids = [...new Set(Array.isArray(slotIds) ? slotIds : [])].filter((id) => db.getSlot(id));
     if (!ids.length) throw new Error('Pick at least one account');
     if (broadcasting) throw new Error('A broadcast is already running');
     broadcasting = true;
-    const { composerSelector, sendSelector } = db.getSettings();
+    const { composerSelector, sendSelector, fileInputSelector } = db.getSettings();
     const teams = db.listTeams();
-    const broadcastId = db.createBroadcast(text);
+    const broadcastId = db.createBroadcast(text, files);
     const results = [];
     try {
       for (const id of ids) db.setTarget(broadcastId, id, { sentPrompt: '', status: 'pending' });
@@ -289,14 +327,23 @@ function registerIpc() {
         try {
           r = await panes.withInput(id, async (wc) => {
             await monitor.beginTurn(id, { broadcastId, prompt: sentPrompt });
-            return sendTo(wc, sentPrompt, { composerSelector, sendSelector });
+            let note = '';
+            if (files.length) {
+              // Wait for the chat box first, so the page is ready to take files
+              const a = await attachFiles(wc, files, { composerSelector, fileInputSelector });
+              if (!a.ok) return { status: 'failed', error: a.error };
+              if (a.partial) note = 'This page only took the first file. ';
+              else if (!a.confirmed) note = "Files attached, but the page didn't show them; check the pane. ";
+            }
+            const sent = await sendTo(wc, sentPrompt, { composerSelector, sendSelector, keepContent: files.length > 0 });
+            return note && sent.status !== 'failed' ? { ...sent, error: (note + (sent.error || '')).trim() } : sent;
           });
         } catch (e) {
           r = { status: 'failed', error: e.message };
         }
         db.setTarget(broadcastId, id, { sentPrompt, status: r.status, error: r.error || '' });
         if (r.status !== 'failed') {
-          db.logActivity(id, 'prompt_sent', sentPrompt.slice(0, 200));
+          db.logActivity(id, 'prompt_sent', `${files.length ? `📎${files.length} ` : ''}${sentPrompt}`.slice(0, 200));
           profiles.touch(id);
           monitor.markSent(id);
         } else {
@@ -445,6 +492,13 @@ app.whenReady().then(async () => {
   db = openDb(path.join(app.getPath('userData'), 'musemanager.sqlite'));
   db.pruneActivity(Date.now() - 180 * 86_400_000); // keep six months of history
   lock = createLock({ db });
+  // Pasted files are only needed while they're being sent: clear out anything older than a day.
+  try {
+    for (const d of fs.readdirSync(outboxDir())) {
+      const full = path.join(outboxDir(), d);
+      if (Date.now() - fs.statSync(full).mtimeMs > 86_400_000) fs.rmSync(full, { recursive: true, force: true });
+    }
+  } catch {}
   updater = createUpdater({ db, onState: () => mainWindow?.webContents.send('updates:changed', updater.state()) });
   profiles = createProfiles({
     db,

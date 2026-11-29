@@ -179,3 +179,11 @@ test('backup round-trip keeps ids, teams, templates and history; no secrets', ()
   a.importData(json);
   assert.equal(a.getSlotSecret(milk), 'ENCRYPTED');
 });
+
+test('broadcasts remember which files were sent', () => {
+  const db = fresh();
+  const b = db.createBroadcast('See attached', [{ name: 'brief.pdf', size: 1234, type: 'application/pdf', path: '/secret/place/brief.pdf' }]);
+  const got = db.getBroadcast(b);
+  assert.deepEqual(got.attachments, [{ name: 'brief.pdf', size: 1234, type: 'application/pdf' }]);
+  assert.ok(!JSON.stringify(got).includes('/secret/place'), 'file paths are not stored');
+});

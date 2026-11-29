@@ -4,7 +4,9 @@
 const http = require('node:http');
 const crypto = require('node:crypto');
 
-const CHAT = ({ rich, plain }) => `<!doctype html><meta charset=utf-8><title>Fake Muse</title>
+// attach: 'input' (hidden multi-file input + label), 'single' (one file at a time),
+//         'dynamic' (input created when the Attach button is clicked), 'drop' (drop onto the chat box only)
+const CHAT = ({ rich, plain, attach = 'input' }) => `<!doctype html><meta charset=utf-8><title>Fake Muse</title>
 <body style="background:#1d1d24;color:#ddd;font:15px sans-serif;margin:0;display:flex;flex-direction:column;height:100vh">
 <div style="padding:8px 12px;border-bottom:1px solid #333">Fake Muse${rich ? ' (rich editor)' : ''}${plain ? ' (plain)' : ''}</div>
 <div id=log style="flex:1;overflow:auto;padding:12px"></div>
@@ -12,8 +14,28 @@ const CHAT = ({ rich, plain }) => `<!doctype html><meta charset=utf-8><title>Fak
 ${rich ? '<div id=box contenteditable="true" style="flex:1;padding:8px;border:1px solid #555;min-height:40px"></div>' : '<textarea id=box placeholder="Message Muse" style="flex:1;height:50px;background:#111;color:#eee"></textarea>'}
 <button id=stop aria-label="Stop generating" style="display:none">■</button>
 </div>
+<div id=chips style="display:flex;gap:6px;margin:0 12px 8px"></div>
+${attach === 'input' ? '<label aria-label="Attach files" style="margin:0 12px 8px;cursor:pointer">📎<input id=file type=file multiple hidden></label>' : ''}
+${attach === 'single' ? '<label aria-label="Attach file" style="margin:0 12px 8px;cursor:pointer">📎<input id=file type=file hidden></label>' : ''}
+${attach === 'dynamic' ? '<button id=attachBtn aria-label="Attach files" style="margin:0 12px 8px">📎</button>' : ''}
 <script>
 const PLAIN = ${!!plain};
+let pending = [];
+function addPending(list) {
+  for (const f of list) pending.push(f);
+  chips.innerHTML = pending.map((f) => '<span style="border:1px solid #555;padding:2px 6px;border-radius:6px">' + f.name + '</span>').join('');
+}
+const fileInput = document.getElementById('file');
+if (fileInput) fileInput.addEventListener('change', () => { addPending(fileInput.files); fileInput.value = ''; });
+const attachBtn = document.getElementById('attachBtn');
+if (attachBtn) attachBtn.addEventListener('click', () => {
+  const i = document.createElement('input'); i.type = 'file'; i.multiple = true;
+  i.addEventListener('change', () => addPending(i.files)); i.click();
+});
+if (${JSON.stringify(attach)} === 'drop') {
+  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('drop', (e) => { e.preventDefault(); addPending(e.dataTransfer.files); });
+}
 const box = document.getElementById('box'), log = document.getElementById('log'), stop = document.getElementById('stop');
 const get = () => box.tagName === 'TEXTAREA' ? box.value : box.innerText;
 const clear = () => { if (box.tagName === 'TEXTAREA') box.value = ''; else box.innerHTML = ''; };
@@ -37,9 +59,13 @@ async function stream(text) {
 box.addEventListener('keydown', async (e) => {
   if (e.key !== 'Enter' || e.shiftKey) return;
   e.preventDefault();
-  const t = get(); if (!t.trim() || !typed) return;
-  clear(); bubble('user', t);
-  const r = await (await fetch('/send', { method: 'POST', body: t })).json();
+  const t = get();
+  if (!t.trim() && !pending.length) return;
+  if (t.trim() && !typed) return;
+  const files = await Promise.all(pending.map(async (f) => ({ name: f.name, size: f.size, head: (await f.text()).slice(0, 40) })));
+  pending = []; chips.innerHTML = '';
+  clear(); bubble('user', t + (files.length ? ' [' + files.map((f) => f.name).join(', ') + ']' : ''));
+  const r = await (await fetch('/send', { method: 'POST', body: JSON.stringify({ text: t, files }) })).json();
   await stream(r.reply);
 });
 refresh();
@@ -87,8 +113,14 @@ function createFakeMuse(port) {
       let body = '';
       req.on('data', (d) => (body += d));
       req.on('end', () => {
-        const reply = `Answer #${chat.filter((m) => m.role === 'user').length + 1} to "${body}"`;
-        chat.push({ role: 'user', text: body }, { role: 'assistant', text: reply });
+        let msg;
+        try {
+          msg = JSON.parse(body);
+        } catch {
+          msg = { text: body, files: [] };
+        }
+        const reply = `Answer #${chat.filter((m) => m.role === 'user').length + 1} to "${msg.text}"${msg.files.length ? ` with ${msg.files.length} file(s)` : ''}`;
+        chat.push({ role: 'user', text: msg.text, files: msg.files }, { role: 'assistant', text: reply });
         res.end(JSON.stringify({ reply }));
       });
       return;
@@ -97,7 +129,8 @@ function createFakeMuse(port) {
     if (path === '/frame') return res.end(FRAME);
     if (path === '/popup') return res.end(POPUP);
     if (path === '/voice') return res.end(VOICE.replace('PORT', port));
-    res.end(CHAT({ rich: path.startsWith('/ce'), plain: path.startsWith('/plain') }));
+    const attach = { '/single': 'single', '/dynamic': 'dynamic', '/drop': 'drop' }[path] ?? 'input';
+    res.end(CHAT({ rich: path.startsWith('/ce'), plain: path.startsWith('/plain'), attach }));
   });
   return new Promise((resolve) =>
     server.listen(port, () =>
@@ -105,6 +138,8 @@ function createFakeMuse(port) {
         url: `http://localhost:${port}/`,
         // Messages each profile actually sent, by session
         inboxes: () => Object.values(chats).map((c) => c.filter((m) => m.role === 'user').map((m) => m.text)).filter((m) => m.length),
+        // Every message each profile sent, with the files that came with it
+        messages: () => Object.values(chats).map((c) => c.filter((m) => m.role === 'user')).filter((m) => m.length),
         close: () => server.close(),
       }),
     ),
