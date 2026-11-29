@@ -33,7 +33,7 @@ test('files dropped, pasted or attached reach every account, whatever upload sty
     await app.evaluate(({ dialog }, d) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [`${d}/brief.txt`, `${d}/numbers.csv`] });
     }, dir);
-    await win.click('button:has-text("📎 Attach")');
+    await win.click('button:text-is("Attach")');
     await waitFor(async () => (await win.locator('[data-testid="attachments"] li').count()) === 2, { message: 'picked files' });
 
     // 2) Paste a "screenshot" (no file on disk: the app saves it to its outbox)
@@ -87,7 +87,7 @@ test('files dropped, pasted or attached reach every account, whatever upload sty
     await app.evaluate(({ dialog }, d) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [`${d}/brief.txt`] });
     }, dir);
-    await win.click('button:has-text("📎 Attach")');
+    await win.click('button:text-is("Attach")');
     await win.click('button:has-text("Send to 1")');
     await waitFor(async () => /Milk\s*unconfirmed/.test(await win.locator('[data-testid="targets"]').innerText()), { timeout: 60000, message: 'files-only send' });
     const milkMsgs = muse.messages().find((m) => m.length === 2);

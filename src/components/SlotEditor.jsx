@@ -12,6 +12,7 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
     isBackup: slot?.isBackup ?? false,
     notes: slot?.notes ?? '',
     role: slot?.role ?? '',
+    identity: slot?.identity ?? 'auto',
     selectors: { ...(slot?.selectors ?? {}) },
     teamIds: teams.filter((t) => slot && t.slotIds.includes(slot.id)).map((t) => t.id),
     vpnEnabled: slot?.vpnEnabled ?? false,
@@ -154,6 +155,16 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
             </p>
           )}
         </div>
+        <Field
+          label="Sign-in browser"
+          hint="Google (and Gemini / YouTube sign-in) refuse browsers they think are embedded. “Auto” looks like Firefox only on Google’s sign-in pages, which gets past that, and stays normal everywhere else."
+        >
+          <select className={inputCls} value={form.identity} onChange={set('identity')} aria-label="Sign-in browser">
+            <option value="auto">Auto — normal, but Firefox on Google sign-in (recommended)</option>
+            <option value="firefox">Always look like Firefox</option>
+            <option value="chrome">Always normal (Chrome)</option>
+          </select>
+        </Field>
         <Field label="Role" hint="A standing briefing for this agent, e.g. “You are the editor: tighten, never add facts.” Sent at the start of each new chat (Settings), or with Send role; also {{role}}.">
           <textarea className={`${inputCls} resize-y`} rows={2} value={form.role} onChange={set('role')} aria-label="Role" />
         </Field>

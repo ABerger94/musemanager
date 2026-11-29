@@ -155,6 +155,8 @@ const MIGRATIONS = [
   ALTER TABLE companion_devices ADD COLUMN push_sub TEXT;
   ALTER TABLE companion_devices ADD COLUMN push_prefs TEXT NOT NULL DEFAULT '{}';
   `,
+  // v9: browser identity per account ('auto' | 'firefox' | 'chrome'), for Google sign-in
+  `ALTER TABLE slots ADD COLUMN identity TEXT NOT NULL DEFAULT 'auto';`,
 ];
 
 const DEFAULT_SLOTS = [
@@ -177,6 +179,7 @@ const EDITABLE = {
   is_backup: (v) => (v ? 1 : 0),
   muse_url: (v) => normalizeUrl(v, true),
   role: (v) => String(v ?? '').slice(0, 4000),
+  identity: (v) => (['auto', 'firefox', 'chrome'].includes(v) ? v : 'auto'),
   // { reply, busy, composer, send, fileInput }: blank = use Settings / the built-in site defaults
   selectors: (v) => {
     const out = {};
@@ -240,6 +243,7 @@ function rowToSlot(r) {
     vpnProxy: r.vpn_proxy,
     vpnHasPassword: !!r.vpn_secret,
     role: r.role ?? '',
+    identity: r.identity ?? 'auto',
     selectors: (() => {
       try {
         return JSON.parse(r.selectors || '{}');
@@ -252,7 +256,7 @@ function rowToSlot(r) {
 }
 
 // renderer uses camelCase; map to columns
-const CAMEL_TO_COL = { name: 'name', login: 'login', notes: 'notes', color: 'color', isBackup: 'is_backup', museUrl: 'muse_url', role: 'role', selectors: 'selectors' };
+const CAMEL_TO_COL = { name: 'name', login: 'login', notes: 'notes', color: 'color', isBackup: 'is_backup', museUrl: 'muse_url', role: 'role', selectors: 'selectors', identity: 'identity' };
 
 function openDb(file, { now = () => Date.now(), seed = true } = {}) {
   const db = new DatabaseSync(file);
@@ -807,6 +811,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
           vpnProxy: s.vpnProxy,
           role: s.role,
           selectors: s.selectors,
+          identity: s.identity,
         })),
         teams: api.listTeams(),
         templates: api.listTemplates(),
@@ -848,7 +853,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
                vpn_enabled = excluded.vpn_enabled, vpn_proxy = excluded.vpn_proxy,
                vpn_secret = CASE WHEN excluded.vpn_proxy = slots.vpn_proxy THEN slots.vpn_secret ELSE '' END`,
           ).run(s.id, ...vals, i, s.vpnEnabled && proxy ? 1 : 0, proxy, now());
-          db.prepare('UPDATE slots SET role = ?, selectors = ? WHERE id = ?').run(EDITABLE.role(s.role), EDITABLE.selectors(s.selectors), s.id);
+          db.prepare('UPDATE slots SET role = ?, selectors = ?, identity = ? WHERE id = ?').run(EDITABLE.role(s.role), EDITABLE.selectors(s.selectors), EDITABLE.identity(s.identity), s.id);
         });
         const slotIds = new Set(data.slots.map((s) => s.id));
         (data.teams ?? []).forEach((t, i) => {

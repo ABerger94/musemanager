@@ -255,3 +255,14 @@ test('phone push subscriptions: stored per device, dropped on revoke', () => {
   db.setDevicePush('d1', { endpoint: 'x' }, {});
   assert.equal(db.pushDevices().length, 0, 'and cannot subscribe again');
 });
+
+test('browser identity per account', () => {
+  const db = fresh();
+  const [g] = db.listSlots().map((s) => s.id);
+  assert.equal(db.getSlot(g).identity, 'auto');
+  assert.equal(db.updateSlot(g, { identity: 'firefox' }).identity, 'firefox');
+  assert.equal(db.updateSlot(g, { identity: 'nonsense' }).identity, 'auto');
+  const c = fresh();
+  c.importData(JSON.parse(JSON.stringify((() => { db.updateSlot(g, { identity: 'firefox' }); return db.exportData(); })())));
+  assert.equal(c.getSlot(g).identity, 'firefox');
+});

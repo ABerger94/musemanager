@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DOT, errMsg } from '../lib/ui.js';
 import { renderPrompt, usesVariables } from '../lib/template.js';
 import { btn } from './Modal.jsx';
+import Clip from './Clip.jsx';
 
 const isMac = navigator.platform.toLowerCase().includes('mac');
 
@@ -125,7 +126,9 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
       setLastText(text);
       setLastFiles(withFiles);
       setResults(Object.fromEntries(res.map((r) => [r.slotId, r])));
-      if (res.every((r) => r.status === 'sent')) {
+      // Sent: clear the box (attachments too). Only when it reached nobody is it kept, to try again.
+      // ("Send to backup" remembers what was sent either way.)
+      if (res.some((r) => r.status !== 'failed')) {
         setPrompt('');
         setFiles([]);
       }
@@ -248,7 +251,7 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
           )}
           <div className="flex flex-wrap items-center gap-1 text-xs">
             <button className={linkBtn} onClick={() => addFiles(null)} title="Attach files (or drop / paste them)">
-              📎 Attach
+              <Clip /> Attach
             </button>
             <select
               value=""
@@ -316,7 +319,10 @@ export default function BroadcastBar({ slots, teams = [], templates = [], visibl
           disabled={busy || (!prompt.trim() && !files.length) || !chosen.length}
         >
           {busy ? 'Sending…' : `Send to ${chosen.length}`}
-          {!busy && files.length > 0 && <span className="ml-1 opacity-80">· 📎{files.length}</span>}
+          {!busy && files.length > 0 && <span className="ml-1 inline-flex items-center gap-0.5 opacity-80">
+              · <Clip />
+              {files.length}
+            </span>}
         </button>
       </div>
 
