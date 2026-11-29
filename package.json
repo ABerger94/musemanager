@@ -86,7 +86,10 @@
         "dmg"
       ],
       "category": "public.app-category.productivity",
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Muse Manager lets each Muse account use your microphone for voice chats."
+      }
     },
     "dmg": {
       "artifactName": "Muse-Manager-${version}-${arch}.${ext}"

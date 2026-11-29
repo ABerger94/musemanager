@@ -3,7 +3,7 @@
 // so switching panes never reloads a chat, and broadcasts can reach it while hidden.
 const { WebContentsView } = require('electron');
 
-function createPanes({ db, profiles, getWindow }) {
+function createPanes({ db, profiles, getWindow, onChange = () => {} }) {
   const views = new Map(); // slotId -> WebContentsView
   const attached = new Set();
   let hidden = false;
@@ -20,6 +20,8 @@ function createPanes({ db, profiles, getWindow }) {
     view = new WebContentsView({ webPreferences: profiles.webPreferencesFor(slotId) });
     view.setBackgroundColor('#0b0b10');
     profiles.wireContents(view.webContents, slotId);
+    // Lets the dashboard show which panes are making sound.
+    view.webContents.on('audio-state-changed', () => onChange());
     view.webContents.on('destroyed', () => {
       views.delete(slotId);
       attached.delete(slotId);
@@ -124,9 +126,19 @@ function createPanes({ db, profiles, getWindow }) {
     }
   }
 
+  function setMuted(slotId, muted) {
+    contents(slotId)?.setAudioMuted(!!muted);
+    onChange();
+  }
+
+  function audioState(slotId) {
+    const wc = contents(slotId);
+    return wc ? { audible: wc.isCurrentlyAudible(), muted: wc.isAudioMuted() } : { audible: false, muted: false };
+  }
+
   const liveIds = () => [...views.keys()];
 
-  return { ensure, withInput, setLayout, setHidden, contents, reload, back, home, destroy, liveIds };
+  return { ensure, withInput, setMuted, audioState, setLayout, setHidden, contents, reload, back, home, destroy, liveIds };
 }
 
 module.exports = { createPanes };

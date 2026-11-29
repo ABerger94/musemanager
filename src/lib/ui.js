@@ -39,6 +39,7 @@ export const ACTIVITY_LABEL = {
   prompt_failed: 'Broadcast failed',
   vpn_on: 'VPN on',
   pane_crashed: 'Page crashed (reloaded)',
+  mic_allowed: 'Microphone allowed',
   vpn_off: 'VPN off',
 };
 

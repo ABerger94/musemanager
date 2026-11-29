@@ -56,7 +56,7 @@ function snapshot() {
   startOfDay.setHours(0, 0, 0, 0);
   const today = startOfDay.getTime();
   return {
-    slots: db.listSlots().map((s) => ({ ...s, profileOpen: open.has(s.id), paneLive: live.has(s.id) })),
+    slots: db.listSlots().map((s) => ({ ...s, profileOpen: open.has(s.id), paneLive: live.has(s.id), ...panes.audioState(s.id) })),
     teams: db.listTeams(),
     settings: db.getSettings(),
     stats: {
@@ -197,6 +197,7 @@ function registerIpc() {
   handle('panes:reload', (id) => panes.reload(id));
   handle('panes:back', (id) => panes.back(id));
   handle('panes:home', (id) => panes.home(id));
+  handle('panes:mute', (id, muted) => panes.setMuted(id, muted));
   handle('panes:unload', (id) => {
     panes.destroy(id);
     emitChanged();
@@ -253,7 +254,7 @@ app.whenReady().then(async () => {
     onSession: (id, ses) => network.apply(id, ses),
   });
   network = createNetwork({ db, sessionFor: (id) => profiles.sessionFor(id), slotForSession: (ses) => profiles.slotForSession(ses) });
-  panes = createPanes({ db, profiles, getWindow: () => mainWindow });
+  panes = createPanes({ db, profiles, getWindow: () => mainWindow, onChange: emitChanged });
   registerIpc();
 
   if (!DEV_URL) {

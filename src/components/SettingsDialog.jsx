@@ -6,6 +6,8 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   const [museUrl, setMuseUrl] = useState(settings.museUrl);
   const [composerSelector, setComposer] = useState(settings.composerSelector);
   const [sendSelector, setSend] = useState(settings.sendSelector);
+  const [micEnabled, setMic] = useState(settings.micEnabled);
+  const [popupMode, setPopupMode] = useState(settings.popupMode);
   const [error, setError] = useState('');
   const [info, setInfo] = useState(null);
   useEffect(() => {
@@ -16,7 +18,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   async function save(e) {
     e?.preventDefault();
     try {
-      await onSave({ museUrl, composerSelector, sendSelector });
+      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode });
       onClose();
     } catch (err) {
       setError(errMsg(err));
@@ -42,6 +44,23 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
         <Field label="Muse URL" hint="The page each account's profile opens to. Sign-in status is checked against this site.">
           <input className={inputCls} value={museUrl} onChange={(e) => setMuseUrl(e.target.value)} autoFocus placeholder="https://..." />
         </Field>
+        <div className="space-y-3 rounded-md border border-zinc-800 p-3">
+          <label className="flex items-start gap-2 text-sm text-zinc-200">
+            <input type="checkbox" checked={micEnabled} onChange={(e) => setMic(e.target.checked)} className="mt-0.5 accent-violet-500" />
+            <span>
+              Microphone for voice chat
+              <span className="block text-xs text-zinc-500">
+                Only Muse's own site can use it, and never the camera. Sound always plays; mute any pane with 🔊.
+              </span>
+            </span>
+          </label>
+          <Field label="Pop-up windows" hint="In the browser, pop-ups won't be signed in as that account, so \"Sign in with Google\" style pop-ups need the in-app option.">
+            <select className={inputCls} value={popupMode} onChange={(e) => setPopupMode(e.target.value)}>
+              <option value="app">Open in the app, signed in as that account (recommended)</option>
+              <option value="browser">Open in my default browser</option>
+            </select>
+          </Field>
+        </div>
         <details className="rounded-md border border-zinc-800 px-3 py-2">
           <summary className="cursor-pointer text-sm text-zinc-300">Broadcast (advanced)</summary>
           <div className="mt-3 space-y-3">
