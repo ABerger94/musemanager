@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { DOT } from '../lib/ui.js';
+import StatusChip from './StatusChip.jsx';
 
 const GRID = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-2 grid-rows-2' };
 
@@ -75,7 +76,7 @@ export default function PanesView({ panes, slots, onChange, api, active }) {
                   </option>
                 ))}
               </select>
-              {slot && !slot.signedIn && <span className="text-xs text-amber-300">not signed in</span>}
+              {slot && <StatusChip slot={slot} className="shrink-0" />}
               {slot?.audible && !slot.muted && (
                 <span className="flex items-center gap-1 text-xs text-emerald-300" title="Playing audio">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />

@@ -3,7 +3,7 @@
 // so switching panes never reloads a chat, and broadcasts can reach it while hidden.
 const { WebContentsView } = require('electron');
 
-function createPanes({ db, profiles, getWindow, onChange = () => {} }) {
+function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = () => {} }) {
   const views = new Map(); // slotId -> WebContentsView
   const attached = new Set();
   let hidden = false;
@@ -22,6 +22,7 @@ function createPanes({ db, profiles, getWindow, onChange = () => {} }) {
     profiles.wireContents(view.webContents, slotId);
     // Lets the dashboard show which panes are making sound.
     view.webContents.on('audio-state-changed', () => onChange());
+    view.webContents.on('focus', () => onFocus(slotId));
     view.webContents.on('destroyed', () => {
       views.delete(slotId);
       attached.delete(slotId);

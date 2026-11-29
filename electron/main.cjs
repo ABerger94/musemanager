@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, session, shell, screen, Notification } = require('electron');
 const path = require('node:path');
 const { openDb } = require('./db.cjs');
 const { createProfiles } = require('./profiles.cjs');
@@ -6,9 +6,12 @@ const { createPanes } = require('./panes.cjs');
 const { sendTo } = require('./broadcast.cjs');
 const { createNetwork } = require('./network.cjs');
 const { buildMenu } = require('./menu.cjs');
+const { createMonitor } = require('./monitor.cjs');
+const { renderPrompt } = require('./template.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
+if (process.platform === 'win32') app.setAppUserModelId('app.musemanager.desktop'); // needed for Windows notifications
 // Lets tests (or a second install) use a throwaway data folder.
 if (process.env.MUSEMANAGER_USER_DATA) app.setPath('userData', process.env.MUSEMANAGER_USER_DATA);
 
@@ -16,6 +19,7 @@ let db;
 let profiles;
 let panes;
 let network;
+let monitor;
 let broadcasting = false;
 let mainWindow;
 
@@ -28,6 +32,26 @@ if (!app.requestSingleInstanceLock()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
   });
+}
+
+// Desktop notification when an agent finishes, unless you're already looking at the app.
+function notifyReply(slotId, reply, broadcastId) {
+  if (!db.getSettings().notifyOnDone || !Notification.isSupported()) return;
+  if (mainWindow?.isFocused()) return;
+  const slot = db.getSlot(slotId);
+  const n = new Notification({
+    title: `${slot?.name ?? 'An agent'} replied`,
+    body: reply.replace(/\s+/g, ' ').slice(0, 140),
+    silent: false,
+  });
+  n.on('click', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send('menu', broadcastId ? `broadcast:${broadcastId}` : 'tab:panes');
+  });
+  n.show();
 }
 
 const sendMenu = (action) => {
@@ -55,8 +79,17 @@ function snapshot() {
   const startOfDay = new Date();
   startOfDay.setHours(0, 0, 0, 0);
   const today = startOfDay.getTime();
+  const lastPrompts = db.lastPrompts();
   return {
-    slots: db.listSlots().map((s) => ({ ...s, profileOpen: open.has(s.id), paneLive: live.has(s.id), ...panes.audioState(s.id) })),
+    slots: db.listSlots().map((s) => ({
+      ...s,
+      lastPrompt: lastPrompts[s.id] ?? '',
+      profileOpen: open.has(s.id),
+      paneLive: live.has(s.id),
+      ...panes.audioState(s.id),
+      status: monitor.statusOf(s.id),
+    })),
+    templates: db.listTemplates(),
     teams: db.listTeams(),
     settings: db.getSettings(),
     stats: {
@@ -200,9 +233,12 @@ function registerIpc() {
   handle('panes:mute', (id, muted) => panes.setMuted(id, muted));
   handle('panes:unload', (id) => {
     panes.destroy(id);
+    monitor.forget(id);
     emitChanged();
   });
 
+  // Sends one prompt (a template: {{name}} etc. are filled in per account) to each chosen account,
+  // records it in the broadcast history, and lets the monitor collect each reply.
   handle('broadcast:send', async ({ prompt, slotIds } = {}) => {
     const text = String(prompt ?? '');
     if (!text.trim()) throw new Error('Prompt is empty');
@@ -212,21 +248,33 @@ function registerIpc() {
     if (broadcasting) throw new Error('A broadcast is already running');
     broadcasting = true;
     const { composerSelector, sendSelector } = db.getSettings();
+    const teams = db.listTeams();
+    const broadcastId = db.createBroadcast(text);
     const results = [];
     try {
+      for (const id of ids) db.setTarget(broadcastId, id, { sentPrompt: '', status: 'pending' });
+      emitChanged();
       // One at a time: typing needs keyboard focus, which only one page can have.
       for (const id of ids) {
+        const slot = db.getSlot(id);
+        const sentPrompt = renderPrompt(text, slot, teams.filter((t) => t.slotIds.includes(id)).map((t) => t.name));
         let r;
         try {
-          r = await panes.withInput(id, (wc) => sendTo(wc, text, { composerSelector, sendSelector }));
+          r = await panes.withInput(id, async (wc) => {
+            await monitor.beginTurn(id, { broadcastId, prompt: sentPrompt });
+            return sendTo(wc, sentPrompt, { composerSelector, sendSelector });
+          });
         } catch (e) {
           r = { status: 'failed', error: e.message };
         }
+        db.setTarget(broadcastId, id, { sentPrompt, status: r.status, error: r.error || '' });
         if (r.status !== 'failed') {
-          db.logActivity(id, 'prompt_sent', text.slice(0, 200));
+          db.logActivity(id, 'prompt_sent', sentPrompt.slice(0, 200));
           profiles.touch(id);
+          monitor.markSent(id);
         } else {
           db.logActivity(id, 'prompt_failed', r.error);
+          monitor.markFailed(id, r.error);
         }
         results.push({ slotId: id, ...r });
         emitChanged();
@@ -235,7 +283,26 @@ function registerIpc() {
       broadcasting = false;
       mainWindow?.webContents.focus();
     }
-    return results;
+    return { broadcastId, results };
+  });
+
+  handle('broadcasts:list', (opts) => db.listBroadcasts(opts));
+  handle('broadcasts:get', (id) => db.getBroadcast(id));
+  handle('broadcasts:delete', (id) => {
+    db.deleteBroadcast(id);
+    emitChanged();
+  });
+  // Opening a comparison counts as having seen those replies.
+  handle('status:seen', (ids) => (Array.isArray(ids) ? ids : [ids]).forEach((id) => monitor.seen(id)));
+
+  handle('templates:save', (t) => {
+    const saved = db.saveTemplate(t ?? {});
+    emitChanged();
+    return saved;
+  });
+  handle('templates:delete', (id) => {
+    db.deleteTemplate(id);
+    emitChanged();
   });
 
   handle('activity:list', (opts) => db.listActivity(opts));
@@ -254,7 +321,8 @@ app.whenReady().then(async () => {
     onSession: (id, ses) => network.apply(id, ses),
   });
   network = createNetwork({ db, sessionFor: (id) => profiles.sessionFor(id), slotForSession: (ses) => profiles.slotForSession(ses) });
-  panes = createPanes({ db, profiles, getWindow: () => mainWindow, onChange: emitChanged });
+  panes = createPanes({ db, profiles, getWindow: () => mainWindow, onChange: emitChanged, onFocus: (id) => monitor.seen(id) });
+  monitor = createMonitor({ db, panes, onChange: emitChanged, onReplyReady: notifyReply });
   registerIpc();
 
   if (!DEV_URL) {

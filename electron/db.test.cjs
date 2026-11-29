@@ -106,3 +106,27 @@ test('old activity is pruned', () => {
   assert.equal(db.pruneActivity(Number.MAX_SAFE_INTEGER), before);
   assert.equal(db.listActivity().length, 0);
 });
+
+test('broadcast history with replies, search, and templates', () => {
+  const db = fresh();
+  const [milk, boo] = db.listSlots().map((s) => s.id);
+  const b = db.createBroadcast('Write a {{name}} haiku');
+  db.setTarget(b, milk, { sentPrompt: 'Write a Milk haiku', status: 'sent' });
+  db.setTarget(b, boo, { sentPrompt: 'Write a Boo haiku', status: 'failed', error: 'signed out' });
+  db.setTargetReply(b, milk, 'Cold milk in moonlight', 'replied');
+  const got = db.getBroadcast(b);
+  assert.equal(got.targets.length, 2);
+  assert.equal(got.targets[0].reply, 'Cold milk in moonlight');
+  assert.equal(got.targets[0].status, 'replied');
+  assert.equal(got.targets[1].error, 'signed out');
+  db.createBroadcast('Unrelated');
+  assert.deepEqual(db.listBroadcasts({ search: 'moonlight' }).map((x) => x.id), [b]);
+  assert.equal(db.listBroadcasts().length, 2);
+  db.deleteSlot(boo);
+  assert.equal(db.getBroadcast(b).targets.length, 1);
+
+  const t = db.saveTemplate({ name: 'Haiku', body: 'Write a {{name}} haiku' });
+  db.saveTemplate({ id: t.id, name: 'Haiku v2', body: 'x' });
+  assert.deepEqual(db.listTemplates().map((x) => x.name), ['Haiku v2']);
+  assert.throws(() => db.saveTemplate({ name: 'Empty', body: ' ' }), /empty/);
+});

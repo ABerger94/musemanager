@@ -36,11 +36,12 @@ async function waitFor(fn, { timeout = 20000, interval = 200, message = 'conditi
   }
 }
 
-// The webContents showing a given URL, evaluated inside the main process.
+// Runs JS in the page showing exactly this URL (or, failing that, the first starting with it).
 const pageEval = (app, urlPrefix, js) =>
   app.evaluate(
     async ({ webContents }, [prefix, code]) => {
-      const wc = webContents.getAllWebContents().find((w) => w.getURL().startsWith(prefix));
+      const all = webContents.getAllWebContents();
+      const wc = all.find((w) => w.getURL() === prefix) ?? all.find((w) => w.getURL().startsWith(prefix));
       return wc ? wc.executeJavaScript(code) : undefined;
     },
     [urlPrefix, js],

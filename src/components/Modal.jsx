@@ -16,7 +16,7 @@ export default function Modal({ title, onClose, children, footer }) {
         aria-label={title}
       >
         <div className="border-b border-zinc-800 px-5 py-3 font-semibold">{title}</div>
-        <div className="space-y-4 px-5 py-4">{children}</div>
+        <div className="max-h-[70vh] space-y-4 overflow-y-auto px-5 py-4">{children}</div>
         {footer && <div className="flex items-center gap-2 border-t border-zinc-800 px-5 py-3">{footer}</div>}
       </div>
     </div>

@@ -50,6 +50,16 @@ contextBridge.exposeInMainWorld('muse', {
     mute: (id, muted) => invoke('panes:mute', id, muted),
   },
   broadcast: (prompt, slotIds) => invoke('broadcast:send', { prompt, slotIds }),
+  broadcasts: {
+    list: (opts) => invoke('broadcasts:list', opts),
+    get: (id) => invoke('broadcasts:get', id),
+    remove: (id) => invoke('broadcasts:delete', id),
+  },
+  seen: (ids) => invoke('status:seen', ids),
+  templates: {
+    save: (t) => invoke('templates:save', t),
+    remove: (id) => invoke('templates:delete', id),
+  },
   settings: {
     update: (patch) => invoke('settings:update', patch),
   },

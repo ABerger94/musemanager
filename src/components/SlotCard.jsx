@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CHIP, DOT, RING, proxyHost, timeAgo } from '../lib/ui.js';
 import { btn } from './Modal.jsx';
+import StatusChip from './StatusChip.jsx';
 
 export default function SlotCard({ slot, teams = [], now, canOpen, onOpen, onPopOut, onStop, onEdit, onClear, onNotes, dragProps }) {
   const [notes, setNotes] = useState(slot.notes);
@@ -34,11 +35,7 @@ export default function SlotCard({ slot, teams = [], now, canOpen, onOpen, onPop
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-        {slot.signedIn ? (
-          <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-medium text-emerald-300">● Signed in</span>
-        ) : (
-          <span className="rounded-full bg-zinc-800 px-2 py-0.5 font-medium text-zinc-400">○ Not signed in</span>
-        )}
+        <StatusChip slot={slot} />
         {slot.profileOpen && <span className="rounded-full bg-violet-500/15 px-2 py-0.5 font-medium text-violet-300">Window open</span>}
         {slot.paneLive && (
           <span className="flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 font-medium text-sky-300">
@@ -69,10 +66,16 @@ export default function SlotCard({ slot, teams = [], now, canOpen, onOpen, onPop
         value={notes}
         onChange={(e) => setNotes(e.target.value)}
         onBlur={() => notes !== slot.notes && onNotes(notes)}
-        placeholder="What is this agent working on?"
+        placeholder={slot.lastPrompt ? `Last prompt: ${slot.lastPrompt}` : 'What is this agent working on?'}
         rows={2}
         className="mt-3 w-full resize-none rounded-md border border-transparent bg-zinc-950/50 px-2 py-1.5 text-sm text-zinc-200 placeholder:text-zinc-600 hover:border-zinc-800 focus:border-violet-500 focus:outline-none"
       />
+
+      {slot.status?.state === 'ready' && slot.status.lastReply && (
+        <p className="mt-2 line-clamp-2 text-xs text-violet-200/80" title={slot.status.lastReply}>
+          ↳ {slot.status.lastReply}
+        </p>
+      )}
 
       <div className="mt-3 flex items-center gap-1">
         <button

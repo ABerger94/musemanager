@@ -51,6 +51,30 @@ const MIGRATIONS = [
   `,
   // v2: proxy password, encrypted by the OS keychain (never stored in plain text)
   `ALTER TABLE slots ADD COLUMN vpn_secret TEXT NOT NULL DEFAULT '';`,
+  // v3: broadcast history with captured replies, and prompt templates
+  `
+  CREATE TABLE broadcasts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    prompt     TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE broadcast_targets (
+    broadcast_id INTEGER NOT NULL REFERENCES broadcasts(id) ON DELETE CASCADE,
+    slot_id      TEXT NOT NULL REFERENCES slots(id) ON DELETE CASCADE,
+    sent_prompt  TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL DEFAULT 'pending',
+    error        TEXT NOT NULL DEFAULT '',
+    reply        TEXT,
+    reply_at     INTEGER,
+    PRIMARY KEY (broadcast_id, slot_id)
+  );
+  CREATE TABLE templates (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 const DEFAULT_SLOTS = [
@@ -171,11 +195,15 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         panes: api.getSetting('panes', { count: 2, slotIds: [] }),
         micEnabled: api.getSetting('micEnabled', true),
         popupMode: api.getSetting('popupMode', 'app'), // 'app' | 'browser'
+        replySelector: api.getSetting('replySelector', ''),
+        busySelector: api.getSetting('busySelector', ''),
+        notifyOnDone: api.getSetting('notifyOnDone', true),
       };
     },
     updateSettings(patch = {}) {
       if ('museUrl' in patch) api.setSetting('museUrl', normalizeUrl(patch.museUrl, true));
-      for (const k of ['composerSelector', 'sendSelector']) {
+      if ('notifyOnDone' in patch) api.setSetting('notifyOnDone', !!patch.notifyOnDone);
+      for (const k of ['composerSelector', 'sendSelector', 'replySelector', 'busySelector']) {
         if (k in patch) api.setSetting(k, String(patch[k] ?? '').trim().slice(0, 500));
       }
       if ('micEnabled' in patch) api.setSetting('micEnabled', !!patch.micEnabled);
@@ -337,6 +365,81 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       db.prepare('UPDATE slots SET last_active_at = ? WHERE id = ?').run(now(), id);
     },
 
+    // ---- broadcast history
+    createBroadcast(prompt) {
+      return Number(db.prepare('INSERT INTO broadcasts (prompt, created_at) VALUES (?, ?)').run(String(prompt), now()).lastInsertRowid);
+    },
+    setTarget(broadcastId, slotId, { sentPrompt, status, error = '' }) {
+      db.prepare(
+        `INSERT INTO broadcast_targets (broadcast_id, slot_id, sent_prompt, status, error) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(broadcast_id, slot_id) DO UPDATE SET
+           sent_prompt = COALESCE(excluded.sent_prompt, sent_prompt), status = excluded.status, error = excluded.error`,
+      ).run(broadcastId, slotId, sentPrompt ?? '', status, error);
+    },
+    setTargetReply(broadcastId, slotId, reply, status) {
+      db.prepare('UPDATE broadcast_targets SET reply = ?, reply_at = ?, status = COALESCE(?, status) WHERE broadcast_id = ? AND slot_id = ?').run(
+        reply,
+        now(),
+        status ?? null,
+        broadcastId,
+        slotId,
+      );
+    },
+    listBroadcasts({ limit = 50, search = '' } = {}) {
+      const lim = Math.max(1, Math.min(500, Number(limit) || 50));
+      const q = String(search || '').trim();
+      const rows = q
+        ? db
+            .prepare(
+              `SELECT DISTINCT b.* FROM broadcasts b LEFT JOIN broadcast_targets t ON t.broadcast_id = b.id
+               WHERE b.prompt LIKE ? OR t.reply LIKE ? ORDER BY b.created_at DESC, b.id DESC LIMIT ?`,
+            )
+            .all(`%${q}%`, `%${q}%`, lim)
+        : db.prepare('SELECT * FROM broadcasts ORDER BY created_at DESC, id DESC LIMIT ?').all(lim);
+      return rows.map((b) => api.getBroadcast(b.id));
+    },
+    getBroadcast(id) {
+      const b = db.prepare('SELECT * FROM broadcasts WHERE id = ?').get(id);
+      if (!b) return null;
+      const targets = db.prepare('SELECT * FROM broadcast_targets WHERE broadcast_id = ? ORDER BY rowid').all(id);
+      return {
+        id: b.id,
+        prompt: b.prompt,
+        createdAt: b.created_at,
+        targets: targets.map((t) => ({
+          slotId: t.slot_id,
+          sentPrompt: t.sent_prompt,
+          status: t.status,
+          error: t.error,
+          reply: t.reply,
+          replyAt: t.reply_at,
+        })),
+      };
+    },
+    deleteBroadcast(id) {
+      db.prepare('DELETE FROM broadcasts WHERE id = ?').run(id);
+    },
+
+    // ---- templates
+    listTemplates() {
+      return db.prepare('SELECT * FROM templates ORDER BY name COLLATE NOCASE').all().map((t) => ({ id: t.id, name: t.name, body: t.body }));
+    },
+    saveTemplate({ id, name, body }) {
+      const n = EDITABLE.name(name);
+      const b = String(body ?? '').slice(0, 50_000);
+      if (!b.trim()) throw new Error('Template is empty');
+      if (id && db.prepare('SELECT 1 FROM templates WHERE id = ?').get(id)) {
+        db.prepare('UPDATE templates SET name = ?, body = ? WHERE id = ?').run(n, b, id);
+      } else {
+        id = crypto.randomUUID();
+        db.prepare('INSERT INTO templates (id, name, body, created_at) VALUES (?, ?, ?, ?)').run(id, n, b, now());
+      }
+      return api.listTemplates().find((t) => t.id === id);
+    },
+    deleteTemplate(id) {
+      db.prepare('DELETE FROM templates WHERE id = ?').run(id);
+    },
+
     // ---- activity
     logActivity(slotId, kind, detail = '') {
       db.prepare('INSERT INTO activity (slot_id, kind, detail, at) VALUES (?, ?, ?, ?)').run(slotId, kind, String(detail), now());
@@ -358,6 +461,18 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         counts[Math.min(days - 1, Math.floor((r.at - from) / DAY))]++;
       }
       return counts;
+    },
+    // The most recent prompt sent to each account: { [slotId]: text }
+    lastPrompts() {
+      const out = {};
+      for (const r of db
+        .prepare(
+          `SELECT a.slot_id, a.detail FROM activity a
+           JOIN (SELECT slot_id, MAX(id) id FROM activity WHERE kind = 'prompt_sent' GROUP BY slot_id) l ON l.id = a.id`,
+        )
+        .all())
+        out[r.slot_id] = r.detail;
+      return out;
     },
     pruneActivity(before) {
       return db.prepare('DELETE FROM activity WHERE at < ?').run(before).changes;

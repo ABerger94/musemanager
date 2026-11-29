@@ -40,6 +40,9 @@ export const ACTIVITY_LABEL = {
   vpn_on: 'VPN on',
   pane_crashed: 'Page crashed (reloaded)',
   mic_allowed: 'Microphone allowed',
+  reply_received: 'Replied',
+  pane_slept: 'Pane put to sleep',
+  signed_out_alert: 'Signed out unexpectedly',
   vpn_off: 'VPN off',
 };
 
@@ -58,3 +61,15 @@ export const proxyHost = (url) => {
     return url;
   }
 };
+
+// What each agent is doing right now (from the main-process monitor).
+export const STATUS = {
+  working: { label: 'Working', cls: 'bg-sky-500/15 text-sky-300', dot: 'bg-sky-400 animate-pulse' },
+  ready: { label: 'Waiting for you', cls: 'bg-violet-500/20 text-violet-200', dot: 'bg-violet-400' },
+  idle: { label: 'Signed in', cls: 'bg-emerald-500/15 text-emerald-300', dot: 'bg-emerald-400' },
+  signed_out: { label: 'Not signed in', cls: 'bg-zinc-800 text-zinc-400', dot: 'bg-zinc-500' },
+  error: { label: 'Send failed', cls: 'bg-rose-500/15 text-rose-300', dot: 'bg-rose-400' },
+  asleep: { label: 'Asleep', cls: 'bg-zinc-800 text-zinc-400', dot: 'bg-zinc-600' },
+};
+
+export const statusOf = (slot) => STATUS[slot?.status?.state] ?? STATUS.idle;

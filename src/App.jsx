@@ -7,6 +7,7 @@ import PanesView from './components/PanesView.jsx';
 import BroadcastBar from './components/BroadcastBar.jsx';
 import TeamsDialog from './components/TeamsDialog.jsx';
 import StatsStrip from './components/StatsStrip.jsx';
+import RepliesView from './components/RepliesView.jsx';
 import { btn } from './components/Modal.jsx';
 import { DOT, errMsg } from './lib/ui.js';
 
@@ -24,6 +25,9 @@ export default function App() {
   const [showTeams, setShowTeams] = useState(false);
   const [teamFilter, setTeamFilter] = useState(null);
   const [activityFilter, setActivityFilter] = useState(null);
+  const [selectedBroadcast, setSelectedBroadcast] = useState(null);
+  const [draft, setDraft] = useState(null); // { text } handed to the broadcast box
+  const [version, setVersion] = useState(0); // bumps on every change so lists refetch
   const [toast, setToast] = useState('');
   const [now, setNow] = useState(Date.now());
   const [dragId, setDragId] = useState(null);
@@ -32,6 +36,7 @@ export default function App() {
     const [s, a] = await Promise.all([api.getState(), api.activity.list({ limit: 100, slotId: activityFilter })]);
     setState(s);
     setActivity(a);
+    setVersion((v) => v + 1);
   }, [activityFilter]);
 
   useEffect(() => {
@@ -59,6 +64,11 @@ export default function App() {
         else if (action === 'tab:dashboard') setTab('dashboard');
         else if (action === 'tab:panes') setTab('panes');
         else if (action === 'refresh') api.profile.refresh();
+        else if (action === 'tab:replies') setTab('replies');
+        else if (action.startsWith('broadcast:')) {
+          setSelectedBroadcast(Number(action.slice(10)));
+          setTab('replies');
+        }
         else if (action === 'broadcast') {
           setTab('panes');
           setTimeout(() => document.getElementById('broadcast-input')?.focus(), 50);
@@ -166,6 +176,12 @@ export default function App() {
           <button className={tabCls(tab === 'panes')} onClick={() => setTab('panes')}>
             Panes
           </button>
+          <button className={tabCls(tab === 'replies')} onClick={() => setTab('replies')}>
+            Replies
+            {slots.some((s) => s.status?.state === 'ready') && (
+              <span className="ml-1.5 inline-block h-2 w-2 rounded-full bg-violet-400" title="New replies waiting" />
+            )}
+          </button>
         </nav>
         <div className="flex gap-2 text-xs">
           <span className="rounded-full bg-zinc-800 px-2.5 py-1 text-zinc-300">
@@ -205,10 +221,38 @@ export default function App() {
         </div>
       </header>
 
-      {tab === 'panes' ? (
+      {tab === 'replies' ? (
+        <main className="flex min-h-0 flex-1 flex-col">
+          <RepliesView
+            api={api}
+            slots={slots}
+            version={version}
+            now={now}
+            selectedId={selectedBroadcast}
+            onSelect={setSelectedBroadcast}
+            onUsePrompt={(text) => {
+              setDraft({ text });
+              setTab('panes');
+            }}
+            onOpenPane={openInPane}
+            onResend={async (text, ids) => {
+              const { broadcastId } = await api.broadcast(text, ids);
+              setSelectedBroadcast(broadcastId);
+            }}
+          />
+        </main>
+      ) : tab === 'panes' ? (
         <main className="flex min-h-0 flex-1 flex-col gap-2 p-2">
           <PanesView panes={panes} slots={slots} onChange={savePanes} api={api} active={tab === 'panes'} />
-          <BroadcastBar slots={slots} teams={teams} visibleIds={visibleIds} api={api} />
+          <BroadcastBar
+            slots={slots}
+            teams={teams}
+            templates={state.templates}
+            draft={draft}
+            onCompare={(id) => {
+              setSelectedBroadcast(id);
+              setTab('replies');
+            }} visibleIds={visibleIds} api={api} />
         </main>
       ) : (
         <main className="flex-1 overflow-y-auto">
