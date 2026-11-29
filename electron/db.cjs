@@ -686,6 +686,13 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         .all()
         .map((p) => ({ id: p.id, slotId: p.slot_id, text: p.text, at: p.at }));
     },
+    // Decided proposals, newest first (the phone's brief history).
+    listProposalHistory(limit = 20) {
+      return db
+        .prepare("SELECT * FROM brief_proposals WHERE status != 'pending' ORDER BY id DESC LIMIT ?")
+        .all(Math.max(1, Math.min(100, Number(limit) || 20)))
+        .map((p) => ({ id: p.id, slotId: p.slot_id, text: p.text, at: p.at, status: p.status }));
+    },
     decideProposal(id, accept) {
       const p = db.prepare('SELECT * FROM brief_proposals WHERE id = ?').get(id);
       if (!p || p.status !== 'pending') return api.getSettings().brief;

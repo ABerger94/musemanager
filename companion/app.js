@@ -37,6 +37,12 @@ const S = {
   push: null, // { on, prefs, preview }
   pushMsg: '',
   brief: null,
+  flowDraft: null, // flow being edited in the editor sheet
+  flowError: '',
+  briefDraft: null, // brief text being edited (null = untouched)
+  briefInvite: null, // brief invite toggle being edited (null = untouched)
+  tplDraft: null, // template being edited in the templates sheet { id?, name, body }
+  search: '', // replies/history search filter
 };
 
 // Open a given tab / run from the address (used by notification taps): /#tab=flows&run=12
@@ -318,6 +324,155 @@ async function decide(id, action) {
   }
 }
 
+// ---------- companion build-out: flow editor, brief editor, triggers, templates ----------
+const STEP_TYPES = { ask: 'Ask', loop: 'Draft, critique, revise', split: 'Split the work', roundtable: 'Roundtable' };
+// Prompt fields the runner fills from its own defaults when a step leaves them out.
+const STEP_PROMPTS = {
+  ask: [['prompt', 'Message ({{input}}, {{previous}}, {{replies}}, {{brief}})']],
+  loop: [
+    ['draftPrompt', 'Draft prompt (default: {{input}})'],
+    ['critiquePrompt', 'Critique prompt (uses {{draft}})'],
+    ['revisePrompt', 'Revise prompt (uses {{critique}} and {{draft}})'],
+  ],
+  split: [
+    ['planPrompt', 'Plan prompt (uses {{input}} and {{count}})'],
+    ['helperPrompt', 'Helper prompt (uses {{part}})'],
+    ['combinePrompt', 'Combine prompt (uses {{parts}})'],
+  ],
+  roundtable: [
+    ['openPrompt', 'Opening prompt (uses {{input}})'],
+    ['turnPrompt', 'Turn prompt (uses {{discussion}})'],
+  ],
+};
+function newStep(type) {
+  return {
+    ask: { type, label: '', agents: [], prompt: '{{previous}}' },
+    loop: { type, label: '', writer: null, critic: null, maxRounds: 3, stopWord: 'APPROVED' },
+    split: { type, label: '', lead: null, helpers: [], maxParts: 8 },
+    roundtable: { type, label: '', agents: [], rounds: 2 },
+  }[type];
+}
+const agentSlots = () => (S.state?.slots || []).filter((x) => !x.isBackup);
+function agentChips(selected, onToggle) {
+  return h(
+    'div',
+    { class: 'wrapline' },
+    agentSlots().map((x) =>
+      h('button', { class: `chip${selected.includes(x.id) ? ' on' : ''}`, onclick: () => onToggle(x.id), 'aria-pressed': String(selected.includes(x.id)) }, avatarEl(x), x.name),
+    ),
+  );
+}
+function agentSelect(value, onChange, ariaLabel) {
+  return h(
+    'select',
+    { class: 'sel', 'aria-label': ariaLabel, onchange: (e) => onChange(e.target.value || null) },
+    h('option', { value: '', selected: !value }, 'Pick an agent…'),
+    agentSlots().map((x) => h('option', { value: x.id, selected: x.id === value }, x.name)),
+  );
+}
+function openFlowEditor(f) {
+  S.flowDraft = f
+    ? JSON.parse(JSON.stringify({ id: f.id, name: f.name, steps: f.steps, options: f.options || {} }))
+    : { name: '', steps: [newStep('ask')], options: { approval: 'auto', maxMessages: 20 } };
+  S.flowError = '';
+  S.sheet = { kind: 'flow' };
+  render();
+}
+function cleanStep(step) {
+  const out = { ...step };
+  for (const [key] of STEP_PROMPTS[step.type] || []) if (!String(out[key] ?? '').trim()) delete out[key];
+  if (!out.label) delete out.label;
+  return out;
+}
+async function saveFlowDraft() {
+  const d = S.flowDraft;
+  if (!d) return;
+  const body = { name: d.name, steps: d.steps.map(cleanStep), options: d.options };
+  try {
+    if (d.id) await api(`/api/flows/${d.id}`, { method: 'PUT', json: body });
+    else await api('/api/flows', { method: 'POST', json: body });
+    S.flowDraft = null;
+    S.sheet = null;
+    showToast('Flow saved');
+    await loadFlows();
+  } catch (e) {
+    S.flowError = e.message;
+    render();
+  }
+}
+async function deleteFlowDraft() {
+  const d = S.flowDraft;
+  if (!d?.id) return;
+  try {
+    await api(`/api/flows/${d.id}`, { method: 'DELETE' });
+    S.flowDraft = null;
+    S.sheet = null;
+    showToast('Flow deleted');
+    await loadFlows();
+  } catch (e) {
+    S.flowError = e.message;
+    render();
+  }
+}
+async function rerun(run) {
+  if (!run.flowId) return;
+  try {
+    const full = await api(`/api/runs/${run.id}`);
+    const r = await api(`/api/flows/${run.flowId}/run`, { method: 'POST', json: { input: full.input || '' } });
+    S.runId = r.runId;
+    showToast(`Started “${r.name}” again`);
+    await loadFlows();
+  } catch (e) {
+    if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
+  }
+}
+async function toggleTrigger(t) {
+  try {
+    await api(`/api/triggers/${t.id}/toggle`, { method: 'POST', json: { enabled: !t.enabled } });
+    await loadFlows();
+  } catch (e) {
+    if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
+  }
+}
+async function saveBrief() {
+  const B = S.brief;
+  if (!B) return;
+  try {
+    await api('/api/brief', { method: 'PUT', json: { text: S.briefDraft ?? B.brief, invite: S.briefInvite ?? B.invite } });
+    S.briefDraft = null;
+    S.briefInvite = null;
+    showToast('Brief saved');
+    await loadMore();
+  } catch (e) {
+    if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
+  }
+}
+async function saveTplDraft() {
+  const d = S.tplDraft;
+  if (!d) return;
+  try {
+    if (d.id) await api(`/api/templates/${d.id}`, { method: 'PUT', json: { name: d.name, body: d.body } });
+    else await api('/api/templates', { method: 'POST', json: { name: d.name, body: d.body } });
+    S.tplDraft = null;
+    showToast('Template saved');
+    await refreshAll();
+    render();
+  } catch (e) {
+    if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
+  }
+}
+async function deleteTemplate(id) {
+  try {
+    await api(`/api/templates/${id}`, { method: 'DELETE' });
+    if (S.tplDraft?.id === id) S.tplDraft = null;
+    showToast('Template deleted');
+    await refreshAll();
+    render();
+  } catch (e) {
+    if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
+  }
+}
+
 function copyText(t) {
   const done = () => showToast('Copied');
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(t).then(done, () => fallbackCopy(t));
@@ -504,6 +659,7 @@ function sendView() {
             st.templates.map((t) => h('option', { value: t.id }, t.name)),
           )
         : null,
+      h('button', { class: 'link', onclick: () => ((S.sheet = { kind: 'templates' }), render()) }, 'Manage'),
     ),
     h('textarea', { 'aria-label': 'Message', placeholder: 'One message for every selected account…', value: S.text, oninput: (e) => ((S.text = e.target.value), updateSendBtn()) }),
     S.files.length || S.uploading
@@ -557,6 +713,7 @@ function repliesView() {
     ),
   );
 
+  const q = S.search.trim().toLowerCase();
   if (S.repliesMode === 'history') {
     const b = S.history.find((x) => x.id === S.openBroadcast);
     if (b)
@@ -580,8 +737,9 @@ function repliesView() {
       'div',
       { class: 'wrap', 'data-testid': 'history' },
       seg,
+      h('input', { type: 'search', 'aria-label': 'Search replies', placeholder: 'Search replies and broadcasts…', value: S.search, oninput: (e) => ((S.search = e.target.value), render()), style: 'margin:10px 0' }),
       S.history.length ? null : h('p', { class: 'dim' }, 'Broadcasts you send show up here.'),
-      S.history.map((x) =>
+      S.history.filter((x) => !q || `${x.prompt || ''} ${x.targets.map((t) => `${t.name || ''} ${t.reply || ''}`).join(' ')}`.toLowerCase().includes(q)).map((x) =>
         h(
           'button',
           { class: 'card', style: 'width:100%;text-align:left', onclick: () => ((S.openBroadcast = x.id), render()) },
@@ -592,18 +750,19 @@ function repliesView() {
     );
   }
 
-  const list = [...S.replies].sort((a, b) => b.at - a.at);
+  const list = [...S.replies].sort((a, b) => b.at - a.at).filter((r) => !q || `${r.name} ${r.prompt || ''} ${r.reply || ''}`.toLowerCase().includes(q));
   const view = h(
     'div',
     { class: 'wrap', 'data-testid': 'replies' },
     seg,
-    list.length ? null : h('p', { class: 'dim' }, 'Replies captured on the laptop show up here.'),
+    h('input', { type: 'search', 'aria-label': 'Search replies', placeholder: 'Search replies and broadcasts…', value: S.search, oninput: (e) => ((S.search = e.target.value), render()), style: 'margin:10px 0' }),
+    list.length ? null : h('p', { class: 'dim' }, q ? 'Nothing matches that search.' : 'Replies captured on the laptop show up here.'),
     list.map((r) => {
       const open = S.expanded.has(r.slotId);
       return h(
         'div',
         { class: `card reply${r.at > S.seenReplyAt ? ' new' : ''}`, onclick: () => (open ? S.expanded.delete(r.slotId) : S.expanded.add(r.slotId), render()), 'data-slot': r.name },
-        h('div', { class: 'row' }, h('span', { class: `dot c-${color(r.slotId)}` }), h('b', { class: 'grow' }, r.name), h('span', { class: 'dim' }, ago(r.at))),
+        h('div', { class: 'row' }, avatarEl(slotById(r.slotId)), h('b', { class: 'grow' }, r.name), h('span', { class: 'dim' }, ago(r.at))),
         h('div', { class: 'dim', style: 'margin-top:4px' }, `↳ ${r.prompt.slice(0, 120)}`),
         h('div', { class: `text${open ? '' : ' clamp'}` }, r.reply),
         open ? replyActions(r.name, r.reply, r.broadcastId, r.slotId) : null,
@@ -670,9 +829,28 @@ function moreView() {
                 ),
               )
             : h('p', { class: 'dim', style: 'margin:0' }, 'No suggestions waiting.'),
-          B.brief ? h('details', {}, h('summary', { class: 'dim' }, 'Show the brief'), h('div', { class: 'text-pre' }, B.brief)) : null,
+          h('label', { class: 'fld' }, 'The brief (sent to agents as {{brief}})'),
+          h('textarea', { 'aria-label': 'Brief text', style: 'min-height:120px', value: S.briefDraft ?? B.brief, oninput: (e) => (S.briefDraft = e.target.value) }),
+          h('label', { class: 'row toggle', style: 'margin-top:8px' }, h('input', { type: 'checkbox', checked: (S.briefInvite ?? B.invite) !== false, onchange: (e) => ((S.briefInvite = e.target.checked), render()) }), 'Let agents suggest additions'),
+          h('button', { class: 'btn', style: 'margin-top:8px', onclick: saveBrief }, 'Save brief'),
+          B.history?.length ? h('h3', { style: 'margin:14px 0 6px' }, 'History') : null,
+          (B.history || []).map((hp) =>
+            h(
+              'div',
+              { class: 'proposal' },
+              h('div', {}, hp.text),
+              h('div', { class: 'row dim' }, h('span', { class: `pill ${hp.status === 'accepted' ? 'done' : 'stopped'}` }, hp.status === 'accepted' ? 'Added' : 'Dismissed'), h('span', { class: 'grow' }, `from ${hp.name} · ${ago(hp.at)}`)),
+            ),
+          ),
         )
       : h('div', { class: 'dim' }, 'Loading…'),
+    h('h2', {}, 'Templates'),
+    h(
+      'div',
+      { class: 'card' },
+      h('p', { class: 'dim', style: 'margin:0 0 8px' }, `${(S.state?.templates || []).length} saved. Use one from the Send tab, or manage them here.`),
+      h('button', { class: 'btn', onclick: () => ((S.sheet = { kind: 'templates' }), render()) }, 'Manage templates'),
+    ),
     h('h2', {}, 'This phone'),
     h(
       'div',
@@ -682,6 +860,127 @@ function moreView() {
       h('button', { class: 'btn ghost', style: 'margin-top:10px', onclick: () => confirm('Forget this phone? You’ll need to pair again.') && forget() }, 'Forget this phone'),
     ),
   );
+}
+
+function promptFields(step) {
+  return (STEP_PROMPTS[step.type] || []).flatMap(([key, label]) => [
+    h('label', { class: 'fld' }, label),
+    h('textarea', { 'aria-label': label, style: 'min-height:64px', value: step[key] ?? '', placeholder: 'Leave empty for the built-in default', oninput: (e) => (step[key] = e.target.value) }),
+  ]);
+}
+function stepEditor(step, i) {
+  const steps = S.flowDraft.steps;
+  const set = (patch) => (Object.assign(step, patch), render());
+  const toggleIn = (key) => (id) => set({ [key]: (step[key] || []).includes(id) ? step[key].filter((x) => x !== id) : [...(step[key] || []), id] });
+  const move = (dir) => {
+    const j = i + dir;
+    if (j < 0 || j >= steps.length) return;
+    [steps[i], steps[j]] = [steps[j], steps[i]];
+    render();
+  };
+  const fields = [];
+  if (step.type === 'ask') {
+    fields.push(h('label', { class: 'fld' }, 'Agents'), agentChips(step.agents || [], toggleIn('agents')));
+  } else if (step.type === 'loop') {
+    fields.push(h('label', { class: 'fld' }, 'Writer'), agentSelect(step.writer, (v) => set({ writer: v }), 'Writer'));
+    fields.push(h('label', { class: 'fld' }, 'Critic'), agentSelect(step.critic, (v) => set({ critic: v }), 'Critic'));
+    fields.push(
+      h(
+        'div',
+        { class: 'row' },
+        h('label', { class: 'fld grow' }, 'Max rounds', h('input', { type: 'number', class: 'num', value: step.maxRounds ?? 3, oninput: (e) => (step.maxRounds = Number(e.target.value)) })),
+        h('label', { class: 'fld grow' }, 'Stop word', h('input', { type: 'text', value: step.stopWord ?? 'APPROVED', oninput: (e) => (step.stopWord = e.target.value) })),
+      ),
+    );
+  } else if (step.type === 'split') {
+    fields.push(h('label', { class: 'fld' }, 'Lead'), agentSelect(step.lead, (v) => set({ lead: v }), 'Lead'));
+    fields.push(h('label', { class: 'fld' }, 'Helpers'), agentChips(step.helpers || [], toggleIn('helpers')));
+    fields.push(h('label', { class: 'fld' }, 'Max parts', h('input', { type: 'number', class: 'num', value: step.maxParts ?? 8, oninput: (e) => (step.maxParts = Number(e.target.value)) })));
+  } else if (step.type === 'roundtable') {
+    fields.push(h('label', { class: 'fld' }, 'Agents'), agentChips(step.agents || [], toggleIn('agents')));
+    fields.push(h('label', { class: 'fld' }, 'Rounds', h('input', { type: 'number', class: 'num', value: step.rounds ?? 2, oninput: (e) => (step.rounds = Number(e.target.value)) })));
+  }
+  fields.push(...promptFields(step));
+  return h(
+    'div',
+    { class: 'card stepcard' },
+    h(
+      'div',
+      { class: 'row' },
+      h('input', { type: 'text', class: 'grow', value: step.label ?? '', placeholder: STEP_TYPES[step.type], 'aria-label': 'Step name', oninput: (e) => (step.label = e.target.value) }),
+      h('button', { class: 'btn ghost sm', disabled: i === 0, onclick: () => move(-1), 'aria-label': 'Move step up' }, '↑'),
+      h('button', { class: 'btn ghost sm', disabled: i === steps.length - 1, onclick: () => move(1), 'aria-label': 'Move step down' }, '↓'),
+      h('button', { class: 'btn ghost sm', onclick: () => (steps.splice(i, 1), render()), 'aria-label': 'Remove step' }, '✕'),
+    ),
+    h('div', { class: 'dim', style: 'margin-top:2px' }, STEP_TYPES[step.type]),
+    fields,
+  );
+}
+function flowEditorBody() {
+  const d = S.flowDraft;
+  if (!d) return [h('p', { class: 'dim' }, 'Nothing to edit.')];
+  return [
+    h('h1', {}, d.id ? 'Edit flow' : 'New flow'),
+    h('label', { class: 'fld' }, 'Name'),
+    h('input', { type: 'text', value: d.name, 'aria-label': 'Flow name', placeholder: 'e.g. Relay chain', oninput: (e) => (d.name = e.target.value) }),
+    h(
+      'div',
+      { class: 'row', style: 'margin-top:4px' },
+      h(
+        'label',
+        { class: 'fld grow' },
+        'Approval',
+        h(
+          'select',
+          { class: 'sel', onchange: (e) => (d.options.approval = e.target.value) },
+          h('option', { value: 'auto', selected: d.options.approval !== 'each' }, 'Run straight through'),
+          h('option', { value: 'each', selected: d.options.approval === 'each' }, 'Ask me at each step'),
+        ),
+      ),
+      h('label', { class: 'fld' }, 'Message limit', h('input', { type: 'number', class: 'num', value: d.options.maxMessages ?? 20, oninput: (e) => (d.options.maxMessages = Number(e.target.value)) })),
+    ),
+    h('h2', {}, 'Steps'),
+    d.steps.map((step, i) => stepEditor(step, i)),
+    h('label', { class: 'fld' }, 'Add a step'),
+    h('div', { class: 'wrapline' }, Object.entries(STEP_TYPES).map(([k, l]) => h('button', { class: 'chip', onclick: () => (d.steps.push(newStep(k)), render()) }, `＋ ${l}`))),
+    S.flowError ? h('p', { class: 'banner revoked', style: 'margin-top:12px' }, S.flowError) : null,
+    h('button', { class: 'btn big', style: 'margin-top:14px', onclick: saveFlowDraft }, 'Save flow'),
+    d.id ? h('button', { class: 'btn danger', style: 'margin-top:8px', onclick: deleteFlowDraft }, 'Delete this flow') : null,
+  ];
+}
+function templatesBody() {
+  const list = S.state?.templates || [];
+  const d = S.tplDraft;
+  return [
+    h('h1', {}, 'Templates'),
+    d
+      ? [
+          h('label', { class: 'fld' }, 'Name'),
+          h('input', { type: 'text', value: d.name, 'aria-label': 'Template name', oninput: (e) => (d.name = e.target.value) }),
+          h('label', { class: 'fld' }, 'Message'),
+          h('textarea', { 'aria-label': 'Template message', value: d.body, oninput: (e) => (d.body = e.target.value) }),
+          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: saveTplDraft }, 'Save template'), h('button', { class: 'btn ghost', onclick: () => ((S.tplDraft = null), render()) }, 'Cancel')),
+        ]
+      : h('button', { class: 'btn', onclick: () => ((S.tplDraft = { name: '', body: '' }), render()) }, '＋ New template'),
+    h('h2', {}, 'Saved'),
+    list.length ? null : h('p', { class: 'dim' }, 'No templates yet.'),
+    list.map((t) =>
+      h(
+        'div',
+        { class: 'card' },
+        h('div', { class: 'row' }, h('b', { class: 'grow' }, t.name)),
+        h('div', { class: 'dim clamp2' }, t.body),
+        h(
+          'div',
+          { class: 'row', style: 'margin-top:8px' },
+          h('button', { class: 'btn sm', onclick: () => ((S.text = t.body), (S.sheet = null), (S.tab = 'send'), render()) }, 'Use'),
+          h('button', { class: 'btn ghost sm', onclick: () => ((S.tplDraft = { id: t.id, name: t.name, body: t.body }), render()) }, 'Edit'),
+          h('span', { class: 'grow' }),
+          h('button', { class: 'btn danger sm', onclick: () => deleteTemplate(t.id) }, 'Delete'),
+        ),
+      ),
+    ),
+  ];
 }
 
 function sheetView() {
@@ -702,6 +1001,10 @@ function sheetView() {
       ),
       h('button', { class: 'btn big', style: 'margin-top:12px', disabled: !S.forwardTo.size, onclick: forward }, `Forward to ${S.forwardTo.size || '…'}`),
     ];
+  } else if (sh.kind === 'flow') {
+    body = flowEditorBody();
+  } else if (sh.kind === 'templates') {
+    body = templatesBody();
   } else {
     const a = sh.data;
     body = a
@@ -779,22 +1082,32 @@ function flowsView() {
                   : h('li', {}, h('div', {}, e.name ? h('b', {}, `${e.name} `) : null, { sent: '→ sent', reply: '← replied', failed: 'failed', no_reply: 'no reply', skipped: 'skipped', note: '', done: 'Done', stopped: 'Stopped', failed_run: '' }[e.kind] ?? e.kind), e.text ? h('div', { class: 'ev-text' }, e.text) : null),
               ),
           ),
+          run.flowId && !['running', 'waiting'].includes(run.status) ? h('button', { class: 'btn', style: 'margin-top:8px', onclick: () => rerun(run) }, 'Run again') : null,
         )
       : null,
-    h('h2', {}, 'Saved flows'),
-    F.flows.length ? null : h('p', { class: 'dim' }, 'Save a flow in the desktop app’s Flows tab to run it from here.'),
+    h('div', { class: 'row', style: 'margin-top:18px' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Saved flows'), h('button', { class: 'btn', onclick: () => openFlowEditor(null) }, '＋ New flow')),
+    F.flows.length ? null : h('p', { class: 'dim' }, 'No flows yet. Tap New flow to build one here.'),
     F.flows.map((f) =>
       h(
         'div',
         { class: 'card', 'data-flow': f.name },
-        h('div', { class: 'row' }, h('b', { class: 'grow' }, f.name), h('span', { class: 'dim' }, `${f.steps} step${f.steps === 1 ? '' : 's'}${f.approval ? ' · asks first' : ''}`)),
+        h('div', { class: 'row' }, h('b', { class: 'grow' }, f.name), h('span', { class: 'dim' }, `${f.steps.length} step${f.steps.length === 1 ? '' : 's'}${f.approval ? ' · asks first' : ''}`)),
         h('textarea', { 'aria-label': `Input for ${f.name}`, placeholder: 'What should it work on? (optional)', style: 'min-height:60px;margin-top:8px', value: S.runInput[f.id] || '', oninput: (e) => (S.runInput[f.id] = e.target.value) }),
-        h('button', { class: 'btn', style: 'margin-top:8px', onclick: () => runFlow(f) }, 'Run'),
+        h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: () => runFlow(f) }, 'Run'), h('button', { class: 'btn ghost', onclick: () => openFlowEditor(f) }, 'Edit')),
       ),
     ),
     F.recentRuns.length ? h('h2', {}, 'Recent runs') : null,
     F.recentRuns.map((r) =>
       h('button', { class: 'card row', style: 'width:100%;text-align:left', onclick: () => ((S.runId = r.id), loadFlows()) }, h('span', { class: 'grow' }, r.name), h('span', { class: `pill ${r.status}` }, r.status), h('span', { class: 'dim' }, ago(r.startedAt))),
+    ),
+    F.triggers?.length ? h('h2', {}, 'Triggers') : null,
+    (F.triggers || []).map((t) =>
+      h(
+        'div',
+        { class: 'card row' },
+        h('div', { class: 'grow' }, h('b', {}, t.name || (t.kind === 'schedule' ? 'Scheduled run' : 'Reply trigger')), h('div', { class: 'dim' }, `${t.kind === 'schedule' ? `Scheduled${t.time ? ` at ${t.time}` : ''}` : 'Runs when an agent replies'}${t.lastRun ? ` · last ran ${ago(t.lastRun)}` : ''}`)),
+        h('button', { class: `chip${t.enabled ? ' on' : ''}`, onclick: () => toggleTrigger(t), 'aria-pressed': String(!!t.enabled) }, t.enabled ? 'On' : 'Off'),
+      ),
     ),
   );
 }

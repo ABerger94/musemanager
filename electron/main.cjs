@@ -203,12 +203,13 @@ function companionHandlers() {
     flows: () => {
       const active = runner.active();
       return {
-        flows: db.listFlows().map((f) => ({ id: f.id, name: f.name, steps: f.steps.length, approval: f.options?.approval === 'each' })),
+        flows: db.listFlows().map((f) => ({ id: f.id, name: f.name, steps: f.steps, options: f.options ?? {}, approval: f.options?.approval === 'each' })),
         activeRuns: active.map((a) => {
           const r = db.getRun(a.runId);
           return { ...a, name: r?.name, flowId: r?.flowId, status: r?.status, pendingName: a.pending ? names()[a.pending.slotId] : null };
         }),
-        recentRuns: db.listRuns({ limit: 10 }),
+        recentRuns: db.listRuns({ limit: 25 }),
+        triggers: db.listTriggers(),
       };
     },
     runFlow: (flowId, input) => {
@@ -279,11 +280,53 @@ function companionHandlers() {
     },
     brief: () => {
       const n = names();
-      return { brief: db.getSettings().brief, proposals: db.listProposals().map((p) => ({ ...p, name: n[p.slotId] ?? 'an agent' })) };
+      return { brief: db.getSettings().brief, invite: db.getSettings().briefInvite, proposals: db.listProposals().map((p) => ({ ...p, name: n[p.slotId] ?? 'an agent' })), history: db.listProposalHistory(20).map((p) => ({ ...p, name: n[p.slotId] ?? 'an agent' })) };
     },
     decideProposal: (id, accept) => {
       db.decideProposal(id, accept);
       emitChanged();
+    },
+    // ---- phone-side management (companion build-out: flow editor, brief editor, triggers, templates) ----
+    saveFlow: (body) => {
+      try {
+        const f = db.saveFlow({ id: body.id || undefined, name: body.name, steps: body.steps, options: body.options });
+        emitChanged();
+        return { ok: true, flow: f };
+      } catch (e) {
+        throw Object.assign(new Error(e.message), { status: 400 });
+      }
+    },
+    deleteFlow: (id) => {
+      db.deleteFlow(id);
+      emitChanged();
+      return { ok: true };
+    },
+    saveBrief: (body) => {
+      db.setSetting('brief', String(body.text ?? '').slice(0, 100_000));
+      if (typeof body.invite === 'boolean') db.setSetting('briefInvite', body.invite);
+      emitChanged();
+      return { ok: true };
+    },
+    setTriggerEnabled: (id, enabled) => {
+      const t = db.listTriggers().find((x) => x.id === id);
+      if (!t) throw Object.assign(new Error('That trigger no longer exists'), { status: 404 });
+      db.saveTrigger({ ...t, enabled: !!enabled });
+      emitChanged();
+      return { ok: true };
+    },
+    saveTemplate: (body) => {
+      try {
+        const t = db.saveTemplate({ id: body.id || undefined, name: body.name, body: body.body });
+        emitChanged();
+        return { ok: true, template: t };
+      } catch (e) {
+        throw Object.assign(new Error(e.message), { status: 400 });
+      }
+    },
+    deleteTemplate: (id) => {
+      db.deleteTemplate(id);
+      emitChanged();
+      return { ok: true };
     },
     pushKey: () => vapidKeys().publicKey,
     pushSubscribe: (deviceId, sub, prefs) => {

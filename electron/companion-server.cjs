@@ -284,6 +284,53 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       log(device, `${action === 'approve' ? 'approved' : action === 'skip' ? 'skipped' : 'stopped at'} a flow step`, `run ${m[1]}`);
       return send(res, 200, r);
     }
+    // ---- management (companion build-out) ----
+    if (req.method === 'POST' && p === '/api/flows') {
+      const body = await readJson(req);
+      const r = await handlers.saveFlow(body);
+      log(device, 'created flow', String(body.name ?? ''));
+      return send(res, 200, r);
+    }
+    if (req.method === 'PUT' && (m = p.match(/^\/api\/flows\/([\w-]+)$/))) {
+      const body = await readJson(req);
+      const r = await handlers.saveFlow({ ...body, id: m[1] });
+      log(device, 'edited flow', String(body.name ?? m[1]));
+      return send(res, 200, r);
+    }
+    if (req.method === 'DELETE' && (m = p.match(/^\/api\/flows\/([\w-]+)$/))) {
+      const r = await handlers.deleteFlow(m[1]);
+      log(device, 'deleted flow', m[1]);
+      return send(res, 200, r);
+    }
+    if (req.method === 'PUT' && p === '/api/brief') {
+      const body = await readJson(req);
+      const r = await handlers.saveBrief(body);
+      log(device, 'edited the brief', '');
+      return send(res, 200, r);
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/triggers\/([\w-]+)\/toggle$/))) {
+      const body = await readJson(req);
+      const r = await handlers.setTriggerEnabled(m[1], !!body.enabled);
+      log(device, body.enabled ? 'turned a trigger on' : 'turned a trigger off', m[1]);
+      return send(res, 200, r);
+    }
+    if (req.method === 'POST' && p === '/api/templates') {
+      const body = await readJson(req);
+      const r = await handlers.saveTemplate(body);
+      log(device, 'created template', String(body.name ?? ''));
+      return send(res, 200, r);
+    }
+    if (req.method === 'PUT' && (m = p.match(/^\/api\/templates\/([\w-]+)$/))) {
+      const body = await readJson(req);
+      const r = await handlers.saveTemplate({ ...body, id: m[1] });
+      log(device, 'edited template', String(body.name ?? m[1]));
+      return send(res, 200, r);
+    }
+    if (req.method === 'DELETE' && (m = p.match(/^\/api\/templates\/([\w-]+)$/))) {
+      const r = await handlers.deleteTemplate(m[1]);
+      log(device, 'deleted template', m[1]);
+      return send(res, 200, r);
+    }
     return send(res, 404, { error: 'Not found' });
   }
 
