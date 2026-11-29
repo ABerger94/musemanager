@@ -166,7 +166,7 @@ function pageProbe(o) {
     });
 
   const replySel = o.replySelector || site?.reply || '';
-  const els = all(replySel || o.guess);
+  const els = o.countOnly ? [] : all(replySel || o.guess);
   if (o.replySelector && els === null) return { error: 'bad-reply-selector', busy };
   if (els && els.length) return { busy, method: o.replySelector ? 'selector' : site ? 'site' : 'auto', count: els.length, reply: toMarkdown(els[els.length - 1]).slice(0, 50000) };
   if (o.prompt) {
@@ -176,12 +176,27 @@ function pageProbe(o) {
     const want = norm(o.prompt);
     // The site may render your own message as Markdown too (list markers, bold...): match either way
     const plain = norm(o.prompt.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s+/gm, '').replace(/[*_`~]/g, ''));
-    const mine = [...document.querySelectorAll('body *')].filter((el) => {
-      if (!vis(el) || el.matches('textarea,[contenteditable],input')) return false;
+    const candidates = [...document.querySelectorAll('body *')].filter((el) => vis(el) && !el.matches('textarea,[contenteditable],input') && !el.closest('textarea,[contenteditable]'));
+    const exact = candidates.filter((el) => {
       const t = norm(el.innerText);
       return t === want || t === plain;
     });
-    const anchor = mine[mine.length - 1];
+    // Sites may show your message a little differently (a name or time stamp beside it, trimmed
+    // whitespace, attachments): then take the smallest element that contains its first words.
+    let anchor = exact[exact.length - 1];
+    // Places on the page that contain your message's first words. A reply may quote your message,
+    // so it can match too: the turn remembers how many there were before sending (anchorIndex),
+    // and your message is the first new one.
+    const head = (plain || want).slice(0, 60);
+    const loose = head.length >= 8
+      ? candidates.filter((el) => {
+          const t = norm(el.innerText);
+          return t.includes(head) && t.length <= Math.max(want.length, plain.length) * 1.5 + 80;
+        })
+      : [];
+    const leaves = loose.filter((el) => !loose.some((o) => o !== el && el.contains(o)));
+    if (o.countOnly) return { busy, method: null, count: 0, reply: '', anchors: exact.length ? -1 : leaves.length };
+    if (!anchor) anchor = leaves[o.anchorIndex ?? 0];
     if (anchor) {
       // The reply sits between your prompt and the chat box; what comes after the chat box is
       // the page's own interface (model pickers, disclaimers, attach buttons...).
@@ -194,18 +209,86 @@ function pageProbe(o) {
   return { busy, method: null, count: 0, reply: '' };
 }
 
-function probeScript({ replySelector, busySelector, prompt }) {
-  const opts = { replySelector: replySelector || '', busySelector: busySelector || '', prompt: prompt || '', guess: ASSISTANT_GUESS, sites: SITE_PROFILES };
+// Runs INSIDE the page for "Check capture": repeated, message-like elements make good reply
+// selectors. Returns each with how many there are and the start of the last one's text.
+function pageHints() {
+  const vis = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+  };
+  const composer = [...document.querySelectorAll('textarea,[contenteditable="true"],[contenteditable=""],[role="textbox"]')]
+    .filter(vis)
+    .sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom)[0];
+  const esc = (c) => (window.CSS && CSS.escape ? CSS.escape(c) : c);
+  const roleWord = /^(user|assistant|bot|ai|model|human|agent|system)$/i;
+  const sig = (el) => {
+    const cls = [...el.classList].filter((c) => !/\d{3,}|^css-|^sc-|^jsx-|^_|^[a-z]{1,2}\d/i.test(c)).slice(0, 2);
+    const data = [...el.attributes]
+      .filter((a) => a.name.startsWith('data-') && !a.name.startsWith('data-mm'))
+      .slice(0, 2)
+      .map((a) => (roleWord.test(a.value) ? `[${a.name}="${a.value}"]` : `[${a.name}]`));
+    const role = el.getAttribute('role') && !/^(button|presentation|none|img)$/.test(el.getAttribute('role')) ? `[role="${el.getAttribute('role')}"]` : '';
+    return el.tagName.toLowerCase() + cls.map((c) => `.${esc(c)}`).join('') + data.join('') + role;
+  };
+  const groups = new Map();
+  for (const el of document.querySelectorAll('body *')) {
+    if (!vis(el) || el.closest('nav,header,footer,textarea,[contenteditable],button,[role="button"]')) continue;
+    if (composer && (el.contains(composer) || composer.contains(el))) continue;
+    const t = (el.innerText || '').trim();
+    if (t.length < 15 || t.length > 30000) continue;
+    const k = sig(el);
+    if (k === el.tagName.toLowerCase()) continue; // a bare tag is too vague to be useful
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(el);
+  }
+  const out = [];
+  for (const [selector, els] of groups) {
+    const top = els.filter((e) => !els.some((o) => o !== e && o.contains(e)));
+    // Repeated parts are likely messages; a single one only if its name says so (a new chat has one reply)
+    if (top.length < 2 && !/message|msg|response|answer|assistant|bot|reply|turn|chat|model/i.test(selector)) continue;
+    try {
+      document.querySelector(selector);
+    } catch {
+      continue;
+    }
+    const last = top[top.length - 1];
+    out.push({ selector, count: top.length, bottom: Math.round(last.getBoundingClientRect().bottom), sample: last.innerText.trim().replace(/\s+/g, ' ').slice(0, 140) });
+  }
+  out.sort((a, b) => b.bottom - a.bottom || b.count - a.count);
+  return { page: location.host + location.pathname, title: document.title, chatBox: composer ? sig(composer) : null, candidates: out.slice(0, 8) };
+}
+
+const hintsScript = () => `(${pageHints.toString()})()`;
+
+function probeScript({ replySelector, busySelector, prompt, anchorIndex, countOnly = false }) {
+  const opts = { replySelector: replySelector || '', busySelector: busySelector || '', prompt: prompt || '', anchorIndex, countOnly, guess: ASSISTANT_GUESS, sites: SITE_PROFILES };
   return `(${pageProbe.toString()})(${JSON.stringify(opts)})`;
 }
 
-const STABLE_MS = 2500; // a reply that hasn't changed for this long (and no Stop button) is finished
-const NO_REPLY_MS = 90_000; // give up waiting for a reply after this long
-const MAX_TURN_MS = 15 * 60_000;
+// A reply is finished when it stops changing for a while and nothing says "still writing".
+// If the page showed a Stop / "working" indicator during the turn, its disappearing is a strong
+// signal, so a short quiet spell is enough; without one, wait longer (agents pause to think).
+const STABLE_MS_SIGNAL = 2500;
+const STABLE_MS_NO_SIGNAL = 8000;
+const MAX_TURN_MS = 45 * 60_000;
+// After a turn ends, keep watching that account for a while: a reply that arrives late (or keeps
+// growing after a long pause) still gets recorded.
+const FOLLOW_MS = 30 * 60_000;
+const DEBUG_KEEP = 60;
 
-function createMonitor({ db, panes, onChange, onReplyReady }) {
-  const st = new Map(); // slotId -> { state, unseen, turn, lastReply, error, since }
+// getContents(id): the page to read (docked pane, or a pop-out window); liveIds(): accounts to watch
+function createMonitor({ db, panes, onChange, onReplyReady, getContents = (id) => panes.contents(id), liveIds = () => panes.liveIds() }) {
+  const st = new Map(); // slotId -> { state, unseen, turn, lastReply, error, since, follow }
   let timer = null;
+  const logs = new Map(); // slotId -> recent capture events, for "Check capture"
+  function log(id, what, data = {}) {
+    const l = logs.get(id) ?? [];
+    l.push({ at: Date.now(), what, ...data });
+    if (l.length > DEBUG_KEEP) l.shift();
+    logs.set(id, l);
+  }
+  // (tests can shorten it; never set otherwise)
+  const noReplyMs = () => Number(process.env.MUSEMANAGER_TEST_REPLY_WAIT_MS) || Math.max(1, Number(db.getSettings().replyWaitMin) || 10) * 60_000;
 
   const get = (id) => {
     if (!st.has(id)) st.set(id, { state: 'idle', unseen: false, turn: null, error: '', since: Date.now() });
@@ -219,12 +302,12 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
     return changed;
   };
 
-  async function probe(id, prompt) {
-    const wc = panes.contents(id);
-    if (!wc || wc.isLoading()) return null;
+  async function probe(id, prompt, anchorIndex, countOnly = false) {
+    const wc = getContents(id);
+    if (!wc || wc.isDestroyed?.() || wc.isLoading()) return null;
     const g = db.getSettings();
     const own = db.getSlot(id)?.selectors ?? {};
-    return wc.executeJavaScript(probeScript({ replySelector: own.reply || g.replySelector, busySelector: own.busy || g.busySelector, prompt })).catch((e) => ({ error: String(e?.message || e) }));
+    return wc.executeJavaScript(probeScript({ replySelector: own.reply || g.replySelector, busySelector: own.busy || g.busySelector, prompt, anchorIndex, countOnly })).catch((e) => ({ error: String(e?.message || e) }));
   }
 
   // A turn's reply as a promise (resolves with the text, '' if none came, null if the send failed).
@@ -239,7 +322,14 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
   // Returns { newChat } so callers can tell a fresh conversation (no replies on screen yet).
   async function beginTurn(id, { broadcastId, prompt, meta = null }) {
     const p = await probe(id, null);
-    get(id).turn = newTurn({ broadcastId, prompt, meta, baseCount: p?.count ?? 0, baseReply: p?.reply ?? '' });
+    const a = prompt ? await probe(id, prompt, undefined, true) : null;
+    const s = get(id);
+    s.follow = null; // a new turn replaces any late-reply watch
+    // While the message is being typed and sent, the page is changing because of *this* turn:
+    // the background checks must not mistake that for a prompt you typed yourself.
+    s.sending = Date.now();
+    s.turn = newTurn({ broadcastId, prompt, meta, baseCount: p?.count ?? 0, baseReply: p?.reply ?? '', anchorIndex: a?.anchors > 0 ? a.anchors : 0 });
+    log(id, 'turn begins', { method: p?.method ?? null, count: p?.count ?? 0, error: p?.error });
     return { newChat: !!p && !p.error && p.method !== 'after-prompt' && p.count === 0, readable: !!p && !p.error };
   }
 
@@ -249,6 +339,7 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
 
   function markSent(id) {
     const s = get(id);
+    s.sending = 0;
     if (!s.turn) s.turn = newTurn({ prompt: '' });
     s.turn.started = Date.now();
     s.turn.lastChange = Date.now();
@@ -258,6 +349,7 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
   }
 
   function markFailed(id, error) {
+    get(id).sending = 0;
     get(id).turn?.resolve(null);
     get(id).turn = null;
     setState(id, 'error', { error });
@@ -273,9 +365,13 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
     }
   }
 
-  async function finish(id, s, reply, p = null) {
+  async function finish(id, s, reply, p = null, why = '') {
     const t = s.turn;
     s.turn = null;
+    log(id, `turn ends: ${why || (reply ? 'reply finished' : 'no reply')}`, { replyLength: (reply || '').length, method: p?.method ?? null });
+    // Keep watching this turn's reply for a while (late arrival, or more text after a long pause)
+    // (count = reply bubbles on the page at the end: growth is only accepted for that same bubble)
+    if (t?.broadcastId || t?.prompt) s.follow = { t, reply: reply || '', count: p?.count ?? null, method: p?.method ?? null, until: Date.now() + FOLLOW_MS, pending: null };
     // What's on screen now, so a later reply (even a quick one) is recognised as new.
     s.lastSeen = p && p.method !== 'after-prompt' ? { count: p.count, reply: p.reply } : null;
     const hasReply = !!reply;
@@ -294,7 +390,9 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
     const s = get(id);
     const slot = db.getSlot(id);
     if (!slot) return;
-    const p = await probe(id, s.turn?.prompt);
+    // Mid-send (see beginTurn): leave it alone; give up the hold after a minute in case a send died
+    if (s.sending && Date.now() - s.sending < 60_000) return;
+    const p = await probe(id, s.turn?.prompt, s.turn?.anchorIndex);
     if (!p) return;
     const now = Date.now();
     if (p.error) {
@@ -305,6 +403,67 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
         setState(id, 'error', { error: p.error === 'bad-reply-selector' ? 'Reply selector in Settings is invalid' : "Couldn't read Muse's page" });
         onChange();
       }
+      return;
+    }
+
+    if (s.state !== 'working' && s.follow) {
+      const f = s.follow;
+      if (now > f.until) s.follow = null;
+      else {
+        const p2 = f.t.prompt ? await probe(id, f.t.prompt, f.t.anchorIndex) : p;
+        // Only text that belongs to this same turn counts:
+        //  - with reply bubbles: a late reply must be the first new bubble; growth must be the same bubble
+        //  - with the fallback: only a late reply (growth can't be told apart from a newer turn there)
+        let newer = '';
+        let newerTurn = false;
+        if (p2 && !p2.error) {
+          if (p2.method === 'after-prompt') newer = !f.reply ? p2.reply : '';
+          else if (p2.method) {
+            const expected = f.reply ? f.count : f.t.baseCount + 1;
+            if (p2.count === expected) newer = p2.reply;
+            else if (p2.count > expected) newerTurn = true;
+          }
+        }
+        if (newerTurn) {
+          s.follow = null; // a newer reply appeared: that's a new turn, handled below
+          log(id, 'stopped watching: a newer reply appeared');
+        }
+        if (s.follow && newer && newer !== f.reply && !p2.busy) {
+          // Same text on two checks in a row: it's settled
+          if (f.pending === newer) {
+            const late = !f.reply;
+            f.reply = newer;
+            f.pending = null;
+            s.lastReply = newer;
+            s.lastSeen = { count: p2.count, reply: p2.reply };
+            if (f.t.broadcastId) db.setTargetReply(f.t.broadcastId, id, newer, 'replied');
+            log(id, late ? 'late reply recorded' : 'reply grew; updated', { replyLength: newer.length });
+            if (late) {
+              setState(id, 'ready', { unseen: true });
+              db.logActivity(id, 'reply_received', newer.slice(0, 200));
+              onReplyReady?.(id, newer, f.t.broadcastId ?? null, f.t.meta ?? null);
+            }
+            onChange();
+            return;
+          }
+          f.pending = newer;
+        } else f.pending = null;
+        if (s.follow && p2?.busy && !f.reply) {
+          // No reply yet and now it's writing (a long agent task got going): watch it as this turn again.
+          // (A reply that already exists and keeps growing is updated above once it settles.)
+          s.turn = { ...f.t, started: now, sawBusy: true, last: f.reply, lastChange: now };
+          s.follow = null;
+          setState(id, 'working', { error: '' });
+          log(id, 'writing again');
+          onChange();
+          return;
+        }
+      }
+    }
+
+    if (s.state !== 'working' && s.follow) {
+      // While watching for a late reply, that watch owns any new text on the page
+      s.lastSeen = { count: p.count, reply: p.reply };
       return;
     }
 
@@ -333,15 +492,20 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
       if (t.broadcastId && reply) db.setTargetReply(t.broadcastId, id, reply, 'replying');
       onChange();
     }
-    const stable = now - t.lastChange >= STABLE_MS;
-    if (!p.busy && reply && stable) return finish(id, s, reply, p);
-    if (!p.busy && !reply && now - t.started > NO_REPLY_MS) return finish(id, s, '', p);
-    if (now - t.started > MAX_TURN_MS) return finish(id, s, reply, p);
+    if (p.busy !== t.lastBusy || p.method !== t.lastMethod) {
+      log(id, 'page', { busy: p.busy, method: p.method, count: p.count, replyLength: reply.length });
+      t.lastBusy = p.busy;
+      t.lastMethod = p.method;
+    }
+    const stable = now - t.lastChange >= (t.sawBusy ? STABLE_MS_SIGNAL : STABLE_MS_NO_SIGNAL);
+    if (!p.busy && reply && stable) return finish(id, s, reply, p, 'reply finished');
+    if (!p.busy && !reply && now - t.started > noReplyMs()) return finish(id, s, '', p, `no reply after ${Math.round(noReplyMs() / 60000)} min`);
+    if (now - t.started > MAX_TURN_MS) return finish(id, s, reply, p, 'took too long');
   }
 
   async function tick() {
     timer = null;
-    const ids = panes.liveIds();
+    const ids = liveIds();
     await Promise.all(ids.map((id) => tickOne(id).catch(() => {})));
     schedule();
   }
@@ -349,7 +513,7 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
   // Fast while something is working, slower otherwise (still catches prompts you type yourself).
   function schedule() {
     if (timer) return;
-    const busy = [...st.values()].some((s) => s.state === 'working');
+    const busy = [...st.values()].some((s) => s.state === 'working' || s.follow);
     timer = setTimeout(tick, busy ? 1000 : 4000);
   }
 
@@ -368,7 +532,30 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
   }
 
   schedule();
-  const isBusy = (id) => get(id).state === 'working';
+  // Busy = working, or still watching for a late / growing reply (so the pane isn't put to sleep)
+  const isBusy = (id) => get(id).state === 'working' || !!get(id).follow;
+  const isWorking = (id) => get(id).state === 'working';
+
+  // "Check capture": what the app sees on this account's page right now
+  async function diagnose(id, prompt) {
+    const wc = getContents(id);
+    if (!wc) return { open: false };
+    const s = get(id);
+    const usePrompt = prompt || s.turn?.prompt || s.follow?.t?.prompt || '';
+    const p = await probe(id, usePrompt);
+    const hints = await wc.executeJavaScript(hintsScript()).catch((e) => ({ error: String(e?.message || e) }));
+    return {
+      open: true,
+      loading: wc.isLoading(),
+      state: s.state,
+      watchingLateReply: !!s.follow,
+      prompt: usePrompt,
+      probe: p && { method: p.method, count: p.count, busy: p.busy, error: p.error, reply: (p.reply || '').slice(0, 2000) },
+      hints,
+      log: debugLog(id),
+    };
+  }
+  const debugLog = (id) => logs.get(id) ?? [];
 
   // Read the reply to a given prompt again from what the page shows now (to fix a bad capture).
   async function reread(id, prompt) {
@@ -379,7 +566,7 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
     return { ok: true, reply: p.reply, method: p.method };
   }
 
-  return { reread, beginTurn, waitForReply, markSent, markFailed, seen, statusOf, forget, isBusy, probeScript };
+  return { diagnose, isWorking, debugLog, reread, beginTurn, waitForReply, markSent, markFailed, seen, statusOf, forget, isBusy, probeScript };
 }
 
-module.exports = { createMonitor, probeScript, pageProbe, SITE_PROFILES };
+module.exports = { createMonitor, probeScript, hintsScript, pageProbe, SITE_PROFILES };

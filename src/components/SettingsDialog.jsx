@@ -14,6 +14,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   const [replySelector, setReplySel] = useState(settings.replySelector);
   const [busySelector, setBusySel] = useState(settings.busySelector);
   const [fileInputSelector, setFileSel] = useState(settings.fileInputSelector);
+  const [replyWaitMin, setReplyWait] = useState(settings.replyWaitMin);
   const [notifyOnDone, setNotify] = useState(settings.notifyOnDone);
   const [sleepAfterMin, setSleep] = useState(settings.sleepAfterMin);
   const [autoUpdate, setAutoUpdate] = useState(settings.autoUpdate);
@@ -31,7 +32,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   async function save(e) {
     e?.preventDefault();
     try {
-      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, fileInputSelector, notifyOnDone, sleepAfterMin, autoUpdate, roleMode, relayMentions, mentionApproval, mentionMaxHops });
+      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, fileInputSelector, replyWaitMin, notifyOnDone, sleepAfterMin, autoUpdate, roleMode, relayMentions, mentionApproval, mentionMaxHops });
       onClose();
     } catch (err) {
       setError(errMsg(err));
@@ -131,6 +132,15 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
             </Field>
             <Field label="Send button selector" hint="Blank = press Enter to send.">
               <input className={inputCls} value={sendSelector} onChange={(e) => setSend(e.target.value)} placeholder="press Enter" />
+            </Field>
+            <Field label="Wait for a reply up to" hint="How long an agent may think (or run tools) before its reply starts. A reply that comes later is still caught for 30 minutes.">
+              <select className={inputCls} value={replyWaitMin} onChange={(e) => setReplyWait(Number(e.target.value))} aria-label="Reply wait">
+                {[2, 5, 10, 20, 30, 60].map((m) => (
+                  <option key={m} value={m}>
+                    {m} minutes
+                  </option>
+                ))}
+              </select>
             </Field>
             <Field label="File input selector" hint="Where files you attach go. Blank = the page's own upload input, then its attach button, then dropping onto the chat box.">
               <input className={inputCls} value={fileInputSelector} onChange={(e) => setFileSel(e.target.value)} placeholder="auto" />

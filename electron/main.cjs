@@ -691,6 +691,20 @@ function registerIpc() {
   handle('panes:back', (id) => panes.back(id));
   handle('panes:home', (id) => panes.home(id));
   handle('panes:mute', (id, muted) => panes.setMuted(id, muted));
+  // "Check capture" for one account: uses the last prompt sent to it
+  handle('panes:diagnose', async (id) => {
+    const slot = db.getSlot(id);
+    if (!slot) throw new Error('Unknown account');
+    const last = db.accountHistory(id, 1)[0];
+    const g = db.getSettings();
+    const r = await monitor.diagnose(id, last?.prompt || '');
+    return {
+      ...r,
+      account: slot.name,
+      selectors: { reply: slot.selectors.reply || g.replySelector || '', busy: slot.selectors.busy || g.busySelector || '' },
+      lastBroadcast: last ? { status: last.status, hasReply: !!last.reply, at: last.createdAt } : null,
+    };
+  });
   handle('panes:unload', (id) => {
     panes.destroy(id);
     monitor.forget(id);
@@ -1019,14 +1033,22 @@ app.whenReady().then(async () => {
   });
   network = createNetwork({ db, sessionFor: (id) => profiles.sessionFor(id), slotForSession: (ses) => profiles.slotForSession(ses) });
   panes = createPanes({ db, profiles, getWindow: () => mainWindow, onChange: emitChanged, onFocus: (id) => monitor.seen(id) });
-  monitor = createMonitor({ db, panes, onChange: emitChanged, onReplyReady: (...a) => onReply(...a) });
+  monitor = createMonitor({
+    db,
+    panes,
+    onChange: emitChanged,
+    onReplyReady: (...a) => onReply(...a),
+    // Read replies from docked panes and from pop-out windows alike
+    getContents: (id) => panes.contents(id) || profiles.windowContents(id),
+    liveIds: () => [...new Set([...panes.liveIds(), ...profiles.openIds()])],
+  });
   delivery = createDelivery({ db, panes, monitor, profiles });
   db.closeStaleRuns();
   runner = createRunner({
     db,
     deliver: delivery.deliver,
     waitForReply: monitor.waitForReply,
-    isBusy: monitor.isBusy,
+    isBusy: monitor.isWorking,
     briefText,
     onChange: emitChanged,
   });

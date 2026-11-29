@@ -307,6 +307,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         autoUpdate: api.getSetting('autoUpdate', true),
         companionEnabled: api.getSetting('companionEnabled', false),
         companionHttps: api.getSetting('companionHttps', false),
+        replyWaitMin: api.getSetting('replyWaitMin', 10), // how long to wait for a reply to start
         pushPreview: api.getSetting('pushPreview', false), // show reply text in phone notifications
       };
     },
@@ -321,6 +322,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       if ('roleMode' in patch) api.setSetting('roleMode', patch.roleMode === 'off' ? 'off' : 'new-chat');
       if ('mentionMaxHops' in patch) api.setSetting('mentionMaxHops', Math.max(1, Math.min(10, Number(patch.mentionMaxHops) || 3)));
       if ('autoUpdate' in patch) api.setSetting('autoUpdate', !!patch.autoUpdate);
+      if ('replyWaitMin' in patch) api.setSetting('replyWaitMin', Math.max(1, Math.min(60, Number(patch.replyWaitMin) || 10)));
       for (const k of ['companionHttps', 'pushPreview']) if (k in patch) api.setSetting(k, !!patch[k]);
       if ('notifyOnDone' in patch) api.setSetting('notifyOnDone', !!patch.notifyOnDone);
       for (const k of ['composerSelector', 'sendSelector', 'replySelector', 'busySelector', 'fileInputSelector']) {
@@ -789,6 +791,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
           popupMode: settings.popupMode,
           notifyOnDone: settings.notifyOnDone,
           sleepAfterMin: settings.sleepAfterMin,
+          replyWaitMin: settings.replyWaitMin,
           autoUpdate: settings.autoUpdate,
           panes: settings.panes,
         },

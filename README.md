@@ -85,6 +85,18 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 - **Notes:** the "what is it working on" line shows the last prompt sent when you haven't written a note.
 - **Accounts on other chat sites** (for example a Claude account next to your Muse ones): claude.ai and ChatGPT have built-in defaults. Any account can set its own reply, "working", chat-box, send-button and file-input selectors under **Edit → This account's page (advanced)**, which override Settings for that account. If a reply was captured wrong, use **Re-read** on it in the Replies tab to read it again from the pane.
 - **Replies keep their formatting:** they're captured as Markdown, so numbered and bulleted lists (with their numbers), headings, code blocks, quotes, tables, bold and links survive when a reply is passed to another agent (flows, forwards, the shelf, the judge). Line breaks kept by the page's styling are kept too.
+- **Replies that take a while aren't lost.**
+  - **How long it waits:** up to 10 minutes for a reply to start (Settings → Broadcast and replies → Wait for a reply up to).
+  - **Pauses mid-reply:** when the page shows no "still writing" signal, the reply only counts as finished after 8 seconds without change, so a pause doesn't cut it short.
+  - **Late or growing replies:** after a turn ends, the app keeps watching for 30 minutes. A late reply is still recorded, and a reply that keeps growing is updated.
+  - **Pop-out windows** are watched as well as panes.
+- **Check capture (🔍 on a pane)** shows what the app sees on that account's page:
+  - whether it finds the chat box and the reply, and how
+  - whether the page looks like it's still writing
+  - exactly what would be saved
+  - the recent capture events (turn started, reply finished, gave up, late reply recorded)
+
+  It also suggests reply selectors found on the page; **Use** applies one to that account. **Copy report** gives you text to send for help.
 - **What the fallback ignores:** when a page has no recognisable reply markup, the app reads the text between your prompt and the chat box. It ignores icon glyphs, timestamps like "just now", toolbars and buttons, and keeps waiting while the agent is still thinking.
 - **Fine-tuning:** status and reply capture work from common chat-page patterns. If Muse's page needs it, set the **Reply** and **"Working"** selectors under Settings → Broadcast and replies (advanced).
 

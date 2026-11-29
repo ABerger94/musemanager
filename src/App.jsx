@@ -12,6 +12,7 @@ import SendsChart from './components/SendsChart.jsx';
 import LockScreen from './components/LockScreen.jsx';
 import FlowsView from './components/FlowsView.jsx';
 import BriefView from './components/BriefView.jsx';
+import CaptureCheck from './components/CaptureCheck.jsx';
 import { btn } from './components/Modal.jsx';
 import { DOT, errMsg } from './lib/ui.js';
 
@@ -31,6 +32,7 @@ export default function App() {
   const [selectedBroadcast, setSelectedBroadcast] = useState(null);
   const [draft, setDraft] = useState(null); // { text?, files? } handed to the broadcast box
   const [focusRun, setFocusRun] = useState(null); // run to show in the Flows tab
+  const [checking, setChecking] = useState(null); // account whose capture is being checked
   const [version, setVersion] = useState(0); // bumps on every change so lists refetch
   const [toast, setToast] = useState('');
   const [now, setNow] = useState(Date.now());
@@ -102,7 +104,7 @@ export default function App() {
   );
 
   // Docked panes draw above the page, so hide them while a dialog is open.
-  const overlay = !!editing || showSettings || showTeams;
+  const overlay = !!editing || showSettings || showTeams || !!checking;
   useEffect(() => {
     api.panes.hidden(overlay).catch(() => {}); // refused while locked, which is fine
   }, [overlay]);
@@ -320,7 +322,7 @@ export default function App() {
         </main>
       ) : tab === 'panes' ? (
         <main className="flex min-h-0 flex-1 flex-col gap-2 p-2">
-          <PanesView panes={panes} slots={slots} onChange={savePanes} api={api} active={tab === 'panes'} />
+          <PanesView panes={panes} slots={slots} onChange={savePanes} api={api} active={tab === 'panes'} onCheck={setChecking} />
           <BroadcastBar
             slots={slots}
             teams={teams}
@@ -421,6 +423,7 @@ export default function App() {
           })}
         />
       )}
+      {checking && <CaptureCheck api={api} slot={slotsById[checking.id] ?? checking} onClose={() => setChecking(null)} />}
       {showTeams && <TeamsDialog teams={teams} slots={slots} api={api} onClose={() => setShowTeams(false)} />}
       {showSettings && <SettingsDialog settings={state.settings} onSave={api.settings.update} onClose={() => setShowSettings(false)} />}
 
