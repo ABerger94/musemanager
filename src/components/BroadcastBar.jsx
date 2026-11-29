@@ -11,7 +11,7 @@ const RESULT_STYLE = {
   pending: 'bg-zinc-800 text-zinc-400',
 };
 
-export default function BroadcastBar({ slots, visibleIds, api }) {
+export default function BroadcastBar({ slots, teams = [], visibleIds, api }) {
   const [prompt, setPrompt] = useState('');
   const [targets, setTargets] = useState(() => new Set(visibleIds));
   const [results, setResults] = useState(null);
@@ -80,7 +80,19 @@ export default function BroadcastBar({ slots, visibleIds, api }) {
             </button>
           );
         })}
-        <span className="ml-auto flex gap-1">
+        <span className="ml-auto flex flex-wrap gap-1">
+          {teams.map((t) => (
+            <button
+              key={t.id}
+              className="flex items-center gap-1.5 rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800"
+              title={`Select everyone on ${t.name}`}
+              onClick={() => pick(new Set(t.slotIds))}
+            >
+              <span className={`h-2 w-2 rounded-sm ${DOT[t.color]}`} />
+              {t.name}
+            </button>
+          ))}
+          {teams.length > 0 && <span className="mx-1 w-px self-stretch bg-zinc-800" />}
           <button className="rounded px-2 py-1 text-zinc-400 hover:bg-zinc-800" onClick={() => { touched.current = false; setTargets(new Set(visibleIds)); }}>
             Visible panes
           </button>

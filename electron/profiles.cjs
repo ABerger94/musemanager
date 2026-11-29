@@ -15,9 +15,11 @@ function cleanUserAgent(ua) {
     .replace(/\sMuse Manager\/\S+/gi, '');
 }
 
-function createProfiles({ db, onChange, onClear }) {
+function createProfiles({ db, onChange, onClear, onSession }) {
   const windows = new Map(); // slotId -> BrowserWindow
   const configured = new Set();
+  const slotBySession = new WeakMap();
+  const readyBySlot = new Map(); // slotId -> Promise that resolves once the network route is applied
 
   const urlFor = (slot) => slot.museUrl || db.getSettings().museUrl || '';
 
@@ -28,6 +30,8 @@ function createProfiles({ db, onChange, onClear }) {
       ses.setUserAgent(cleanUserAgent(ses.getUserAgent()));
       // Profiles never get camera/mic/notifications etc. unless we decide otherwise later.
       ses.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
+      slotBySession.set(ses, slotId);
+      readyBySlot.set(slotId, Promise.resolve(onSession?.(slotId, ses)).catch((e) => console.error('network setup failed', e)));
     }
     return ses;
   }
@@ -62,6 +66,12 @@ function createProfiles({ db, onChange, onClear }) {
     onChange();
   }
 
+  // Wait for this before loading anything, so the first request already uses the slot's route.
+  function ready(slotId) {
+    sessionFor(slotId);
+    return readyBySlot.get(slotId);
+  }
+
   function webPreferencesFor(slotId) {
     sessionFor(slotId);
     return {
@@ -76,6 +86,8 @@ function createProfiles({ db, onChange, onClear }) {
 
   // Shared by pop-out windows and docked panes.
   function wireContents(wc, slotId) {
+    // Keep WebRTC from revealing the real IP when the slot goes through a proxy.
+    wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
     const webPreferences = webPreferencesFor(slotId);
     // Popups (e.g. "Sign in with Google") stay inside the same profile.
     wc.setWindowOpenHandler(({ url: target }) => {
@@ -137,7 +149,7 @@ function createProfiles({ db, onChange, onClear }) {
 
     db.logActivity(slotId, 'profile_opened', url);
     touch(slotId);
-    win.loadURL(url);
+    ready(slotId).then(() => !win.isDestroyed() && win.loadURL(url));
     onChange();
   }
 
@@ -158,9 +170,16 @@ function createProfiles({ db, onChange, onClear }) {
     onChange();
   }
 
+  function reloadWindow(slotId) {
+    const w = windows.get(slotId);
+    if (w && !w.isDestroyed()) w.webContents.reload();
+  }
+
+  const slotForSession = (ses) => slotBySession.get(ses) ?? null;
+
   const openIds = () => [...windows.entries()].filter(([, w]) => !w.isDestroyed()).map(([id]) => id);
 
-  return { open, close, clear, refreshStatus, refreshAll, openIds, partitionFor, webPreferencesFor, wireContents, urlFor, touch, NO_URL };
+  return { open, close, clear, ready, reloadWindow, sessionFor, slotForSession, refreshStatus, refreshAll, openIds, partitionFor, webPreferencesFor, wireContents, urlFor, touch, NO_URL };
 }
 
 module.exports = { createProfiles, partitionFor, cleanUserAgent };

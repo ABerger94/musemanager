@@ -5,8 +5,10 @@ import SettingsDialog from './components/SettingsDialog.jsx';
 import ActivityPanel from './components/ActivityPanel.jsx';
 import PanesView from './components/PanesView.jsx';
 import BroadcastBar from './components/BroadcastBar.jsx';
+import TeamsDialog from './components/TeamsDialog.jsx';
+import StatsStrip from './components/StatsStrip.jsx';
 import { btn } from './components/Modal.jsx';
-import { errMsg } from './lib/ui.js';
+import { DOT, errMsg } from './lib/ui.js';
 
 const api = window.muse;
 
@@ -19,15 +21,18 @@ export default function App() {
   const [tab, setTab] = useState('dashboard');
   const [editing, setEditing] = useState(null); // slot | 'new' | null
   const [showSettings, setShowSettings] = useState(false);
+  const [showTeams, setShowTeams] = useState(false);
+  const [teamFilter, setTeamFilter] = useState(null);
+  const [activityFilter, setActivityFilter] = useState(null);
   const [toast, setToast] = useState('');
   const [now, setNow] = useState(Date.now());
   const [dragId, setDragId] = useState(null);
 
   const load = useCallback(async () => {
-    const [s, a] = await Promise.all([api.getState(), api.activity.list({ limit: 40 })]);
+    const [s, a] = await Promise.all([api.getState(), api.activity.list({ limit: 100, slotId: activityFilter })]);
     setState(s);
     setActivity(a);
-  }, []);
+  }, [activityFilter]);
 
   useEffect(() => {
     load();
@@ -46,7 +51,7 @@ export default function App() {
   }, [toast]);
 
   // Docked panes draw above the page, so hide them while a dialog is open.
-  const overlay = !!editing || showSettings;
+  const overlay = !!editing || showSettings || showTeams;
   useEffect(() => {
     api.panes.hidden(overlay);
   }, [overlay]);
@@ -60,11 +65,19 @@ export default function App() {
   };
 
   const slots = state?.slots ?? [];
+  const teams = state?.teams ?? [];
+  const teamsBySlot = useMemo(() => {
+    const m = {};
+    for (const t of teams) for (const id of t.slotIds) (m[id] ??= []).push(t);
+    return m;
+  }, [teams]);
+  const shownTeam = teams.find((t) => t.id === teamFilter);
+  const inFilter = (s) => !shownTeam || shownTeam.slotIds.includes(s.id);
   const slotsById = useMemo(() => Object.fromEntries(slots.map((s) => [s.id, s])), [slots]);
   const panes = state?.settings.panes ?? { count: 2, slotIds: [] };
   const visibleIds = panes.slotIds.slice(0, panes.count).filter((id) => id && slotsById[id]);
-  const active = slots.filter((s) => !s.isBackup);
-  const backups = slots.filter((s) => s.isBackup);
+  const active = slots.filter((s) => !s.isBackup && inFilter(s));
+  const backups = slots.filter((s) => s.isBackup && inFilter(s));
   const signedIn = slots.filter((s) => s.signedIn).length;
   const defaultUrl = state?.settings.museUrl;
 
@@ -101,6 +114,7 @@ export default function App() {
     <SlotCard
       key={slot.id}
       slot={slot}
+      teams={teamsBySlot[slot.id]}
       now={now}
       canOpen={!!(slot.museUrl || defaultUrl)}
       onOpen={() => openInPane(slot.id)}
@@ -177,7 +191,7 @@ export default function App() {
       {tab === 'panes' ? (
         <main className="flex min-h-0 flex-1 flex-col gap-2 p-2">
           <PanesView panes={panes} slots={slots} onChange={savePanes} api={api} active={tab === 'panes'} />
-          <BroadcastBar slots={slots} visibleIds={visibleIds} api={api} />
+          <BroadcastBar slots={slots} teams={teams} visibleIds={visibleIds} api={api} />
         </main>
       ) : (
         <main className="flex-1 overflow-y-auto">
@@ -190,6 +204,30 @@ export default function App() {
                 </button>
               </div>
             )}
+
+            <StatsStrip slots={slots} stats={state.stats} now={now} selected={activityFilter} onSelect={setActivityFilter} />
+
+            <div className="flex flex-wrap items-center gap-1.5 text-sm">
+              <button className={`rounded-full px-3 py-1 ${!shownTeam ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`} onClick={() => setTeamFilter(null)}>
+                All accounts
+              </button>
+              {teams.map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setTeamFilter(t.id === teamFilter ? null : t.id)}
+                  className={`flex items-center gap-1.5 rounded-full px-3 py-1 ${
+                    t.id === teamFilter ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <span className={`h-2 w-2 rounded-sm ${DOT[t.color]}`} />
+                  {t.name}
+                  <span className="text-xs text-zinc-500">{t.slotIds.length}</span>
+                </button>
+              ))}
+              <button className={`${btn.ghost} ml-auto`} onClick={() => setShowTeams(true)}>
+                {teams.length ? 'Manage teams' : '+ Create a team'}
+              </button>
+            </div>
 
             <section className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-4">
               {active.map(renderCard)}
@@ -208,7 +246,14 @@ export default function App() {
               </section>
             )}
 
-            <ActivityPanel items={activity} slotsById={slotsById} now={now} />
+            <ActivityPanel
+              items={activity}
+              slots={slots}
+              slotsById={slotsById}
+              now={now}
+              filter={activityFilter}
+              onFilter={setActivityFilter}
+            />
           </div>
         </main>
       )}
@@ -216,14 +261,26 @@ export default function App() {
       {editing && (
         <SlotEditor
           slot={editing === 'new' ? null : editing}
+          teams={teams}
+          api={api}
           onClose={() => setEditing(null)}
-          onSave={(form) => (editing === 'new' ? api.slots.create(form) : api.slots.update(editing.id, form))}
+          onSave={async ({ teamIds, vpnEnabled, vpnProxy, ...fields }) => {
+            const slotBefore = editing === 'new' ? null : editing;
+            const saved = slotBefore ? await api.slots.update(slotBefore.id, fields) : await api.slots.create(fields);
+            // From here on it exists: a later error leaves the dialog editing it, so saving again won't duplicate it.
+            if (!slotBefore) setEditing(saved);
+            await api.slots.setTeams(saved.id, teamIds);
+            if (vpnEnabled || vpnProxy || slotBefore?.vpnEnabled || slotBefore?.vpnProxy) {
+              await api.slots.setNetwork(saved.id, { enabled: vpnEnabled, proxy: vpnProxy });
+            }
+          }}
           onDelete={run(async () => {
             await api.slots.remove(editing.id);
             setEditing(null);
           })}
         />
       )}
+      {showTeams && <TeamsDialog teams={teams} slots={slots} api={api} onClose={() => setShowTeams(false)} />}
       {showSettings && <SettingsDialog settings={state.settings} onSave={api.settings.update} onClose={() => setShowSettings(false)} />}
 
       {toast && (

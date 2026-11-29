@@ -37,4 +37,22 @@ export const ACTIVITY_LABEL = {
   pane_opened: 'Opened in pane',
   prompt_sent: 'Prompt sent',
   prompt_failed: 'Broadcast failed',
+  vpn_on: 'VPN on',
+  vpn_off: 'VPN off',
+};
+
+export const CHIP = {
+  violet: 'bg-violet-500/15 text-violet-300', sky: 'bg-sky-500/15 text-sky-300', emerald: 'bg-emerald-500/15 text-emerald-300',
+  amber: 'bg-amber-500/15 text-amber-300', rose: 'bg-rose-500/15 text-rose-300', fuchsia: 'bg-fuchsia-500/15 text-fuchsia-300',
+  teal: 'bg-teal-500/15 text-teal-300', orange: 'bg-orange-500/15 text-orange-300', lime: 'bg-lime-500/15 text-lime-300',
+  indigo: 'bg-indigo-500/15 text-indigo-300',
+};
+
+export const proxyHost = (url) => {
+  try {
+    const u = new URL(url);
+    return u.port ? `${u.hostname}:${u.port}` : u.hostname;
+  } catch {
+    return url;
+  }
 };

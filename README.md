@@ -25,7 +25,25 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 - **Panes** tab: pick a 1–4 layout and choose an account for each pane. **Open** on a card docks that account in a pane; **Window** pops it out on its own. A pane you close keeps running in the background (the card shows **Running**; ✕ on that badge stops it to free memory).
 - **Broadcast** box under the panes: type once, pick accounts (defaults to the visible panes; also *All signed in* / *None*), and press **Send** or Ctrl/⌘+Enter. It goes to each account in turn, the way you would: focus Muse's chat box, type, press Enter. Accounts that aren't in a pane get it too, in the background.
 - Each account reports **sent** (the chat box cleared), **unconfirmed** (typed, but the box didn't clear — look at that pane), or **failed** with a reason (e.g. signed out, chat box not found).
+- Team buttons in the broadcast box pick everyone on that team in one click.
 - If Muse's page ever confuses the auto-detection, set the chat box / send button CSS selectors under **Settings → Broadcast (advanced)**.
+
+### Teams
+
+**Manage teams** (Dashboard, above the cards) creates teams like *Builders* or *Writers*. Click accounts to add them; an account can be on more than one team. Teams filter the dashboard, show as tags on cards, and appear as one-click targets in the broadcast box. You can also set an account's teams from its **Edit** dialog.
+
+### Dashboard strip
+
+Tiles for accounts online, running, sent today, failed today, and on VPN, plus a per-account table for today. Click an account row (or use the dropdown on **Activity**) to see just that account's activity log.
+
+### VPN per account (off by default)
+
+In a slot's **Edit** dialog, tick **VPN** and enter a proxy endpoint: `socks5://host:port`, `http://host:port`, or `http://user:password@host:port`. Many VPN providers (Mullvad, NordVPN, Proton, PIA, …) give you SOCKS5/HTTP endpoints for exactly this.
+
+- Only that account's profile uses it; the rest of the app and your laptop stay on your normal connection.
+- **Fails closed:** if the proxy is down, that account goes offline instead of falling back to your real IP. WebRTC is also kept from leaking it.
+- Passwords are encrypted with your OS keychain (Windows DPAPI / macOS Keychain) and never shown again. Chromium can't log in to SOCKS proxies, so a proxy that needs a password must be HTTP/HTTPS.
+- **Test** shows the IP the account appears from, by asking `api.ipify.org` through that account's route.
 
 ## How it works
 
@@ -36,6 +54,8 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 | Signed-in status | A heuristic: the slot counts as signed in if its profile holds an httpOnly cookie for the Muse site. **Refresh status** re-checks every slot. |
 | Docked panes | `electron/panes.cjs`. One `WebContentsView` per account, placed over rectangles the dashboard reports. Views stay alive when hidden, so switching panes never reloads a chat. |
 | Broadcast | `electron/broadcast.cjs`. Finds the lowest visible text box, types with real input events, then submits and checks that the box cleared. |
+| Teams | `teams` + `slot_teams` tables |
+| Per-slot VPN | `electron/network.cjs`. Sets a proxy on the slot's own session before anything loads; answers proxy logins only with that slot's credentials. |
 | Activity log | `activity` table: slot created, opened, signed in or out, prompt sent or failed, profile cleared. The header shows **sent today**. |
 | Dashboard | React + Tailwind in `src/`, which talks to the main process only through `window.muse` (`electron/preload.cjs`) |
 
@@ -45,5 +65,5 @@ The app never sees or stores passwords. **Clear session** wipes a profile's cook
 
 1. ✅ Shell, account slots, per-account profiles, backup flag, notes, activity log
 2. ✅ Chat panes (1–4 side by side) and broadcast to selected accounts
-3. Teams, a stats strip (messages today, per-account log), per-slot VPN/proxy (the schema already has `vpn_enabled` and `vpn_proxy` columns)
+3. ✅ Teams, dashboard strip with per-account activity, per-slot VPN/proxy
 4. Polish and packaging

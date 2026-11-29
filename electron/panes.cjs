@@ -27,7 +27,7 @@ function createPanes({ db, profiles, getWindow }) {
     views.set(slotId, view);
     db.logActivity(slotId, 'pane_opened', url);
     profiles.touch(slotId);
-    view.webContents.loadURL(url);
+    profiles.ready(slotId).then(() => !view.webContents.isDestroyed() && view.webContents.loadURL(url));
     return view;
   }
 

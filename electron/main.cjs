@@ -4,6 +4,7 @@ const { openDb } = require('./db.cjs');
 const { createProfiles } = require('./profiles.cjs');
 const { createPanes } = require('./panes.cjs');
 const { sendTo } = require('./broadcast.cjs');
+const { createNetwork } = require('./network.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -13,6 +14,7 @@ if (process.env.MUSEMANAGER_USER_DATA) app.setPath('userData', process.env.MUSEM
 let db;
 let profiles;
 let panes;
+let network;
 let broadcasting = false;
 let mainWindow;
 
@@ -25,10 +27,16 @@ function snapshot() {
   const live = new Set(panes.liveIds());
   const startOfDay = new Date();
   startOfDay.setHours(0, 0, 0, 0);
+  const today = startOfDay.getTime();
   return {
     slots: db.listSlots().map((s) => ({ ...s, profileOpen: open.has(s.id), paneLive: live.has(s.id) })),
+    teams: db.listTeams(),
     settings: db.getSettings(),
-    stats: { sentToday: db.countActivity('prompt_sent', startOfDay.getTime()) },
+    stats: {
+      sentToday: db.countActivity('prompt_sent', today),
+      failedToday: db.countActivity('prompt_failed', today),
+      perSlotToday: db.activityCounts(today),
+    },
   };
 }
 
@@ -97,6 +105,40 @@ function registerIpc() {
     db.reorderSlots(ids);
     emitChanged();
   });
+
+  // Teams
+  handle('teams:create', (input) => {
+    const t = db.createTeam(input);
+    emitChanged();
+    return t;
+  });
+  handle('teams:update', (id, patch) => {
+    const t = db.updateTeam(id, patch);
+    emitChanged();
+    return t;
+  });
+  handle('teams:delete', (id) => {
+    db.deleteTeam(id);
+    emitChanged();
+  });
+  handle('slots:setTeams', (id, teamIds) => {
+    db.setSlotTeams(id, teamIds);
+    emitChanged();
+  });
+
+  // Per-slot VPN / proxy
+  handle('slots:setNetwork', async (id, cfg) => {
+    const before = db.getSlot(id);
+    const slot = await network.configure(id, cfg ?? {});
+    // Reload anything already open so it reconnects through the new route.
+    if (before && (before.vpnEnabled !== slot.vpnEnabled || before.vpnProxy !== slot.vpnProxy)) {
+      panes.reload(id);
+      profiles.reloadWindow(id);
+    }
+    emitChanged();
+    return slot;
+  });
+  handle('network:test', (id) => network.test(id, profiles.ready(id)));
 
   handle('profile:open', (id) => profiles.open(id));
   handle('profile:close', (id) => profiles.close(id));
@@ -167,7 +209,13 @@ function registerIpc() {
 
 app.whenReady().then(async () => {
   db = openDb(path.join(app.getPath('userData'), 'musemanager.sqlite'));
-  profiles = createProfiles({ db, onChange: emitChanged, onClear: (id) => panes.destroy(id) });
+  profiles = createProfiles({
+    db,
+    onChange: emitChanged,
+    onClear: (id) => panes.destroy(id),
+    onSession: (id, ses) => network.apply(id, ses),
+  });
+  network = createNetwork({ db, sessionFor: (id) => profiles.sessionFor(id), slotForSession: (ses) => profiles.slotForSession(ses) });
   panes = createPanes({ db, profiles, getWindow: () => mainWindow });
   registerIpc();
 

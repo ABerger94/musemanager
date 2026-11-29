@@ -14,6 +14,16 @@ contextBridge.exposeInMainWorld('muse', {
     update: (id, patch) => invoke('slots:update', id, patch),
     remove: (id) => invoke('slots:delete', id),
     reorder: (ids) => invoke('slots:reorder', ids),
+    setTeams: (id, teamIds) => invoke('slots:setTeams', id, teamIds),
+    setNetwork: (id, cfg) => invoke('slots:setNetwork', id, cfg),
+  },
+  teams: {
+    create: (input) => invoke('teams:create', input),
+    update: (id, patch) => invoke('teams:update', id, patch),
+    remove: (id) => invoke('teams:delete', id),
+  },
+  network: {
+    test: (id) => invoke('network:test', id),
   },
   profile: {
     open: (id) => invoke('profile:open', id),

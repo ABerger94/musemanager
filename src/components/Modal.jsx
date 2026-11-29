@@ -37,8 +37,8 @@ export const inputCls =
   'w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-violet-500 focus:outline-none';
 
 export const btn = {
-  primary: 'rounded-md bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-500 disabled:opacity-50',
-  ghost: 'rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800',
-  outline: 'rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800',
+  primary: 'whitespace-nowrap rounded-md bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-500 disabled:opacity-50',
+  ghost: 'whitespace-nowrap rounded-md px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800',
+  outline: 'whitespace-nowrap rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-200 hover:bg-zinc-800',
   danger: 'rounded-md px-3 py-1.5 text-sm text-rose-400 hover:bg-rose-500/10',
 };
