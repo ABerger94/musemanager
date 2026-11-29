@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { DOT } from '../lib/ui.js';
 import StatusChip from './StatusChip.jsx';
 
-const GRID = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-2 grid-rows-2' };
+const GRID = {
+  1: 'grid-cols-1',
+  2: 'grid-cols-2',
+  3: 'grid-cols-3',
+  4: 'grid-cols-2 grid-rows-2',
+  6: 'grid-cols-3 grid-rows-2',
+  9: 'grid-cols-3 grid-rows-3',
+};
 
 const iconBtn = 'rounded px-1.5 py-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100';
 
@@ -10,19 +17,26 @@ export default function PanesView({ panes, slots, onChange, api, active }) {
   const bodies = useRef([]);
   const container = useRef(null);
   const slotsById = Object.fromEntries(slots.map((s) => [s.id, s]));
-  const visible = panes.slotIds.slice(0, panes.count);
+  // Full-size focus on one pane (index into the grid), without changing the saved layout.
+  const [focused, setFocused] = useState(null);
+  const grid = panes.slotIds.slice(0, panes.count);
+  const focusValid = focused !== null && grid[focused];
+  const visible = focusValid ? grid.map((id, i) => (i === focused ? id : null)) : grid;
+  const shown = focusValid ? [focused] : grid.map((_, i) => i);
+  useEffect(() => setFocused(null), [panes.count]);
 
   // Tell main where each pane's rectangle is, so it can dock that account's view on top.
   const report = useCallback(() => {
     if (!active) return api.panes.layout([]);
-    const layout = visible.map((slotId, i) => {
+    const layout = shown.map((i) => {
+      const slotId = visible[i];
       const el = bodies.current[i];
       if (!slotId || !el) return null;
       const r = el.getBoundingClientRect();
       return { slotId, bounds: { x: r.left, y: r.top, width: r.width, height: r.height } };
     });
     api.panes.layout(layout.filter(Boolean));
-  }, [active, visible.join('|'), api]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, visible.join('|'), shown.join('|'), api]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useLayoutEffect(() => {
     report();
@@ -56,8 +70,9 @@ export default function PanesView({ panes, slots, onChange, api, active }) {
   };
 
   return (
-    <div ref={container} className={`grid min-h-0 flex-1 gap-2 ${GRID[panes.count]}`}>
-      {visible.map((slotId, i) => {
+    <div ref={container} className={`grid min-h-0 flex-1 gap-2 ${focusValid ? GRID[1] : GRID[panes.count]}`}>
+      {shown.map((i) => {
+        const slotId = visible[i];
         const slot = slotsById[slotId];
         return (
           <div key={i} className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-900/50">
@@ -103,6 +118,16 @@ export default function PanesView({ panes, slots, onChange, api, active }) {
                   <button className={iconBtn} title="Go to Muse home" aria-label="Go to Muse home" onClick={() => api.panes.home(slot.id)}>
                     ⌂
                   </button>
+                  {panes.count > 1 && (
+                    <button
+                      className={`${iconBtn} ${focusValid ? 'text-violet-300' : ''}`}
+                      title={focusValid ? 'Back to the grid' : 'Full size'}
+                      aria-label={focusValid ? 'Back to the grid' : 'Full size'}
+                      onClick={() => setFocused(focusValid ? null : i)}
+                    >
+                      {focusValid ? '⤡' : '⤢'}
+                    </button>
+                  )}
                   <button className={iconBtn} title="Pop out into its own window" aria-label="Pop out into its own window" onClick={() => api.profile.open(slot.id)}>
                     ⧉
                   </button>
@@ -114,7 +139,7 @@ export default function PanesView({ panes, slots, onChange, api, active }) {
             </div>
             <div ref={(el) => (bodies.current[i] = el)} className="relative min-h-0 flex-1">
               <div className="absolute inset-0 flex items-center justify-center text-sm text-zinc-600">
-                {slot ? 'Loading…' : 'Pick an account above'}
+                {slot ? (slot.status?.state === 'asleep' ? 'Waking up…' : 'Loading…') : 'Pick an account above'}
               </div>
             </div>
           </div>

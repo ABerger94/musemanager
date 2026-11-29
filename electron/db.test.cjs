@@ -57,9 +57,13 @@ test('reorder and cascade delete of activity', () => {
 test('pane layout and broadcast settings are validated', () => {
   const db = fresh();
   const [a, b] = db.listSlots().map((s) => s.id);
-  const s = db.updateSettings({ panes: { count: 9, slotIds: [a, 'bogus', b] }, composerSelector: '  textarea#msg ' });
+  const s = db.updateSettings({ panes: { count: 7, slotIds: [a, 'bogus', b] }, composerSelector: '  textarea#msg ' });
   assert.equal(s.panes.count, 2);
-  assert.deepEqual(s.panes.slotIds, [a, null, b, null]);
+  assert.deepEqual(s.panes.slotIds, [a, null, b, null, null, null, null, null, null]);
+  assert.equal(db.updateSettings({ panes: { count: 9, slotIds: [] } }).panes.count, 9);
+  assert.equal(db.updateSettings({ panes: { count: 5, slotIds: [] } }).panes.count, 2);
+  assert.equal(db.updateSettings({ sleepAfterMin: -3 }).sleepAfterMin, 20);
+  assert.equal(db.updateSettings({ sleepAfterMin: 0 }).sleepAfterMin, 0);
   assert.equal(s.composerSelector, 'textarea#msg');
   db.logActivity(a, 'prompt_sent', 'hi');
   assert.equal(db.countActivity('prompt_sent', 0), 1);

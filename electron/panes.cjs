@@ -7,6 +7,9 @@ function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = (
   const views = new Map(); // slotId -> WebContentsView
   const attached = new Set();
   let hidden = false;
+  const lastUsed = new Map(); // slotId -> time it was last on screen / typed into / focused
+  const slept = new Set(); // put to sleep to save memory; reloads when shown again
+  const used = (id) => lastUsed.set(id, Date.now());
   let lastLayout = [];
 
   function ensure(slotId) {
@@ -17,12 +20,18 @@ function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = (
     const url = profiles.urlFor(slot);
     if (!url) throw new Error(profiles.NO_URL);
 
+    slept.delete(slotId);
+    used(slotId);
     view = new WebContentsView({ webPreferences: profiles.webPreferencesFor(slotId) });
     view.setBackgroundColor('#0b0b10');
     profiles.wireContents(view.webContents, slotId);
     // Lets the dashboard show which panes are making sound.
     view.webContents.on('audio-state-changed', () => onChange());
-    view.webContents.on('focus', () => onFocus(slotId));
+    view.webContents.on('focus', () => {
+      used(slotId);
+      onFocus(slotId);
+    });
+    view.webContents.on('before-input-event', () => used(slotId));
     view.webContents.on('destroyed', () => {
       views.delete(slotId);
       attached.delete(slotId);
@@ -73,6 +82,7 @@ function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = (
       }
     }
     for (const [id, b] of want) {
+      used(id);
       const v = views.get(id);
       if (!attached.has(id)) {
         win.contentView.addChildView(v);
@@ -115,6 +125,7 @@ function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = (
   // inside the window, so Chromium treats it as visible, but covered, so you never see it.
   async function withInput(slotId, fn) {
     const view = ensure(slotId);
+    used(slotId);
     const win = getWindow();
     if (attached.has(slotId) || !win || win.isDestroyed()) return fn(view.webContents);
     const [w, h] = win.getContentSize();
@@ -137,9 +148,28 @@ function createPanes({ db, profiles, getWindow, onChange = () => {}, onFocus = (
     return wc ? { audible: wc.isCurrentlyAudible(), muted: wc.isAudioMuted() } : { audible: false, muted: false };
   }
 
+  // Free memory: unload accounts that aren't on screen and haven't been used for a while.
+  // Never while Muse is working on something or playing audio.
+  function sleepIdle(minutes, isBusy) {
+    if (!minutes) return [];
+    const cutoff = Date.now() - minutes * 60_000;
+    const out = [];
+    for (const id of [...views.keys()]) {
+      if (attached.has(id)) continue;
+      const wc = contents(id);
+      if (!wc || wc.isCurrentlyAudible() || isBusy(id)) continue;
+      if ((lastUsed.get(id) ?? 0) > cutoff) continue;
+      destroy(id);
+      slept.add(id);
+      out.push(id);
+    }
+    return out;
+  }
+
+  const isAsleep = (id) => slept.has(id) && !views.has(id);
   const liveIds = () => [...views.keys()];
 
-  return { ensure, withInput, setMuted, audioState, setLayout, setHidden, contents, reload, back, home, destroy, liveIds };
+  return { ensure, withInput, setMuted, audioState, sleepIdle, isAsleep, setLayout, setHidden, contents, reload, back, home, destroy, liveIds };
 }
 
 module.exports = { createPanes };

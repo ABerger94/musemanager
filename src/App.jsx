@@ -113,13 +113,17 @@ export default function App() {
 
   // "Open" on a card: show that account in a pane (reusing an empty pane, or growing the grid).
   function openInPane(slotId) {
-    const ids = Array.from({ length: 4 }, (_, i) => panes.slotIds[i] ?? null);
+    const ids = Array.from({ length: 9 }, (_, i) => panes.slotIds[i] ?? null);
     let count = panes.count;
     if (!ids.slice(0, count).includes(slotId)) {
       const existing = ids.indexOf(slotId);
       if (existing !== -1) ids[existing] = null;
       let at = ids.slice(0, count).indexOf(null);
-      if (at === -1 && count < 4) at = count++;
+      if (at === -1 && count < 9) {
+        // Grow to the next layout size
+        at = count;
+        count = [1, 2, 3, 4, 6, 9].find((n) => n > count);
+      }
       if (at === -1) at = count - 1;
       ids[at] = slotId;
     }
@@ -193,7 +197,7 @@ export default function App() {
           {tab === 'panes' ? (
             <div className="flex items-center gap-1 text-xs text-zinc-400">
               Layout
-              {[1, 2, 3, 4].map((n) => (
+              {[1, 2, 3, 4, 6, 9].map((n) => (
                 <button
                   key={n}
                   className={`h-7 w-7 rounded-md ${panes.count === n ? 'bg-violet-600 text-white' : 'hover:bg-zinc-800'}`}

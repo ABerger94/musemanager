@@ -11,6 +11,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   const [replySelector, setReplySel] = useState(settings.replySelector);
   const [busySelector, setBusySel] = useState(settings.busySelector);
   const [notifyOnDone, setNotify] = useState(settings.notifyOnDone);
+  const [sleepAfterMin, setSleep] = useState(settings.sleepAfterMin);
   const [error, setError] = useState('');
   const [info, setInfo] = useState(null);
   useEffect(() => {
@@ -21,7 +22,7 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   async function save(e) {
     e?.preventDefault();
     try {
-      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, notifyOnDone });
+      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, notifyOnDone, sleepAfterMin });
       onClose();
     } catch (err) {
       setError(errMsg(err));
@@ -64,6 +65,16 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
               <span className="block text-xs text-zinc-500">A desktop notification, only while you're in another app.</span>
             </span>
           </label>
+          <Field label="Sleep idle panes after" hint="Accounts you aren't looking at are unloaded to save memory (each uses a few hundred MB). Never while working or playing audio; they reload when shown or broadcast to.">
+            <select className={inputCls} value={sleepAfterMin} onChange={(e) => setSleep(Number(e.target.value))}>
+              {[5, 10, 20, 30, 60, 120].map((m) => (
+                <option key={m} value={m}>
+                  {m < 60 ? `${m} minutes` : `${m / 60} hour${m > 60 ? 's' : ''}`}
+                </option>
+              ))}
+              <option value={0}>Never</option>
+            </select>
+          </Field>
           <Field label="Pop-up windows" hint="In your browser, pop-ups aren't signed in as that account, so sign-in pop-ups (like Sign in with Google) need the in-app option.">
             <select className={inputCls} value={popupMode} onChange={(e) => setPopupMode(e.target.value)}>
               <option value="app">In the app, as that account (recommended)</option>

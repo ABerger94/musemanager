@@ -382,6 +382,12 @@ app.whenReady().then(async () => {
   profiles.refreshAll().catch(() => {});
   // Sign-in watchdog: re-check every few minutes so a dropped account shows up before you broadcast to it.
   setInterval(() => profiles.refreshAll().catch(() => {}), 5 * 60_000);
+  // Put idle background panes to sleep (Settings → "Sleep idle panes after").
+  setInterval(() => {
+    const slept = panes.sleepIdle(db.getSettings().sleepAfterMin, monitor.isBusy);
+    for (const id of slept) db.logActivity(id, 'pane_slept');
+    if (slept.length) emitChanged();
+  }, Number(process.env.MUSEMANAGER_SLEEP_CHECK_MS) || 60_000);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();

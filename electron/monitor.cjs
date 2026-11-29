@@ -197,6 +197,7 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
     const slot = db.getSlot(id);
     const s = get(id);
     let state = s.state;
+    if (panes.isAsleep(id) && (state === 'idle' || state === 'ready')) state = 'asleep';
     if (!slot?.signedIn && state !== 'working' && state !== 'error') state = 'signed_out';
     return { state, since: s.since, error: s.error, lastReply: s.lastReply ? s.lastReply.slice(0, 300) : '' };
   }
@@ -206,7 +207,9 @@ function createMonitor({ db, panes, onChange, onReplyReady }) {
   }
 
   schedule();
-  return { beginTurn, markSent, markFailed, seen, statusOf, forget, probeScript };
+  const isBusy = (id) => get(id).state === 'working';
+
+  return { beginTurn, markSent, markFailed, seen, statusOf, forget, isBusy, probeScript };
 }
 
 module.exports = { createMonitor, probeScript };

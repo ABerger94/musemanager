@@ -4,6 +4,9 @@
 const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
 
+const PANE_COUNTS = [1, 2, 3, 4, 6, 9];
+const MAX_PANES = 9;
+
 const COLORS = ['violet', 'sky', 'emerald', 'amber', 'rose', 'fuchsia', 'teal', 'orange', 'lime', 'indigo'];
 
 const MIGRATIONS = [
@@ -198,10 +201,15 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         replySelector: api.getSetting('replySelector', ''),
         busySelector: api.getSetting('busySelector', ''),
         notifyOnDone: api.getSetting('notifyOnDone', true),
+        sleepAfterMin: api.getSetting('sleepAfterMin', 20), // 0 = never
       };
     },
     updateSettings(patch = {}) {
       if ('museUrl' in patch) api.setSetting('museUrl', normalizeUrl(patch.museUrl, true));
+      if ('sleepAfterMin' in patch) {
+        const m = Number(patch.sleepAfterMin);
+        api.setSetting('sleepAfterMin', Number.isFinite(m) && m >= 0 ? Math.min(m, 24 * 60) : 20);
+      }
       if ('notifyOnDone' in patch) api.setSetting('notifyOnDone', !!patch.notifyOnDone);
       for (const k of ['composerSelector', 'sendSelector', 'replySelector', 'busySelector']) {
         if (k in patch) api.setSetting(k, String(patch[k] ?? '').trim().slice(0, 500));
@@ -209,9 +217,9 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       if ('micEnabled' in patch) api.setSetting('micEnabled', !!patch.micEnabled);
       if ('popupMode' in patch) api.setSetting('popupMode', patch.popupMode === 'browser' ? 'browser' : 'app');
       if ('panes' in patch) {
-        const count = [1, 2, 3, 4].includes(patch.panes?.count) ? patch.panes.count : 2;
+        const count = PANE_COUNTS.includes(patch.panes?.count) ? patch.panes.count : 2;
         const known = new Set(api.listSlots().map((s) => s.id));
-        const slotIds = Array.from({ length: 4 }, (_, i) => {
+        const slotIds = Array.from({ length: MAX_PANES }, (_, i) => {
           const id = patch.panes?.slotIds?.[i];
           return known.has(id) ? id : null;
         });
