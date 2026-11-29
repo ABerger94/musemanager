@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Modal, { Field, inputCls, btn } from './Modal.jsx';
 import { COLORS, DOT, errMsg } from '../lib/ui.js';
 
@@ -25,28 +25,35 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e }));
 
 
-  // Reads the chosen image and downscales it to at most 256px, stored as a data URL on the slot.
+  const fileRef = useRef(null);
+  const [avatarMsg, setAvatarMsg] = useState('');
+
+  // Reads the chosen image as a data URL (never a blob: URL - the app's CSP does not allow those),
+  // downscales it to at most 256px, and stores it on the slot.
   function pickAvatar(e) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      const scale = Math.min(1, 256 / Math.max(img.width, img.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-      setForm((f) => ({ ...f, avatar: canvas.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.85) }));
+    setAvatarMsg('Reading image...');
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 256 / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        setForm((f) => ({ ...f, avatar: canvas.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.85) }));
+        setAvatarMsg('Image ready - hit Save to keep it.');
+      };
+      img.onerror = () => setAvatarMsg('That image could not be decoded.');
+      img.src = String(reader.result);
     };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      setError('That image could not be read.');
-    };
-    img.src = url;
+    reader.onerror = () => setAvatarMsg('That file could not be read.');
+    reader.readAsDataURL(file);
   }
+
   const toggleTeam = (id) =>
     setForm((f) => ({ ...f, teamIds: f.teamIds.includes(id) ? f.teamIds.filter((t) => t !== id) : [...f.teamIds, id] }));
 
@@ -133,16 +140,17 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
                 {(form.name || '?').trim().charAt(0).toUpperCase()}
               </span>
             )}
-            <label className={btn.outline}>
-              Choose image…
-              <input type="file" accept="image/*" className="hidden" onChange={pickAvatar} />
-            </label>
+            <button type="button" className={btn.outline} onClick={() => fileRef.current?.click()}>
+              Choose image...
+            </button>
+            <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={pickAvatar} />
             {form.avatar && (
               <button type="button" className={btn.ghost} onClick={() => setForm((f) => ({ ...f, avatar: '' }))}>
                 Remove
               </button>
             )}
           </div>
+          {avatarMsg && <p className="mt-2 text-xs text-zinc-400">{avatarMsg}</p>}
         </Field>
         <Field label="Muse URL override" hint="Leave blank to use the URL from Settings.">
           <input className={inputCls} value={form.museUrl} onChange={set('museUrl')} placeholder="(uses default)" />
