@@ -41,8 +41,7 @@ These work even while you're typing in a Muse pane. On a Mac, use ⌘ instead of
 | | |
 |---|---|
 | Ctrl+Shift+D / Ctrl+Shift+P | Dashboard / Panes |
-| Ctrl+Shift+F | Phone companion | `electron/companion-server.cjs` (HTTP server and API, built-in Node only), `electron/companion-auth.cjs` (pairing, hashed device tokens, tickets), `companion/` (the phone page). Devices are stored in `companion_devices`. |
-| Flows |
+| Ctrl+Shift+F | Flows |
 | Ctrl+Shift+B | Jump to the broadcast box (Ctrl+Enter sends) |
 | Ctrl+Shift+N | Add an account slot |
 | Ctrl+Shift+R | Refresh sign-in status |
