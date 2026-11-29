@@ -41,7 +41,8 @@ These work even while you're typing in a Muse pane. On a Mac, use ⌘ instead of
 | | |
 |---|---|
 | Ctrl+Shift+D / Ctrl+Shift+P | Dashboard / Panes |
-| Ctrl+Shift+F | Flows |
+| Ctrl+Shift+F | Phone companion | `electron/companion-server.cjs` (HTTP server and API, built-in Node only), `electron/companion-auth.cjs` (pairing, hashed device tokens, tickets), `companion/` (the phone page). Devices are stored in `companion_devices`. |
+| Flows |
 | Ctrl+Shift+B | Jump to the broadcast box (Ctrl+Enter sends) |
 | Ctrl+Shift+N | Add an account slot |
 | Ctrl+Shift+R | Refresh sign-in status |
@@ -139,6 +140,26 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 
   Either can ask before each message.
 
+### Phone companion (over Tailscale)
+
+<img src="docs/phone.png" width="260" alt="Phone companion">
+
+Your phone becomes a remote for the laptop. You can broadcast to any account or team (files too), read captured replies as they arrive, and run, approve and **stop** flows. All accounts stay signed in on the laptop only. The phone never loads Muse and holds no Muse sign-ins.
+
+**Set up (once)**
+1. Install Tailscale on the laptop and the iPhone, signed in to the same tailnet.
+2. In Muse Manager, go to **Settings → Phone companion** and tick it on. The first time, Windows may ask whether Muse Manager can use the network; click **Allow**.
+3. Click **Pair a phone** and scan the QR code with the iPhone camera. Name the phone and tap **Pair**. Optionally, use Safari's Share → **Add to Home Screen**.
+
+**How it's protected**
+- **Tailscale only:** the server listens only on the laptop's Tailscale address, port 3939 (found when the app starts and re-checked every 30 s). It never listens on Wi-Fi or other networks. If Tailscale is down, it can't be reached at all. Traffic is encrypted by Tailscale, even though the address starts with `http://`.
+- **Pairing codes:** single-use and valid for 5 minutes. The phone then gets its own device token, and the laptop stores only a hash of it. The token travels in an `Authorization` header, never in a URL. The live-update stream uses one-minute, single-use tickets instead.
+- **Revoking:** revoke any phone in Settings. Turning the companion **off revokes every phone at once**. Pairings and revocations are kept in the database, so they survive restarts.
+- **Logging:** every action from the phone appears in the activity log as "Phone", with the device name (never the token).
+- **Same limits as the desktop:** the phone can do what the desktop does with broadcasts and flows (including approvals), and nothing more. Settings, sign-ins, account changes and live panes stay on the laptop.
+- **What the phone shows:** **"Can't reach the laptop"** means Tailscale is off, the laptop is asleep, or Muse Manager or the companion is off. **"This phone's access was turned off"** means it was revoked; pair again.
+- **While the desktop is locked:** with the app lock on, the phone keeps working. Messages are typed into accounts out of sight, underneath the lock screen.
+
 ### Voice and pop-ups
 
 - **Microphone:** Muse can use the mic for voice chat. Only Muse's own site (and its subdomains) gets it; other sites and embedded frames are refused, and the camera is never granted. The first time an account uses the mic it's noted in the activity log. To turn it off for every account, untick **Settings → Microphone for voice chat**.
@@ -214,3 +235,4 @@ The app never sees or stores passwords. **Clear session** wipes a profile's cook
 
 6. ✅ Files in broadcasts
 7. ✅ Agents working together: flows, judge/agreement, brief and shelf, roles, @mentions, triggers and routines, guardrails
+8. ✅ Phone companion over Tailscale (Route 2)
