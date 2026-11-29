@@ -22,7 +22,8 @@ npm install
 npm run dev      # hot-reloading dashboard + Electron
 # or
 npm start        # production build, then launch
-npm test         # database tests
+npm test         # unit tests
+npm run e2e      # end-to-end: launches the real app against a fake Muse (on Linux, run under xvfb-run)
 ```
 
 Requires Node 22+.

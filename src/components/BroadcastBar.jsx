@@ -60,7 +60,7 @@ export default function BroadcastBar({ slots, teams = [], visibleIds, api }) {
 
   return (
     <div className="shrink-0 rounded-lg border border-zinc-800 bg-zinc-900/70 p-3">
-      <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
+      <div data-testid="targets" className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
         <span className="mr-1 font-semibold uppercase tracking-wide text-zinc-500">Send to</span>
         {slots.map((s) => {
           const on = targets.has(s.id);
