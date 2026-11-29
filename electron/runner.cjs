@@ -151,10 +151,21 @@ function createRunner({ db, deliver, waitForReply, isBusy = () => false, briefTe
       }
       if (typeof decision.text === 'string' && decision.text.trim()) text = decision.text;
     }
-    // Don't talk over an agent that's still busy with something else
+    // Don't talk over an agent that's still busy with something else. Say so in the
+    // timeline: a silent wait here once made a healthy run look dead (2026-11-29).
+    let waited = false;
+    if (isBusy(slotId)) {
+      waited = true;
+      db.addRunEvent(st.runId, 'note', slotId, `Waiting for ${slotName(slotId)} to finish before sending…`);
+      onChange();
+    }
     for (let i = 0; i < 300 && isBusy(slotId); i++) {
       checkStop(st);
       await sleep(1000);
+    }
+    if (waited && isBusy(slotId)) {
+      db.addRunEvent(st.runId, 'note', slotId, `${slotName(slotId)} is still busy after 5 minutes; sending anyway`);
+      onChange();
     }
     st.messages++;
     db.updateRun(st.runId, { messages: st.messages });
