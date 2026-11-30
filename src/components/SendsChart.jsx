@@ -41,7 +41,14 @@ export default function SendsChart({ counts }) {
         <span className="text-zinc-500">last 14 days · {total} total</span>
       </figcaption>
       <div ref={box} className="w-full" />
-      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block" role="img" aria-label={`Prompts sent per day: ${days.map((d) => `${fmt(d.date)} ${d.n}`).join(', ')}`}>
+      <svg
+        width={W}
+        height={H}
+        viewBox={`0 0 ${W} ${H}`}
+        className="block"
+        role="img"
+        aria-label={`Prompts sent per day: ${days.map((d) => `${fmt(d.date)} ${d.n}`).join(', ')}`}
+      >
         {[0, top / 2, top].map((v) => (
           <g key={v}>
             <line x1={padL} x2={W} y1={y(v)} y2={y(v)} stroke="#27272a" strokeWidth="1" />

@@ -15,7 +15,10 @@ test('per-account VPN with password, and team broadcast', async () => {
     assert.equal(milk.vpnProxy, 'http://agent@127.0.0.1:4612', 'password is not kept in the address');
     assert.equal(milk.vpnHasPassword, true);
 
-    const team = await win.evaluate((ids) => window.muse.teams.create({ name: 'Builders' }).then((t) => window.muse.teams.update(t.id, { slotIds: ids })), [id.Milk, id.Boo]);
+    const team = await win.evaluate(
+      (ids) => window.muse.teams.create({ name: 'Builders' }).then((t) => window.muse.teams.update(t.id, { slotIds: ids })),
+      [id.Milk, id.Boo],
+    );
     assert.equal(team.slotIds.length, 2);
 
     await win.click('button:text-is("Panes")');

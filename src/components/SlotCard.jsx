@@ -19,11 +19,7 @@ export default function SlotCard({ slot, teams = [], now, canOpen, onOpen, onPop
           <div className="flex items-center gap-2">
             <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${DOT[slot.color]}`} />
             <h3 className="truncate text-lg font-semibold">{slot.name}</h3>
-            {slot.isBackup && (
-              <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-400">
-                Backup
-              </span>
-            )}
+            {slot.isBackup && <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-400">Backup</span>}
           </div>
           <p className="mt-0.5 truncate text-sm text-zinc-400" title={slot.login}>
             {slot.login || <span className="italic text-zinc-600">no login set</span>}
@@ -67,7 +63,12 @@ export default function SlotCard({ slot, teams = [], now, canOpen, onOpen, onPop
           <span className="min-w-0 flex-1 truncate" title={slot.role}>
             🎭 {slot.role}
           </span>
-          <button className="shrink-0 rounded px-1.5 py-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200" onClick={onSendRole} disabled={!canOpen} title="Send this role to the agent now">
+          <button
+            className="shrink-0 rounded px-1.5 py-0.5 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200"
+            onClick={onSendRole}
+            disabled={!canOpen}
+            title="Send this role to the agent now"
+          >
             Send role
           </button>
         </div>
@@ -98,12 +99,7 @@ export default function SlotCard({ slot, teams = [], now, canOpen, onOpen, onPop
       )}
 
       <div className="mt-3 flex items-center gap-1">
-        <button
-          className={btn.primary}
-          onClick={onOpen}
-          disabled={!canOpen}
-          title={canOpen ? '' : 'Set the Muse URL in Settings first'}
-        >
+        <button className={btn.primary} onClick={onOpen} disabled={!canOpen} title={canOpen ? '' : 'Set the Muse URL in Settings first'}>
           {slot.signedIn ? 'Open' : 'Sign in'}
         </button>
         <button className={btn.ghost} onClick={onPopOut} disabled={!canOpen} title="Open in its own window">

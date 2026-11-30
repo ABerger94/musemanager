@@ -132,7 +132,11 @@ function startBroadcast({ text: rawText, slotIds, filePaths = [] }) {
     for (const id of ids) {
       const slot = db.getSlot(id);
       const withBrief = fillFlowVars(text, { brief: briefText() });
-      const sentPrompt = renderPrompt(withBrief, slot, teams.filter((t) => t.slotIds.includes(id)).map((t) => t.name));
+      const sentPrompt = renderPrompt(
+        withBrief,
+        slot,
+        teams.filter((t) => t.slotIds.includes(id)).map((t) => t.name),
+      );
       const r = await delivery.deliver(id, sentPrompt, { files, broadcastId });
       results.push({ slotId: id, ...r });
       emitChanged();
@@ -162,7 +166,17 @@ function companionHandlers() {
     touchDevice: (id) => db.touchDevice(id),
     deviceActive: (id) => db.listDevices().some((d) => d.id === id && !d.revokedAt),
     state: () => ({
-      slots: db.listSlots().map((s) => ({ id: s.id, name: s.name, color: s.color, avatar: s.avatar, isBackup: s.isBackup, signedIn: s.signedIn, status: monitor.statusOf(s.id).state })),
+      slots: db
+        .listSlots()
+        .map((s) => ({
+          id: s.id,
+          name: s.name,
+          color: s.color,
+          avatar: s.avatar,
+          isBackup: s.isBackup,
+          signedIn: s.signedIn,
+          status: monitor.statusOf(s.id).state,
+        })),
       teams: db.listTeams().map((t) => ({ id: t.id, name: t.name, color: t.color, slotIds: t.slotIds })),
       sentToday: db.countActivity('prompt_sent', startOfDay()),
       desktopLocked: lock.isLocked(),
@@ -234,7 +248,12 @@ function companionHandlers() {
       if (!r) return null;
       const n = names();
       const a = runner.active().find((x) => x.runId === id);
-      return { ...r, events: r.events.map((e) => ({ ...e, name: n[e.slotId] ?? null })), pending: a?.pending ? { ...a.pending, name: n[a.pending.slotId] } : null, maxMessages: a?.maxMessages };
+      return {
+        ...r,
+        events: r.events.map((e) => ({ ...e, name: n[e.slotId] ?? null })),
+        pending: a?.pending ? { ...a.pending, name: n[a.pending.slotId] } : null,
+        maxMessages: a?.maxMessages,
+      };
     },
     decide: (runId, decision) => {
       try {
@@ -252,7 +271,13 @@ function companionHandlers() {
         createdAt: b.createdAt,
         runId: b.runId,
         attachments: b.attachments.map((f) => f.name),
-        targets: b.targets.map((t) => ({ slotId: t.slotId, name: n[t.slotId], status: t.status === 'pending' ? 'queued' : t.status, reply: t.reply ? t.reply.slice(0, 20000) : null, replyAt: t.replyAt })),
+        targets: b.targets.map((t) => ({
+          slotId: t.slotId,
+          name: n[t.slotId],
+          status: t.status === 'pending' ? 'queued' : t.status,
+          reply: t.reply ? t.reply.slice(0, 20000) : null,
+          replyAt: t.replyAt,
+        })),
       }));
     },
     reread: async (broadcastId, slotId) => {
@@ -281,7 +306,12 @@ function companionHandlers() {
     },
     brief: () => {
       const n = names();
-      return { brief: db.getSettings().brief, invite: db.getSettings().briefInvite, proposals: db.listProposals().map((p) => ({ ...p, name: n[p.slotId] ?? 'an agent' })), history: db.listProposalHistory(20).map((p) => ({ ...p, name: n[p.slotId] ?? 'an agent' })) };
+      return {
+        brief: db.getSettings().brief,
+        invite: db.getSettings().briefInvite,
+        proposals: db.listProposals().map((p) => ({ ...p, name: n[p.slotId] ?? 'an agent' })),
+        history: db.listProposalHistory(20).map((p) => ({ ...p, name: n[p.slotId] ?? 'an agent' })),
+      };
     },
     decideProposal: (id, accept) => {
       db.decideProposal(id, accept);
@@ -396,7 +426,9 @@ function companionHandlers() {
     pushState: (deviceId) => ({ ...db.devicePush(deviceId), preview: db.getSettings().pushPreview }),
     pushTest: async (deviceId) => {
       const r = await phonePush('test', { title: 'Muse Manager', body: 'Notifications are working.', tag: 'test', url: '/' }, { onlyDevice: deviceId });
-      return r.length ? { ok: r[0].status >= 200 && r[0].status < 300, status: r[0].status, error: r[0].error } : { ok: false, error: 'Notifications are off for this phone' };
+      return r.length
+        ? { ok: r[0].status >= 200 && r[0].status < 300, status: r[0].status, error: r[0].error }
+        : { ok: false, error: 'Notifications are off for this phone' };
     },
   };
 }
@@ -420,7 +452,11 @@ async function phonePush(kind, payload, { urgency = 'normal', onlyDevice = null 
   for (const d of db.pushDevices()) {
     if (onlyDevice && d.id !== onlyDevice) continue;
     if (kind !== 'test' && d.prefs[kind] === false) continue;
-    const r = await webpush.send(d.sub, { kind, ...payload }, { vapidKeys: vapidKeys(), subject: PUSH_SUBJECT, urgency, topic: payload.tag?.replace(/[^\w-]/g, '').slice(0, 32) });
+    const r = await webpush.send(
+      d.sub,
+      { kind, ...payload },
+      { vapidKeys: vapidKeys(), subject: PUSH_SUBJECT, urgency, topic: payload.tag?.replace(/[^\w-]/g, '').slice(0, 32) },
+    );
     if (r.status === 404 || r.status === 410) db.setDevicePush(d.id, null, d.prefs); // the phone dropped this subscription
     out.push({ device: d.label, status: r.status, error: r.error });
   }
@@ -459,7 +495,16 @@ function watchRunsForPhones() {
     seenPending.add(key);
     const run = db.getRun(a.runId);
     const to = db.getSlot(a.pending.slotId)?.name ?? 'an agent';
-    phonePush('approvals', { title: 'A flow needs your OK', body: `${run?.name ?? 'Flow'}: send the next message to ${to}?`, tag: `approve-${a.runId}`, url: `/#tab=flows&run=${a.runId}` }, { urgency: 'high' }).catch(() => {});
+    phonePush(
+      'approvals',
+      {
+        title: 'A flow needs your OK',
+        body: `${run?.name ?? 'Flow'}: send the next message to ${to}?`,
+        tag: `approve-${a.runId}`,
+        url: `/#tab=flows&run=${a.runId}`,
+      },
+      { urgency: 'high' },
+    ).catch(() => {});
   }
   for (const id of lastActiveRuns) {
     if (nowActive.has(id)) continue;
@@ -510,9 +555,7 @@ function companionState() {
 function briefText() {
   const { brief, briefInvite } = db.getSettings();
   if (!brief.trim()) return '';
-  return briefInvite
-    ? `${brief.trim()}\n\n(If you learn something everyone on the project should know, add a line starting with "BRIEF+: ".)`
-    : brief.trim();
+  return briefInvite ? `${brief.trim()}\n\n(If you learn something everyone on the project should know, add a line starting with "BRIEF+: ".)` : brief.trim();
 }
 
 // Every finished reply passes through here.
@@ -529,7 +572,13 @@ function onReply(slotId, reply, broadcastId, meta) {
   // Agents suggest additions to the shared brief with "BRIEF+:" lines; you approve them.
   const newProposals = findProposals(reply);
   for (const text of newProposals) db.addProposal(slotId, text);
-  if (newProposals.length) phonePush('proposals', { title: 'Brief suggestion waiting', body: newProposals[0].replace(/\s+/g, ' ').slice(0, 140), tag: 'proposals', url: '/#tab=more' }).catch(() => {});
+  if (newProposals.length)
+    phonePush('proposals', {
+      title: 'Brief suggestion waiting',
+      body: newProposals[0].replace(/\s+/g, ' ').slice(0, 140),
+      tag: 'proposals',
+      url: '/#tab=more',
+    }).catch(() => {});
 
   // "@Boo: ..." hands a message to Boo and brings the answer back, up to a few hops.
   // Only for replies outside a flow (or inside an earlier hand-off), so flows stay predictable.
@@ -581,11 +630,21 @@ function fireTrigger(t, input, origin) {
       const agents = [].concat(t.to ?? []).filter((id) => db.getSlot(id));
       if (!agents.length) throw new Error('No agent to send to');
       runId = runner.start(
-        { name: t.name || (origin === 'routine' ? 'Routine' : 'Trigger'), steps: [{ type: 'ask', agents, prompt: t.prompt || '{{input}}' }], options: { approval: t.approval ? 'each' : 'auto' } },
+        {
+          name: t.name || (origin === 'routine' ? 'Routine' : 'Trigger'),
+          steps: [{ type: 'ask', agents, prompt: t.prompt || '{{input}}' }],
+          options: { approval: t.approval ? 'each' : 'auto' },
+        },
         { input, origin },
       );
     }
-    if (origin === 'trigger') phonePush('triggers', { title: `Trigger fired: ${t.name || 'Trigger'}`, body: 'A reply set off one of your automations.', tag: `trig-${t.id}`, url: '/#tab=flows' }).catch(() => {});
+    if (origin === 'trigger')
+      phonePush('triggers', {
+        title: `Trigger fired: ${t.name || 'Trigger'}`,
+        body: 'A reply set off one of your automations.',
+        tag: `trig-${t.id}`,
+        url: '/#tab=flows',
+      }).catch(() => {});
     return runId;
   } catch (e) {
     db.logActivity(null, 'trigger_failed', `${t.name || 'Trigger'}: ${e.message}`);
@@ -843,7 +902,10 @@ function registerIpc() {
     const bytes = Buffer.from(data ?? []);
     if (!bytes.length) throw new Error('That file is empty');
     if (bytes.length > MAX_PASTE_BYTES) throw new Error('Pasted files can be up to 50 MB; drag bigger ones in from a folder instead');
-    const safe = String(name || 'pasted-file').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 120) || 'pasted-file';
+    const safe =
+      String(name || 'pasted-file')
+        .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+        .slice(0, 120) || 'pasted-file';
     const dir = path.join(outboxDir(), `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
     fs.mkdirSync(dir, { recursive: true });
     const p = path.join(dir, safe);
@@ -914,7 +976,11 @@ function registerIpc() {
   handle('shared:saveText', ({ name, text, source = '' } = {}) => {
     const body = String(text ?? '');
     if (!body.trim()) throw new Error('Nothing to save');
-    const base = String(name || 'reply').replace(/[^\w .-]+/g, '-').replace(/\s+/g, '-').slice(0, 60) || 'reply';
+    const base =
+      String(name || 'reply')
+        .replace(/[^\w .-]+/g, '-')
+        .replace(/\s+/g, '-')
+        .slice(0, 60) || 'reply';
     const dir = path.join(app.getPath('userData'), 'shared');
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${base}-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.md`);
@@ -962,7 +1028,10 @@ function registerIpc() {
   handle('companion:pair', async () => {
     if (!db.getSettings().companionEnabled) throw new Error('Turn on the phone companion first');
     const st = await companion.start();
-    if (st.state !== 'listening') throw new Error(st.state === 'no-tailscale' ? 'Tailscale isn’t running on this computer, so the phone can’t reach it' : st.error || 'The companion isn’t running');
+    if (st.state !== 'listening')
+      throw new Error(
+        st.state === 'no-tailscale' ? 'Tailscale isn’t running on this computer, so the phone can’t reach it' : st.error || 'The companion isn’t running',
+      );
     const { code, expiresAt } = companionAuth.newPairingCode();
     // The code travels in the #fragment: browsers never send that part to the server or into logs
     return { url: `${st.url}/#pair=${code}`, expiresAt };
@@ -1110,13 +1179,18 @@ function registerIpc() {
   const stamp = () => new Date().toISOString().slice(0, 10);
   handle('activity:export', (opts = {}) => {
     const rows = db.listActivity({ ...opts, limit: 100_000 });
-    return saveCsv(`muse-activity-${stamp()}.csv`, ['time', 'account', 'event', 'detail'], rows.map((a) => [new Date(a.at).toISOString(), a.slotName, a.kind, a.detail]));
+    return saveCsv(
+      `muse-activity-${stamp()}.csv`,
+      ['time', 'account', 'event', 'detail'],
+      rows.map((a) => [new Date(a.at).toISOString(), a.slotName, a.kind, a.detail]),
+    );
   });
   handle('broadcasts:export', (opts = {}) => {
     const names = Object.fromEntries(db.listSlots().map((s) => [s.id, s.name]));
     const rows = [];
     for (const b of db.listBroadcasts({ ...opts, limit: 500 })) {
-      for (const t of b.targets) rows.push([new Date(b.createdAt).toISOString(), b.prompt, names[t.slotId] ?? '', t.sentPrompt, t.status, t.error, t.reply ?? '']);
+      for (const t of b.targets)
+        rows.push([new Date(b.createdAt).toISOString(), b.prompt, names[t.slotId] ?? '', t.sentPrompt, t.status, t.error, t.reply ?? '']);
     }
     return saveCsv(`muse-replies-${stamp()}.csv`, ['time', 'prompt', 'account', 'prompt sent', 'status', 'error', 'reply'], rows);
   });
@@ -1222,11 +1296,14 @@ app.whenReady().then(async () => {
   // Sign-in watchdog: re-check every few minutes so a dropped account shows up before you broadcast to it.
   setInterval(() => profiles.refreshAll().catch(() => {}), 5 * 60_000);
   // Put idle background panes to sleep (Settings → "Sleep idle panes after").
-  setInterval(() => {
-    const slept = panes.sleepIdle(db.getSettings().sleepAfterMin, monitor.isBusy);
-    for (const id of slept) db.logActivity(id, 'pane_slept');
-    if (slept.length) emitChanged();
-  }, Number(process.env.MUSEMANAGER_SLEEP_CHECK_MS) || 60_000);
+  setInterval(
+    () => {
+      const slept = panes.sleepIdle(db.getSettings().sleepAfterMin, monitor.isBusy);
+      for (const id of slept) db.logActivity(id, 'pane_slept');
+      if (slept.length) emitChanged();
+    },
+    Number(process.env.MUSEMANAGER_SLEEP_CHECK_MS) || 60_000,
+  );
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();

@@ -32,7 +32,24 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
   async function save(e) {
     e?.preventDefault();
     try {
-      await onSave({ museUrl, composerSelector, sendSelector, micEnabled, popupMode, replySelector, busySelector, fileInputSelector, replyWaitMin, notifyOnDone, sleepAfterMin, autoUpdate, roleMode, relayMentions, mentionApproval, mentionMaxHops });
+      await onSave({
+        museUrl,
+        composerSelector,
+        sendSelector,
+        micEnabled,
+        popupMode,
+        replySelector,
+        busySelector,
+        fileInputSelector,
+        replyWaitMin,
+        notifyOnDone,
+        sleepAfterMin,
+        autoUpdate,
+        roleMode,
+        relayMentions,
+        mentionApproval,
+        mentionMaxHops,
+      });
       onClose();
     } catch (err) {
       setError(errMsg(err));
@@ -79,7 +96,12 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
             <summary className="cursor-pointer text-sm text-zinc-300">Agents working together</summary>
             <div className="mt-3 space-y-3">
               <label className="flex items-start gap-2 text-sm text-zinc-200">
-                <input type="checkbox" checked={roleMode !== 'off'} onChange={(e) => setRoleMode(e.target.checked ? 'new-chat' : 'off')} className="mt-0.5 accent-violet-500" />
+                <input
+                  type="checkbox"
+                  checked={roleMode !== 'off'}
+                  onChange={(e) => setRoleMode(e.target.checked ? 'new-chat' : 'off')}
+                  className="mt-0.5 accent-violet-500"
+                />
                 <span>
                   Re-introduce each agent’s role in a new chat
                   <span className="block text-xs text-zinc-500">Put in front of the first message of a new conversation (and the first one each session).</span>
@@ -89,7 +111,9 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
                 <input type="checkbox" checked={relayMentions} onChange={(e) => setRelay(e.target.checked)} className="mt-0.5 accent-violet-500" />
                 <span>
                   Let agents hand off with @mentions
-                  <span className="block text-xs text-zinc-500">A reply line like “@Boo: check these numbers” is sent to Boo, and Boo’s answer comes back. Shown in Flows.</span>
+                  <span className="block text-xs text-zinc-500">
+                    A reply line like “@Boo: check these numbers” is sent to Boo, and Boo’s answer comes back. Shown in Flows.
+                  </span>
                 </span>
               </label>
               {relayMentions && (
@@ -100,14 +124,25 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
                   </label>
                   <label className="flex items-center gap-2">
                     At most
-                    <input type="number" min={1} max={10} value={mentionMaxHops} onChange={(e) => setHops(Number(e.target.value))} className="w-14 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5" aria-label="Hand-off limit" />
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={mentionMaxHops}
+                      onChange={(e) => setHops(Number(e.target.value))}
+                      className="w-14 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5"
+                      aria-label="Hand-off limit"
+                    />
                     hand-offs in a row
                   </label>
                 </div>
               )}
             </div>
           </details>
-          <Field label="Sleep idle panes after" hint="Accounts you aren't looking at are unloaded to save memory (each uses a few hundred MB). Never while working or playing audio; they reload when shown or broadcast to.">
+          <Field
+            label="Sleep idle panes after"
+            hint="Accounts you aren't looking at are unloaded to save memory (each uses a few hundred MB). Never while working or playing audio; they reload when shown or broadcast to."
+          >
             <select className={inputCls} value={sleepAfterMin} onChange={(e) => setSleep(Number(e.target.value))}>
               {[5, 10, 20, 30, 60, 120].map((m) => (
                 <option key={m} value={m}>
@@ -117,7 +152,10 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
               <option value={0}>Never</option>
             </select>
           </Field>
-          <Field label="Pop-up windows" hint="In your browser, pop-ups aren't signed in as that account, so sign-in pop-ups (like Sign in with Google) need the in-app option.">
+          <Field
+            label="Pop-up windows"
+            hint="In your browser, pop-ups aren't signed in as that account, so sign-in pop-ups (like Sign in with Google) need the in-app option."
+          >
             <select className={inputCls} value={popupMode} onChange={(e) => setPopupMode(e.target.value)}>
               <option value="app">In the app, as that account (recommended)</option>
               <option value="browser">In my default browser</option>
@@ -133,7 +171,10 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
             <Field label="Send button selector" hint="Blank = press Enter to send.">
               <input className={inputCls} value={sendSelector} onChange={(e) => setSend(e.target.value)} placeholder="press Enter" />
             </Field>
-            <Field label="Wait for a reply up to" hint="How long an agent may think (or run tools) before its reply starts. A reply that comes later is still caught for 30 minutes.">
+            <Field
+              label="Wait for a reply up to"
+              hint="How long an agent may think (or run tools) before its reply starts. A reply that comes later is still caught for 30 minutes."
+            >
               <select className={inputCls} value={replyWaitMin} onChange={(e) => setReplyWait(Number(e.target.value))} aria-label="Reply wait">
                 {[2, 5, 10, 20, 30, 60].map((m) => (
                   <option key={m} value={m}>
@@ -142,7 +183,10 @@ export default function SettingsDialog({ settings, onSave, onClose }) {
                 ))}
               </select>
             </Field>
-            <Field label="File input selector" hint="Where files you attach go. Blank = the page's own upload input, then its attach button, then dropping onto the chat box.">
+            <Field
+              label="File input selector"
+              hint="Where files you attach go. Blank = the page's own upload input, then its attach button, then dropping onto the chat box."
+            >
               <input className={inputCls} value={fileInputSelector} onChange={(e) => setFileSel(e.target.value)} placeholder="auto" />
             </Field>
             <Field label="Reply selector" hint="CSS selector for Muse's reply bubbles. Blank = common chat patterns, then whatever appears after your prompt.">

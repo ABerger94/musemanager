@@ -11,21 +11,14 @@ function TeamRow({ team, slots, api, onError }) {
   return (
     <div className="rounded-lg border border-zinc-800 p-3">
       <div className="flex items-center gap-2">
-        <button
-          className={`h-4 w-4 shrink-0 rounded-full ${DOT[team.color]}`}
-          title="Change color"
-          onClick={() => save({ color: nextColor })}
-        />
+        <button className={`h-4 w-4 shrink-0 rounded-full ${DOT[team.color]}`} title="Change color" onClick={() => save({ color: nextColor })} />
         <input
           className={`${inputCls} py-1`}
           value={name}
           onChange={(e) => setName(e.target.value)}
           onBlur={() => name.trim() && name !== team.name && save({ name })}
         />
-        <button
-          className={btn.danger}
-          onClick={() => confirm(`Delete the ${team.name} team? The accounts stay.`) && api.teams.remove(team.id)}
-        >
+        <button className={btn.danger} onClick={() => confirm(`Delete the ${team.name} team? The accounts stay.`) && api.teams.remove(team.id)}>
           Delete
         </button>
       </div>

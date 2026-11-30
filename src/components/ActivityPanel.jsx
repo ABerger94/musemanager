@@ -43,7 +43,13 @@ export default function ActivityPanel({ api, slots, slotsById, now, version, fil
     <section className="rounded-xl border border-zinc-800 bg-zinc-900/40">
       <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 px-4 py-2">
         <h2 className="text-sm font-semibold text-zinc-300">Activity</h2>
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search…" className={`${ctl} ml-auto w-44`} aria-label="Search activity" />
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search…"
+          className={`${ctl} ml-auto w-44`}
+          aria-label="Search activity"
+        />
         <select value={range} onChange={(e) => setRange(e.target.value)} className={ctl} aria-label="Time range">
           {Object.entries(RANGES).map(([k, v]) => (
             <option key={k} value={k}>
@@ -70,7 +76,9 @@ export default function ActivityPanel({ api, slots, slotsById, now, version, fil
         <ul className="max-h-80 divide-y divide-zinc-800/60 overflow-y-auto" data-testid="activity">
           {items.map((a) => {
             const s = slotsById[a.slotId];
-            const showDetail = a.detail && ['prompt_sent', 'prompt_failed', 'reply_received', 'pane_crashed', 'phone_action', 'trigger_failed', 'mention_blocked'].includes(a.kind);
+            const showDetail =
+              a.detail &&
+              ['prompt_sent', 'prompt_failed', 'reply_received', 'pane_crashed', 'phone_action', 'trigger_failed', 'mention_blocked'].includes(a.kind);
             return (
               <li key={a.id} className="flex items-center gap-3 px-4 py-2 text-sm">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${s ? DOT[s.color] : 'bg-zinc-600'}`} />

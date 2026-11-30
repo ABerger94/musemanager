@@ -67,14 +67,11 @@ test('files dropped, pasted or attached reach every account, whatever upload sty
     assert.equal(msgs.length, 4);
     for (const m of msgs) {
       assert.equal(m[0].text, 'Review these');
-      assert.deepEqual(
-        m[0].files.map((f) => [f.name, f.head]).sort(),
-        [
-          ['brief.txt', 'Launch brief: ship on Friday'],
-          ['clip.txt', 'pasted clipboard text'],
-          ['numbers.csv', 'week,signups\n1,40\n2,55\n'],
-        ],
-      );
+      assert.deepEqual(m[0].files.map((f) => [f.name, f.head]).sort(), [
+        ['brief.txt', 'Launch brief: ship on Friday'],
+        ['clip.txt', 'pasted clipboard text'],
+        ['numbers.csv', 'week,signups\n1,40\n2,55\n'],
+      ]);
     }
 
     // History lists the files (names only)
@@ -89,12 +86,18 @@ test('files dropped, pasted or attached reach every account, whatever upload sty
     }, dir);
     await win.click('button:text-is("Attach")');
     await win.click('button:has-text("Send to 1")');
-    await waitFor(async () => /Milk\s*unconfirmed/.test(await win.locator('[data-testid="targets"]').innerText()), { timeout: 60000, message: 'files-only send' });
+    await waitFor(async () => /Milk\s*unconfirmed/.test(await win.locator('[data-testid="targets"]').innerText()), {
+      timeout: 60000,
+      message: 'files-only send',
+    });
     const milkMsgs = muse.messages().find((m) => m.length === 2);
     assert.deepEqual([milkMsgs[1].text, milkMsgs[1].files.map((f) => f.name)], ['', ['brief.txt']]);
 
     // Only files you added can be sent
-    await assert.rejects(win.evaluate(() => window.muse.broadcast('x', [], ['/etc/hostname'])), /Attach button/);
+    await assert.rejects(
+      win.evaluate(() => window.muse.broadcast('x', [], ['/etc/hostname'])),
+      /Attach button/,
+    );
   } finally {
     await app.close();
     muse.close();

@@ -171,11 +171,16 @@ const DEFAULT_SLOTS = [
 // Fields the renderer may set. Everything else (signed_in, last_active_at, ...) is main-process owned.
 const EDITABLE = {
   name: (v) => {
-    const s = String(v ?? '').trim().slice(0, 60);
+    const s = String(v ?? '')
+      .trim()
+      .slice(0, 60);
     if (!s) throw new Error('Name is required');
     return s;
   },
-  login: (v) => String(v ?? '').trim().slice(0, 200),
+  login: (v) =>
+    String(v ?? '')
+      .trim()
+      .slice(0, 200),
   notes: (v) => String(v ?? '').slice(0, 2000),
   color: (v) => (COLORS.includes(v) ? v : 'violet'),
   is_backup: (v) => (v ? 1 : 0),
@@ -191,7 +196,9 @@ const EDITABLE = {
   selectors: (v) => {
     const out = {};
     for (const k of SELECTOR_KEYS) {
-      const t = String(v?.[k] ?? '').trim().slice(0, 500);
+      const t = String(v?.[k] ?? '')
+        .trim()
+        .slice(0, 500);
       if (t) out[k] = t;
     }
     return JSON.stringify(out);
@@ -264,7 +271,18 @@ function rowToSlot(r) {
 }
 
 // renderer uses camelCase; map to columns
-const CAMEL_TO_COL = { name: 'name', login: 'login', notes: 'notes', color: 'color', isBackup: 'is_backup', museUrl: 'muse_url', role: 'role', selectors: 'selectors', identity: 'identity', avatar: 'avatar' };
+const CAMEL_TO_COL = {
+  name: 'name',
+  login: 'login',
+  notes: 'notes',
+  color: 'color',
+  isBackup: 'is_backup',
+  museUrl: 'muse_url',
+  role: 'role',
+  selectors: 'selectors',
+  identity: 'identity',
+  avatar: 'avatar',
+};
 
 function openDb(file, { now = () => Date.now(), seed = true } = {}) {
   const db = new DatabaseSync(file);
@@ -292,10 +310,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       return r ? JSON.parse(r.value) : fallback;
     },
     setSetting(key, value) {
-      db.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
-        key,
-        JSON.stringify(value),
-      );
+      db.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value));
     },
     getSettings() {
       return {
@@ -338,7 +353,13 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       for (const k of ['companionHttps', 'pushPreview']) if (k in patch) api.setSetting(k, !!patch[k]);
       if ('notifyOnDone' in patch) api.setSetting('notifyOnDone', !!patch.notifyOnDone);
       for (const k of ['composerSelector', 'sendSelector', 'replySelector', 'busySelector', 'fileInputSelector']) {
-        if (k in patch) api.setSetting(k, String(patch[k] ?? '').trim().slice(0, 500));
+        if (k in patch)
+          api.setSetting(
+            k,
+            String(patch[k] ?? '')
+              .trim()
+              .slice(0, 500),
+          );
       }
       if ('micEnabled' in patch) api.setSetting('micEnabled', !!patch.micEnabled);
       if ('popupMode' in patch) api.setSetting('popupMode', patch.popupMode === 'browser' ? 'browser' : 'app');
@@ -504,7 +525,9 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     createBroadcast(prompt, attachments = [], runId = null) {
       const files = attachments.map((f) => ({ name: String(f.name), size: Number(f.size) || 0, type: String(f.type || '') }));
       return Number(
-        db.prepare('INSERT INTO broadcasts (prompt, created_at, attachments, run_id) VALUES (?, ?, ?, ?)').run(String(prompt), now(), JSON.stringify(files), runId).lastInsertRowid,
+        db
+          .prepare('INSERT INTO broadcasts (prompt, created_at, attachments, run_id) VALUES (?, ?, ?, ?)')
+          .run(String(prompt), now(), JSON.stringify(files), runId).lastInsertRowid,
       );
     },
     setTarget(broadcastId, slotId, { sentPrompt, status, error = '' }) {
@@ -562,7 +585,10 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
 
     // ---- templates
     listTemplates() {
-      return db.prepare('SELECT * FROM templates ORDER BY name COLLATE NOCASE').all().map((t) => ({ id: t.id, name: t.name, body: t.body }));
+      return db
+        .prepare('SELECT * FROM templates ORDER BY name COLLATE NOCASE')
+        .all()
+        .map((t) => ({ id: t.id, name: t.name, body: t.body }));
     },
     saveTemplate({ id, name, body }) {
       const n = EDITABLE.name(name);
@@ -582,7 +608,10 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
 
     // ---- flows (saved multi-agent workflows)
     listFlows() {
-      return db.prepare('SELECT * FROM flows ORDER BY name COLLATE NOCASE').all().map((f) => ({ id: f.id, name: f.name, ...JSON.parse(f.spec) }));
+      return db
+        .prepare('SELECT * FROM flows ORDER BY name COLLATE NOCASE')
+        .all()
+        .map((f) => ({ id: f.id, name: f.name, ...JSON.parse(f.spec) }));
     },
     getFlow(id) {
       const f = db.prepare('SELECT * FROM flows WHERE id = ?').get(id);
@@ -608,16 +637,30 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     // ---- runs (one execution of a flow, a mention hand-off, a trigger...)
     createRun({ flowId = null, name, origin = 'manual', input = '' }) {
       return Number(
-        db.prepare('INSERT INTO runs (flow_id, name, origin, input, started_at) VALUES (?, ?, ?, ?, ?)').run(flowId, String(name), origin, String(input).slice(0, 100_000), now()).lastInsertRowid,
+        db
+          .prepare('INSERT INTO runs (flow_id, name, origin, input, started_at) VALUES (?, ?, ?, ?, ?)')
+          .run(flowId, String(name), origin, String(input).slice(0, 100_000), now()).lastInsertRowid,
       );
     },
     updateRun(id, { status, reason, messages }) {
-      if (status !== undefined) db.prepare('UPDATE runs SET status = ?, ended_at = CASE WHEN ? IN (\'running\', \'waiting\') THEN NULL ELSE ? END WHERE id = ?').run(status, status, now(), id);
+      if (status !== undefined)
+        db.prepare("UPDATE runs SET status = ?, ended_at = CASE WHEN ? IN ('running', 'waiting') THEN NULL ELSE ? END WHERE id = ?").run(
+          status,
+          status,
+          now(),
+          id,
+        );
       if (reason !== undefined) db.prepare('UPDATE runs SET reason = ? WHERE id = ?').run(String(reason), id);
       if (messages !== undefined) db.prepare('UPDATE runs SET messages = ? WHERE id = ?').run(messages, id);
     },
     addRunEvent(runId, kind, slotId = null, text = '') {
-      db.prepare('INSERT INTO run_events (run_id, kind, slot_id, text, at) VALUES (?, ?, ?, ?, ?)').run(runId, kind, slotId, String(text).slice(0, 100_000), now());
+      db.prepare('INSERT INTO run_events (run_id, kind, slot_id, text, at) VALUES (?, ?, ?, ?, ?)').run(
+        runId,
+        kind,
+        slotId,
+        String(text).slice(0, 100_000),
+        now(),
+      );
     },
     getRun(id) {
       const r = db.prepare('SELECT * FROM runs WHERE id = ?').get(id);
@@ -641,19 +684,34 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       return db
         .prepare('SELECT * FROM runs ORDER BY id DESC LIMIT ?')
         .all(Math.max(1, Math.min(500, Number(limit) || 50)))
-        .map((r) => ({ id: r.id, flowId: r.flow_id, name: r.name, origin: r.origin, status: r.status, reason: r.reason, messages: r.messages, startedAt: r.started_at, endedAt: r.ended_at }));
+        .map((r) => ({
+          id: r.id,
+          flowId: r.flow_id,
+          name: r.name,
+          origin: r.origin,
+          status: r.status,
+          reason: r.reason,
+          messages: r.messages,
+          startedAt: r.started_at,
+          endedAt: r.ended_at,
+        }));
     },
     deleteRun(id) {
       db.prepare('DELETE FROM runs WHERE id = ?').run(id);
     },
     // Runs left "running" by a crash or quit can't continue.
     closeStaleRuns() {
-      db.prepare("UPDATE runs SET status = 'stopped', reason = 'The app was closed while this was running', ended_at = ? WHERE status IN ('running', 'waiting')").run(now());
+      db.prepare(
+        "UPDATE runs SET status = 'stopped', reason = 'The app was closed while this was running', ended_at = ? WHERE status IN ('running', 'waiting')",
+      ).run(now());
     },
 
     // ---- triggers ("when Milk replies, ...") and routines ("every weekday at 9:00, ...")
     listTriggers() {
-      return db.prepare('SELECT * FROM triggers ORDER BY rowid').all().map((t) => ({ id: t.id, kind: t.kind, enabled: !!t.enabled, lastRun: t.last_run, ...JSON.parse(t.spec) }));
+      return db
+        .prepare('SELECT * FROM triggers ORDER BY rowid')
+        .all()
+        .map((t) => ({ id: t.id, kind: t.kind, enabled: !!t.enabled, lastRun: t.last_run, ...JSON.parse(t.spec) }));
     },
     saveTrigger({ id, kind, enabled = true, lastRun, ...spec }) {
       if (!['on_reply', 'schedule'].includes(kind)) throw new Error('Unknown trigger type');
@@ -709,7 +767,10 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       return Number(db.prepare('INSERT INTO shared_files (name, path, source, at) VALUES (?, ?, ?, ?)').run(name, path, source, now()).lastInsertRowid);
     },
     listSharedFiles() {
-      return db.prepare('SELECT * FROM shared_files ORDER BY id DESC').all().map((f) => ({ id: f.id, name: f.name, path: f.path, source: f.source, at: f.at }));
+      return db
+        .prepare('SELECT * FROM shared_files ORDER BY id DESC')
+        .all()
+        .map((f) => ({ id: f.id, name: f.name, path: f.path, source: f.source, at: f.at }));
     },
     getSharedFile(id) {
       const f = db.prepare('SELECT * FROM shared_files WHERE id = ?').get(id);
@@ -743,7 +804,11 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       return db.prepare('UPDATE companion_devices SET revoked_at = ?, push_sub = NULL WHERE revoked_at IS NULL').run(now()).changes;
     },
     setDevicePush(id, sub, prefs) {
-      db.prepare('UPDATE companion_devices SET push_sub = ?, push_prefs = ? WHERE id = ? AND revoked_at IS NULL').run(sub ? JSON.stringify(sub) : null, JSON.stringify(prefs ?? {}), id);
+      db.prepare('UPDATE companion_devices SET push_sub = ?, push_prefs = ? WHERE id = ? AND revoked_at IS NULL').run(
+        sub ? JSON.stringify(sub) : null,
+        JSON.stringify(prefs ?? {}),
+        id,
+      );
     },
     // Active devices with notifications on: [{ id, label, sub, prefs }]
     pushDevices() {
@@ -843,7 +908,10 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     importData(data) {
       if (data?.format !== 'musemanager-backup' || data.version !== 1) throw new Error("That file isn't a Muse Manager backup");
       if (!Array.isArray(data.slots)) throw new Error('Backup has no accounts');
-      const removed = api.listSlots().map((s) => s.id).filter((id) => !data.slots.some((s) => s.id === id));
+      const removed = api
+        .listSlots()
+        .map((s) => s.id)
+        .filter((id) => !data.slots.some((s) => s.id === id));
       db.exec('BEGIN');
       try {
         db.exec('DELETE FROM broadcasts; DELETE FROM slot_teams; DELETE FROM teams; DELETE FROM templates; DELETE FROM flows; DELETE FROM triggers;');
@@ -870,36 +938,74 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
                vpn_enabled = excluded.vpn_enabled, vpn_proxy = excluded.vpn_proxy,
                vpn_secret = CASE WHEN excluded.vpn_proxy = slots.vpn_proxy THEN slots.vpn_secret ELSE '' END`,
           ).run(s.id, ...vals, i, s.vpnEnabled && proxy ? 1 : 0, proxy, now());
-          db.prepare('UPDATE slots SET role = ?, selectors = ?, identity = ?, avatar = ? WHERE id = ?').run(EDITABLE.role(s.role), EDITABLE.selectors(s.selectors), EDITABLE.identity(s.identity), EDITABLE.avatar(s.avatar), s.id);
+          db.prepare('UPDATE slots SET role = ?, selectors = ?, identity = ?, avatar = ? WHERE id = ?').run(
+            EDITABLE.role(s.role),
+            EDITABLE.selectors(s.selectors),
+            EDITABLE.identity(s.identity),
+            EDITABLE.avatar(s.avatar),
+            s.id,
+          );
         });
         const slotIds = new Set(data.slots.map((s) => s.id));
         (data.teams ?? []).forEach((t, i) => {
           const tid = crypto.randomUUID();
-          db.prepare('INSERT INTO teams (id, name, color, sort_order, created_at) VALUES (?, ?, ?, ?, ?)').run(tid, EDITABLE.name(t.name), EDITABLE.color(t.color), i, now());
-          for (const sid of t.slotIds ?? []) if (slotIds.has(sid)) db.prepare('INSERT OR IGNORE INTO slot_teams (slot_id, team_id) VALUES (?, ?)').run(sid, tid);
+          db.prepare('INSERT INTO teams (id, name, color, sort_order, created_at) VALUES (?, ?, ?, ?, ?)').run(
+            tid,
+            EDITABLE.name(t.name),
+            EDITABLE.color(t.color),
+            i,
+            now(),
+          );
+          for (const sid of t.slotIds ?? [])
+            if (slotIds.has(sid)) db.prepare('INSERT OR IGNORE INTO slot_teams (slot_id, team_id) VALUES (?, ?)').run(sid, tid);
         });
         for (const t of data.templates ?? []) {
-          if (String(t.body ?? '').trim()) db.prepare('INSERT INTO templates (id, name, body, created_at) VALUES (?, ?, ?, ?)').run(crypto.randomUUID(), EDITABLE.name(t.name), String(t.body).slice(0, 50_000), now());
+          if (String(t.body ?? '').trim())
+            db.prepare('INSERT INTO templates (id, name, body, created_at) VALUES (?, ?, ?, ?)').run(
+              crypto.randomUUID(),
+              EDITABLE.name(t.name),
+              String(t.body).slice(0, 50_000),
+              now(),
+            );
         }
         for (const f of data.flows ?? []) {
           if (Array.isArray(f.steps) && f.steps.length)
             db.prepare('INSERT INTO flows (id, name, spec, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(
-              crypto.randomUUID(), EDITABLE.name(f.name), JSON.stringify({ steps: f.steps, options: f.options ?? {} }), now(), now(),
+              crypto.randomUUID(),
+              EDITABLE.name(f.name),
+              JSON.stringify({ steps: f.steps, options: f.options ?? {} }),
+              now(),
+              now(),
             );
         }
         for (const { id: _old, kind, enabled, ...spec } of data.triggers ?? []) {
           if (['on_reply', 'schedule'].includes(kind))
-            db.prepare('INSERT INTO triggers (id, kind, spec, enabled) VALUES (?, ?, ?, ?)').run(crypto.randomUUID(), kind, JSON.stringify(spec), enabled ? 1 : 0);
+            db.prepare('INSERT INTO triggers (id, kind, spec, enabled) VALUES (?, ?, ?, ?)').run(
+              crypto.randomUUID(),
+              kind,
+              JSON.stringify(spec),
+              enabled ? 1 : 0,
+            );
         }
         for (const b of data.broadcasts ?? []) {
-          const files = Array.isArray(b.attachments) ? b.attachments.map((f) => ({ name: String(f.name ?? ''), size: Number(f.size) || 0, type: String(f.type ?? '') })) : [];
+          const files = Array.isArray(b.attachments)
+            ? b.attachments.map((f) => ({ name: String(f.name ?? ''), size: Number(f.size) || 0, type: String(f.type ?? '') }))
+            : [];
           const bid = Number(
-            db.prepare('INSERT INTO broadcasts (prompt, created_at, attachments) VALUES (?, ?, ?)').run(String(b.prompt ?? ''), Number(b.createdAt) || now(), JSON.stringify(files)).lastInsertRowid,
+            db
+              .prepare('INSERT INTO broadcasts (prompt, created_at, attachments) VALUES (?, ?, ?)')
+              .run(String(b.prompt ?? ''), Number(b.createdAt) || now(), JSON.stringify(files)).lastInsertRowid,
           );
           for (const t of b.targets ?? []) {
             if (!slotIds.has(t.slotId)) continue;
             db.prepare('INSERT INTO broadcast_targets (broadcast_id, slot_id, sent_prompt, status, error, reply, reply_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-              bid, t.slotId, String(t.sentPrompt ?? ''), String(t.status ?? 'sent'), String(t.error ?? ''), t.reply == null ? null : String(t.reply), t.replyAt ?? null,
+              bid,
+              t.slotId,
+              String(t.sentPrompt ?? ''),
+              String(t.status ?? 'sent'),
+              String(t.error ?? ''),
+              t.reply == null ? null : String(t.reply),
+              t.replyAt ?? null,
             );
           }
         }
@@ -974,7 +1080,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         .all(...args, lim);
       return rows.map((r) => ({ id: r.id, slotId: r.slot_id, slotName: r.slot_name ?? '', kind: r.kind, detail: r.detail, at: r.at }));
     },
-    };
+  };
 
   if (seed && !api.getSetting('seeded', false)) {
     if (db.prepare('SELECT COUNT(*) n FROM slots').get().n === 0) {

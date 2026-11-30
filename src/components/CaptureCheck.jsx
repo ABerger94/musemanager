@@ -58,9 +58,7 @@ export default function CaptureCheck({ api, slot, onClose }) {
       ) : (
         <div className="space-y-3 text-sm" data-testid="capture-check">
           <ul className="space-y-1">
-            <li>
-              Chat box: {r.hints?.chatBox ? <span className="text-emerald-300">found</span> : <span className="text-rose-300">not found</span>}
-            </li>
+            <li>Chat box: {r.hints?.chatBox ? <span className="text-emerald-300">found</span> : <span className="text-rose-300">not found</span>}</li>
             <li>
               Reply:{' '}
               {p?.reply ? (
@@ -71,7 +69,8 @@ export default function CaptureCheck({ api, slot, onClose }) {
               {p?.count > 0 && <span className="text-zinc-500"> · {p.count} reply bubbles on the page</span>}
             </li>
             <li>
-              Still writing right now: {p?.busy ? 'yes' : 'no'} <span className="text-zinc-500">({r.selectors.busy ? `using ${r.selectors.busy}` : 'looking for a Stop button'})</span>
+              Still writing right now: {p?.busy ? 'yes' : 'no'}{' '}
+              <span className="text-zinc-500">({r.selectors.busy ? `using ${r.selectors.busy}` : 'looking for a Stop button'})</span>
             </li>
             <li className="text-zinc-500">
               Status: {r.state}
@@ -82,7 +81,9 @@ export default function CaptureCheck({ api, slot, onClose }) {
           {p?.reply && (
             <div>
               <p className="mb-1 text-xs font-medium text-zinc-400">What would be saved as the reply:</p>
-              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md border border-zinc-800 bg-zinc-950 p-2 text-xs text-zinc-200">{p.reply}</pre>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md border border-zinc-800 bg-zinc-950 p-2 text-xs text-zinc-200">
+                {p.reply}
+              </pre>
             </div>
           )}
           {r.hints?.candidates?.length > 0 && (

@@ -11,7 +11,13 @@ const hmac = (key, data) => crypto.createHmac('sha256', key).update(data).digest
 
 // Push services a phone or browser can hand us. Anything else is refused, so a paired device can't
 // make the laptop send requests to arbitrary addresses.
-const PUSH_HOSTS = [/^web\.push\.apple\.com$/, /^fcm\.googleapis\.com$/, /^updates\.push\.services\.mozilla\.com$/, /\.notify\.windows\.com$/, /^push\.services\.mozilla\.com$/];
+const PUSH_HOSTS = [
+  /^web\.push\.apple\.com$/,
+  /^fcm\.googleapis\.com$/,
+  /^updates\.push\.services\.mozilla\.com$/,
+  /\.notify\.windows\.com$/,
+  /^push\.services\.mozilla\.com$/,
+];
 function pushEndpointAllowed(endpoint, extraHosts = []) {
   try {
     const u = new URL(endpoint);

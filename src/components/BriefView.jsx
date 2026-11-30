@@ -42,7 +42,12 @@ export default function BriefView({ api, slots, settings, proposals, sharedFiles
               {saved ? 'Saved' : 'Save brief'}
             </button>
             <label className="flex items-center gap-2 text-sm text-zinc-300">
-              <input type="checkbox" checked={settings.briefInvite} onChange={(e) => api.settings.update({ briefInvite: e.target.checked })} className="accent-violet-500" />
+              <input
+                type="checkbox"
+                checked={settings.briefInvite}
+                onChange={(e) => api.settings.update({ briefInvite: e.target.checked })}
+                className="accent-violet-500"
+              />
               Invite agents to suggest additions
             </label>
             <button
@@ -61,8 +66,8 @@ export default function BriefView({ api, slots, settings, proposals, sharedFiles
             {msg && <span className="text-xs text-zinc-500">{msg}</span>}
           </div>
           <p className="mt-2 text-xs text-zinc-500">
-            Put <code className="text-zinc-300">{'{{brief}}'}</code> in any broadcast, template or flow prompt to include it. Agents suggest additions with a line starting{' '}
-            <code className="text-zinc-300">BRIEF+:</code>; they wait below for your OK.
+            Put <code className="text-zinc-300">{'{{brief}}'}</code> in any broadcast, template or flow prompt to include it. Agents suggest additions with a
+            line starting <code className="text-zinc-300">BRIEF+:</code>; they wait below for your OK.
           </p>
         </div>
 
@@ -113,7 +118,11 @@ export default function BriefView({ api, slots, settings, proposals, sharedFiles
                   <button className="rounded px-1.5 py-0.5 hover:bg-zinc-800 hover:text-zinc-200" onClick={() => api.shared.open(f.id)}>
                     Open
                   </button>
-                  <button className="rounded px-1.5 py-0.5 hover:bg-zinc-800 hover:text-rose-300" onClick={() => api.shared.remove(f.id)} aria-label={`Delete ${f.name}`}>
+                  <button
+                    className="rounded px-1.5 py-0.5 hover:bg-zinc-800 hover:text-rose-300"
+                    onClick={() => api.shared.remove(f.id)}
+                    aria-label={`Delete ${f.name}`}
+                  >
                     ✕
                   </button>
                 </span>

@@ -277,7 +277,11 @@ async function uploadFiles(list) {
     S.uploading = `Uploading ${f.name}…`;
     render();
     try {
-      const r = await api('/api/attachments', { method: 'POST', body: f, headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(f.name) } });
+      const r = await api('/api/attachments', {
+        method: 'POST',
+        body: f,
+        headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(f.name) },
+      });
       S.files.push(r);
     } catch (e) {
       if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(`${f.name}: ${e.message}`);
@@ -295,7 +299,15 @@ function saveOutbox() {
 }
 function queueBroadcast({ key, targets, text, attachmentIds }) {
   const names = Object.fromEntries((S.state?.slots || []).map((x) => [x.id, x.name]));
-  S.outbox.push({ key: key || uuid(), targets, text, attachmentIds: attachmentIds || [], at: Date.now(), names: targets.map((id) => names[id] || 'an account'), error: '' });
+  S.outbox.push({
+    key: key || uuid(),
+    targets,
+    text,
+    attachmentIds: attachmentIds || [],
+    at: Date.now(),
+    names: targets.map((id) => names[id] || 'an account'),
+    error: '',
+  });
   saveOutbox();
 }
 let flushing = false;
@@ -306,7 +318,11 @@ async function flushOutbox() {
   while (S.outbox.length && S.conn === 'ok') {
     const item = S.outbox[0];
     try {
-      await api('/api/broadcast', { method: 'POST', headers: { 'Idempotency-Key': item.key }, json: { targets: item.targets, text: item.text, attachmentIds: item.attachmentIds } });
+      await api('/api/broadcast', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': item.key },
+        json: { targets: item.targets, text: item.text, attachmentIds: item.attachmentIds },
+      });
       S.outbox.shift();
       sent++;
       saveOutbox();
@@ -393,7 +409,10 @@ async function stopRun(id) {
 }
 async function decide(id, action) {
   try {
-    await api(`/api/runs/${id}/decide`, { method: 'POST', json: { action, text: action === 'approve' && S.approvalText != null ? S.approvalText : undefined } });
+    await api(`/api/runs/${id}/decide`, {
+      method: 'POST',
+      json: { action, text: action === 'approve' && S.approvalText != null ? S.approvalText : undefined },
+    });
     S.approvalText = null;
     await loadFlows();
   } catch (e) {
@@ -445,10 +464,21 @@ function panesView() {
       slots.map((slot) => {
         const inner = [
           S.paneGone[slot.id] ? h('div', { class: 'pane-img pane-none' }, 'No preview — this pane isn’t open on the laptop') : paneImg(slot, 'pane-img'),
-          h('div', { class: 'row', style: 'margin-top:8px' }, avatarEl(slot), h('b', { class: 'grow' }, slot.name), h('span', { class: `pill ${slot.status}` }, STATUS[slot.status] || slot.status)),
+          h(
+            'div',
+            { class: 'row', style: 'margin-top:8px' },
+            avatarEl(slot),
+            h('b', { class: 'grow' }, slot.name),
+            h('span', { class: `pill ${slot.status}` }, STATUS[slot.status] || slot.status),
+          ),
         ];
         if (slot.status === 'asleep')
-          return h('div', { class: 'card pane-card' }, inner, h('button', { class: 'btn', style: 'margin-top:8px;width:100%', onclick: () => wakePane(slot.id) }, 'Wake'));
+          return h(
+            'div',
+            { class: 'card pane-card' },
+            inner,
+            h('button', { class: 'btn', style: 'margin-top:8px;width:100%', onclick: () => wakePane(slot.id) }, 'Wake'),
+          );
         return h('button', { class: 'card pane-card', onclick: () => ((S.paneId = slot.id), loadHistory(), render()) }, inner);
       }),
     ),
@@ -484,8 +514,18 @@ function paneChatView(slot) {
         ];
       }),
     ),
-    h('textarea', { 'aria-label': `Message ${slot.name}`, placeholder: `Message ${slot.name}…`, value: S.paneText, oninput: (e) => (S.paneText = e.target.value), style: 'min-height:64px;margin-top:10px' }),
-    h('button', { class: 'btn big', style: 'margin-top:8px', disabled: S.paneSending, onclick: sendToPane }, S.paneSending ? 'Sending…' : `Send to ${slot.name}`),
+    h('textarea', {
+      'aria-label': `Message ${slot.name}`,
+      placeholder: `Message ${slot.name}…`,
+      value: S.paneText,
+      oninput: (e) => (S.paneText = e.target.value),
+      style: 'min-height:64px;margin-top:10px',
+    }),
+    h(
+      'button',
+      { class: 'btn big', style: 'margin-top:8px', disabled: S.paneSending, onclick: sendToPane },
+      S.paneSending ? 'Sending…' : `Send to ${slot.name}`,
+    ),
   );
 }
 async function sendToPane() {
@@ -545,7 +585,12 @@ function agentChips(selected, onToggle) {
     'div',
     { class: 'wrapline' },
     agentSlots().map((x) =>
-      h('button', { class: `chip${selected.includes(x.id) ? ' on' : ''}`, onclick: () => onToggle(x.id), 'aria-pressed': String(selected.includes(x.id)) }, avatarEl(x), x.name),
+      h(
+        'button',
+        { class: `chip${selected.includes(x.id) ? ' on' : ''}`, onclick: () => onToggle(x.id), 'aria-pressed': String(selected.includes(x.id)) },
+        avatarEl(x),
+        x.name,
+      ),
     ),
   );
 }
@@ -569,7 +614,12 @@ function flowPresets() {
       steps: [
         { type: 'ask', label: 'Draft', agents: [pick(0)], prompt: '{{input}}' },
         { type: 'ask', label: 'Edit', agents: [pick(1)], prompt: 'Edit this for clarity and tone. Reply with the full edited version.\n\n{{previous}}' },
-        { type: 'ask', label: 'Fact-check', agents: [pick(2)], prompt: 'Fact-check this. Fix anything wrong and reply with the corrected version.\n\n{{previous}}' },
+        {
+          type: 'ask',
+          label: 'Fact-check',
+          agents: [pick(2)],
+          prompt: 'Fact-check this. Fix anything wrong and reply with the corrected version.\n\n{{previous}}',
+        },
         { type: 'ask', label: 'Polish', agents: [pick(3)], prompt: 'Give this a final polish. Reply with the finished version only.\n\n{{previous}}' },
       ],
       options: { approval: 'auto', maxMessages: 10 },
@@ -594,7 +644,13 @@ function flowPresets() {
       blurb: 'Ask all but one agent, then the judge compares the answers and merges the best parts.',
       steps: [
         { type: 'ask', label: 'Everyone answers', agents: a.slice(0, -1).length ? a.slice(0, -1) : a, prompt: '{{input}}' },
-        { type: 'ask', label: 'Judge', agents: [a[a.length - 1] ?? null], prompt: 'Here are several answers to: "{{input}}"\n\n{{replies}}\n\nSay which is best and why, then write one improved answer that combines their strongest parts.' },
+        {
+          type: 'ask',
+          label: 'Judge',
+          agents: [a[a.length - 1] ?? null],
+          prompt:
+            'Here are several answers to: "{{input}}"\n\n{{replies}}\n\nSay which is best and why, then write one improved answer that combines their strongest parts.',
+        },
       ],
       options: { approval: 'auto', maxMessages: 10 },
     },
@@ -604,7 +660,13 @@ function flowPresets() {
       blurb: 'Ask everyone, then have one agent list where the answers agree and where they differ.',
       steps: [
         { type: 'ask', label: 'Everyone answers', agents: a.slice(0, -1).length ? a.slice(0, -1) : a, prompt: '{{input}}' },
-        { type: 'ask', label: 'Compare', agents: [a[a.length - 1] ?? null], prompt: 'Compare these answers to "{{input}}". List (1) points they all agree on, (2) where they disagree and who says what, (3) what I should double-check.\n\n{{replies}}' },
+        {
+          type: 'ask',
+          label: 'Compare',
+          agents: [a[a.length - 1] ?? null],
+          prompt:
+            'Compare these answers to "{{input}}". List (1) points they all agree on, (2) where they disagree and who says what, (3) what I should double-check.\n\n{{replies}}',
+        },
       ],
       options: { approval: 'auto', maxMessages: 10 },
     },
@@ -701,8 +763,37 @@ function triggerSummary(t) {
 // ---------- trigger editor (phone parity with the desktop Automations editor) ----------
 function openTriggerEditor(t) {
   S.trigDraft = t
-    ? { id: t.id, name: t.name || '', kind: t.kind || 'schedule', enabled: !!t.enabled, time: t.time || '09:00', days: [...(t.days || [])], from: t.from || 'any', contains: t.contains || '', action: t.action || 'flow', flowId: t.flowId || S.flows?.flows[0]?.id || '', to: [...(t.to || [])], prompt: t.prompt || '', input: t.input || '', approval: !!t.approval }
-    : { name: '', kind: 'schedule', enabled: true, time: '09:00', days: [], from: 'any', contains: '', action: 'flow', flowId: S.flows?.flows[0]?.id || '', to: [], prompt: '', input: '', approval: false };
+    ? {
+        id: t.id,
+        name: t.name || '',
+        kind: t.kind || 'schedule',
+        enabled: !!t.enabled,
+        time: t.time || '09:00',
+        days: [...(t.days || [])],
+        from: t.from || 'any',
+        contains: t.contains || '',
+        action: t.action || 'flow',
+        flowId: t.flowId || S.flows?.flows[0]?.id || '',
+        to: [...(t.to || [])],
+        prompt: t.prompt || '',
+        input: t.input || '',
+        approval: !!t.approval,
+      }
+    : {
+        name: '',
+        kind: 'schedule',
+        enabled: true,
+        time: '09:00',
+        days: [],
+        from: 'any',
+        contains: '',
+        action: 'flow',
+        flowId: S.flows?.flows[0]?.id || '',
+        to: [],
+        prompt: '',
+        input: '',
+        approval: false,
+      };
   S.trigError = '';
   S.sheet = { kind: 'trigger' };
   render();
@@ -760,7 +851,15 @@ function triggerEditorBody() {
   if (!d) return [h('p', { class: 'dim' }, 'Loading…')];
   const R = () => render();
   const dayChip = (n) =>
-    h('button', { class: `chip${d.days.includes(n) ? ' on' : ''}`, onclick: () => ((d.days = d.days.includes(n) ? d.days.filter((x) => x !== n) : [...d.days, n]), R()), 'aria-pressed': String(d.days.includes(n)) }, DAY_SHORT[n]);
+    h(
+      'button',
+      {
+        class: `chip${d.days.includes(n) ? ' on' : ''}`,
+        onclick: () => ((d.days = d.days.includes(n) ? d.days.filter((x) => x !== n) : [...d.days, n]), R()),
+        'aria-pressed': String(d.days.includes(n)),
+      },
+      DAY_SHORT[n],
+    );
   return [
     h('h1', {}, d.id ? 'Edit trigger' : 'New trigger'),
     h('label', { class: 'fld' }, 'Name'),
@@ -811,8 +910,18 @@ function triggerEditorBody() {
           h('label', { class: 'fld' }, 'Message ({{input}} = the reply or the routine input)'),
           h('textarea', { style: 'min-height:70px', value: d.prompt, placeholder: '{{input}}', oninput: (e) => (d.prompt = e.target.value) }),
         ],
-    h('label', { class: 'row toggle', style: 'margin-top:10px' }, h('input', { type: 'checkbox', checked: !!d.approval, onchange: (e) => ((d.approval = e.target.checked), R()) }), 'Ask me before it sends'),
-    h('label', { class: 'row toggle' }, h('input', { type: 'checkbox', checked: !!d.enabled, onchange: (e) => ((d.enabled = e.target.checked), R()) }), 'Enabled'),
+    h(
+      'label',
+      { class: 'row toggle', style: 'margin-top:10px' },
+      h('input', { type: 'checkbox', checked: !!d.approval, onchange: (e) => ((d.approval = e.target.checked), R()) }),
+      'Ask me before it sends',
+    ),
+    h(
+      'label',
+      { class: 'row toggle' },
+      h('input', { type: 'checkbox', checked: !!d.enabled, onchange: (e) => ((d.enabled = e.target.checked), R()) }),
+      'Enabled',
+    ),
     S.trigError ? h('p', { class: 'dim', style: 'color:#f87171' }, S.trigError) : null,
     h('button', { class: 'btn big', style: 'margin-top:12px', onclick: saveTrigDraft }, 'Save trigger'),
     d.id ? h('button', { class: 'btn danger', style: 'margin-top:8px', onclick: deleteTrigDraft }, 'Delete trigger') : null,
@@ -827,7 +936,10 @@ function daysText(days) {
   if (key === '1,2,3,4,5') return 'Weekdays';
   if (key === '0,6') return 'Weekends';
   if (days.length === 1) return ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'][days[0]];
-  return [...days].sort((a, b) => a - b).map((d) => DAY_SHORT[d]).join(' ');
+  return [...days]
+    .sort((a, b) => a - b)
+    .map((d) => DAY_SHORT[d])
+    .join(' ');
 }
 function nextFire(t, now = new Date()) {
   if (!t.time) return null;
@@ -846,9 +958,15 @@ function fmtClock(d, now = new Date()) {
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   const tomorrow = new Date(now);
   tomorrow.setDate(tomorrow.getDate() + 1);
-  const day = d.toDateString() === now.toDateString() ? 'today' : d.toDateString() === tomorrow.toDateString() ? 'tomorrow' : `${DAY_SHORT[d.getDay()]} ${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+  const day =
+    d.toDateString() === now.toDateString()
+      ? 'today'
+      : d.toDateString() === tomorrow.toDateString()
+        ? 'tomorrow'
+        : `${DAY_SHORT[d.getDay()]} ${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
   const mins = Math.max(1, Math.round((d - now) / 60000));
-  const rel = mins < 60 ? `in ${mins} min` : mins < 1440 ? `in ${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}` : `in ${Math.floor(mins / 1440)} d`;
+  const rel =
+    mins < 60 ? `in ${mins} min` : mins < 1440 ? `in ${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}` : `in ${Math.floor(mins / 1440)} d`;
   return `${day} ${time} · ${rel}`;
 }
 function clockCard() {
@@ -858,16 +976,27 @@ function clockCard() {
   const now = new Date();
   const routines = triggers.filter((t) => t.kind === 'schedule');
   const watchers = triggers.filter((t) => t.kind !== 'schedule');
-  const row = (inner) => h('button', { class: 'row', style: 'width:100%;text-align:left;background:none;border:none;padding:6px 0', onclick: () => ((S.tab = 'flows'), loadFlows()) }, inner);
+  const row = (inner) =>
+    h(
+      'button',
+      { class: 'row', style: 'width:100%;text-align:left;background:none;border:none;padding:6px 0', onclick: () => ((S.tab = 'flows'), loadFlows()) },
+      inner,
+    );
   return h(
     'div',
     { class: 'card', 'data-testid': 'clock' },
     routines.map((t) => {
       const nf = t.enabled ? nextFire(t, now) : null;
-      return row([h('span', { class: 'grow' }, h('b', {}, t.name || 'Routine'), h('div', { class: 'dim' }, `${daysText(t.days)}${t.time ? ` ${t.time}` : ''}`)), h('span', { class: 'dim' }, t.enabled ? (nf ? fmtClock(nf, now) : '') : 'Off')]);
+      return row([
+        h('span', { class: 'grow' }, h('b', {}, t.name || 'Routine'), h('div', { class: 'dim' }, `${daysText(t.days)}${t.time ? ` ${t.time}` : ''}`)),
+        h('span', { class: 'dim' }, t.enabled ? (nf ? fmtClock(nf, now) : '') : 'Off'),
+      ]);
     }),
     watchers.map((t) =>
-      row([h('span', { class: 'grow' }, h('b', {}, t.name || 'Reply trigger'), h('div', { class: 'dim' }, triggerSummary(t))), h('span', { class: 'dim' }, t.enabled ? h('span', {}, h('span', { style: 'color:#34d399' }, '● '), 'Always watching') : 'Off')]),
+      row([
+        h('span', { class: 'grow' }, h('b', {}, t.name || 'Reply trigger'), h('div', { class: 'dim' }, triggerSummary(t))),
+        h('span', { class: 'dim' }, t.enabled ? h('span', {}, h('span', { style: 'color:#34d399' }, '● '), 'Always watching') : 'Off'),
+      ]),
     ),
     h('p', { class: 'dim', style: 'margin:8px 0 0' }, 'Routines fire only while Muse Manager is running on the laptop.'),
   );
@@ -1034,7 +1163,11 @@ if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWor
 // ---------- views ----------
 function banner() {
   if (S.conn === 'unreachable')
-    return h('div', { class: 'banner unreachable', role: 'status', 'data-conn': 'unreachable' }, 'Can’t reach the laptop. Check that Tailscale is on (here and on the laptop), the laptop is awake, and Muse Manager is open. Retrying…');
+    return h(
+      'div',
+      { class: 'banner unreachable', role: 'status', 'data-conn': 'unreachable' },
+      'Can’t reach the laptop. Check that Tailscale is on (here and on the laptop), the laptop is awake, and Muse Manager is open. Retrying…',
+    );
   if (S.conn === 'revoked')
     return h(
       'div',
@@ -1052,7 +1185,13 @@ function strip() {
     'div',
     { class: 'strip', 'data-testid': 'strip' },
     st.slots.map((s) =>
-      h('button', { class: 'chip', title: STATUS[s.status], onclick: () => openAccount(s.id) }, avatarEl(s), s.name, h('small', { class: `st-${s.status}` }, STATUS[s.status] || s.status)),
+      h(
+        'button',
+        { class: 'chip', title: STATUS[s.status], onclick: () => openAccount(s.id) },
+        avatarEl(s),
+        s.name,
+        h('small', { class: `st-${s.status}` }, STATUS[s.status] || s.status),
+      ),
     ),
     h('span', { class: 'chip' }, h('small', {}, `${st.sentToday} sent today`)),
     st.desktopLocked ? h('span', { class: 'chip' }, h('small', {}, '🔒 desktop locked')) : null,
@@ -1081,7 +1220,14 @@ function sendView() {
     h(
       'div',
       { class: 'wrapline', 'data-testid': 'targets' },
-      st.slots.map((s) => h('button', { class: `chip${S.targets.has(s.id) ? ' on' : ''}`, onclick: () => toggle(s.id), 'aria-pressed': String(S.targets.has(s.id)) }, avatarEl(s), s.name)),
+      st.slots.map((s) =>
+        h(
+          'button',
+          { class: `chip${S.targets.has(s.id) ? ' on' : ''}`, onclick: () => toggle(s.id), 'aria-pressed': String(S.targets.has(s.id)) },
+          avatarEl(s),
+          s.name,
+        ),
+      ),
     ),
     h(
       'div',
@@ -1112,9 +1258,26 @@ function sendView() {
         : null,
       h('button', { class: 'link', onclick: () => ((S.sheet = { kind: 'templates' }), render()) }, 'Manage'),
     ),
-    h('textarea', { 'aria-label': 'Message', placeholder: 'One message for every selected account…', value: S.text, oninput: (e) => ((S.text = e.target.value), updateSendBtn()) }),
+    h('textarea', {
+      'aria-label': 'Message',
+      placeholder: 'One message for every selected account…',
+      value: S.text,
+      oninput: (e) => ((S.text = e.target.value), updateSendBtn()),
+    }),
     S.files.length || S.uploading
-      ? h('div', { class: 'files' }, S.files.map((f) => h('span', { class: 'file' }, `📎 ${f.name} `, h('button', { 'aria-label': `Remove ${f.name}`, onclick: () => ((S.files = S.files.filter((x) => x !== f)), render()) }, '✕'))), S.uploading ? h('span', { class: 'dim' }, S.uploading) : null)
+      ? h(
+          'div',
+          { class: 'files' },
+          S.files.map((f) =>
+            h(
+              'span',
+              { class: 'file' },
+              `📎 ${f.name} `,
+              h('button', { 'aria-label': `Remove ${f.name}`, onclick: () => ((S.files = S.files.filter((x) => x !== f)), render()) }, '✕'),
+            ),
+          ),
+          S.uploading ? h('span', { class: 'dim' }, S.uploading) : null,
+        )
       : null,
     h(
       'div',
@@ -1135,7 +1298,12 @@ function sendView() {
               { class: 'proposal' },
               h('div', { class: 'clamp2' }, q.text || '📎 attachment'),
               q.error ? h('div', { class: 'dim', style: 'color:#f87171' }, q.error) : null,
-              h('div', { class: 'row dim' }, h('span', { class: 'grow' }, `to ${q.names.join(', ')} · ${ago(q.at)}`), h('button', { class: 'btn ghost', onclick: () => discardQueued(q) }, 'Discard')),
+              h(
+                'div',
+                { class: 'row dim' },
+                h('span', { class: 'grow' }, `to ${q.names.join(', ')} · ${ago(q.at)}`),
+                h('button', { class: 'btn ghost', onclick: () => discardQueued(q) }, 'Discard'),
+              ),
             ),
           ),
         )
@@ -1145,7 +1313,9 @@ function sendView() {
           'div',
           { class: 'card result', style: 'margin-top:14px', 'data-testid': 'result' },
           h('div', { class: 'dim' }, `Broadcast #${b.id} · ${ago(b.createdAt)}`),
-          b.targets.map((t) => h('div', { class: 'row' }, h('span', { class: 'grow' }, t.name), h('span', { class: `pill ${t.status}` }, t.status.replace('_', ' ')))),
+          b.targets.map((t) =>
+            h('div', { class: 'row' }, h('span', { class: 'grow' }, t.name), h('span', { class: `pill ${t.status}` }, t.status.replace('_', ' '))),
+          ),
         )
       : null,
   );
@@ -1161,7 +1331,11 @@ function replyActions(name, text, broadcastId, slotId) {
     { class: 'actions' },
     h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), copyText(text)) }, 'Copy'),
     h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), useAsPrompt(text)) }, 'Use as prompt'),
-    h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), (S.sheet = { kind: 'forward', name, text }), (S.forwardTo = new Set()), render()) }, 'Forward…'),
+    h(
+      'button',
+      { class: 'link', onclick: (e) => (e.stopPropagation(), (S.sheet = { kind: 'forward', name, text }), (S.forwardTo = new Set()), render()) },
+      'Forward…',
+    ),
     broadcastId ? h('button', { class: 'link', onclick: (e) => (e.stopPropagation(), reread(broadcastId, slotId)) }, 'Re-read') : null,
   );
 }
@@ -1176,7 +1350,11 @@ function repliesView() {
       ['latest', 'Latest'],
       ['history', 'Broadcasts'],
     ].map(([k, l]) =>
-      h('button', { class: S.repliesMode === k ? 'on' : '', onclick: () => ((S.repliesMode = k), (S.openBroadcast = null), k === 'history' ? loadHistory() : render()) }, l),
+      h(
+        'button',
+        { class: S.repliesMode === k ? 'on' : '', onclick: () => ((S.repliesMode = k), (S.openBroadcast = null), k === 'history' ? loadHistory() : render()) },
+        l,
+      ),
     ),
   );
 
@@ -1189,13 +1367,27 @@ function repliesView() {
         { class: 'wrap', 'data-testid': 'compare' },
         seg,
         h('button', { class: 'link', onclick: () => ((S.openBroadcast = null), render()) }, '‹ All broadcasts'),
-        h('div', { class: 'card' }, h('div', { class: 'text-pre' }, b.prompt), b.attachments.length ? h('div', { class: 'dim' }, `📎 ${b.attachments.join(', ')}`) : null, h('div', { class: 'dim' }, ago(b.createdAt))),
+        h(
+          'div',
+          { class: 'card' },
+          h('div', { class: 'text-pre' }, b.prompt),
+          b.attachments.length ? h('div', { class: 'dim' }, `📎 ${b.attachments.join(', ')}`) : null,
+          h('div', { class: 'dim' }, ago(b.createdAt)),
+        ),
         b.targets.map((t) =>
           h(
             'div',
             { class: 'card reply', 'data-slot': t.name },
-            h('div', { class: 'row' }, avatarEl(slotById(t.slotId)), h('b', { class: 'grow' }, t.name), h('span', { class: `pill ${t.status}` }, t.status.replace('_', ' '))),
-            t.reply ? h('div', { class: 'text' }, t.reply) : h('div', { class: 'dim', style: 'margin-top:6px' }, t.status === 'failed' ? 'Not sent.' : 'No reply yet.'),
+            h(
+              'div',
+              { class: 'row' },
+              avatarEl(slotById(t.slotId)),
+              h('b', { class: 'grow' }, t.name),
+              h('span', { class: `pill ${t.status}` }, t.status.replace('_', ' ')),
+            ),
+            t.reply
+              ? h('div', { class: 'text' }, t.reply)
+              : h('div', { class: 'dim', style: 'margin-top:6px' }, t.status === 'failed' ? 'Not sent.' : 'No reply yet.'),
             t.reply ? replyActions(t.name, t.reply, b.id, t.slotId) : null,
           ),
         ),
@@ -1204,16 +1396,31 @@ function repliesView() {
       'div',
       { class: 'wrap', 'data-testid': 'history' },
       seg,
-      h('input', { type: 'search', 'aria-label': 'Search replies', placeholder: 'Search replies and broadcasts…', value: S.search, oninput: (e) => ((S.search = e.target.value), render()), style: 'margin:10px 0' }),
+      h('input', {
+        type: 'search',
+        'aria-label': 'Search replies',
+        placeholder: 'Search replies and broadcasts…',
+        value: S.search,
+        oninput: (e) => ((S.search = e.target.value), render()),
+        style: 'margin:10px 0',
+      }),
       S.history.length ? null : h('p', { class: 'dim' }, 'Broadcasts you send show up here.'),
-      S.history.filter((x) => !q || `${x.prompt || ''} ${x.targets.map((t) => `${t.name || ''} ${t.reply || ''}`).join(' ')}`.toLowerCase().includes(q)).map((x) =>
-        h(
-          'button',
-          { class: 'card', style: 'width:100%;text-align:left', onclick: () => ((S.openBroadcast = x.id), render()) },
-          h('div', { class: 'clamp2' }, x.prompt || '(files only)'),
-          h('div', { class: 'row dim', style: 'margin-top:6px' }, x.targets.map((t) => h('span', { class: `dot c-${color(t.slotId)}` })), h('span', { class: 'grow' }, `${x.targets.filter((t) => t.reply).length}/${x.targets.length} replied`), ago(x.createdAt)),
+      S.history
+        .filter((x) => !q || `${x.prompt || ''} ${x.targets.map((t) => `${t.name || ''} ${t.reply || ''}`).join(' ')}`.toLowerCase().includes(q))
+        .map((x) =>
+          h(
+            'button',
+            { class: 'card', style: 'width:100%;text-align:left', onclick: () => ((S.openBroadcast = x.id), render()) },
+            h('div', { class: 'clamp2' }, x.prompt || '(files only)'),
+            h(
+              'div',
+              { class: 'row dim', style: 'margin-top:6px' },
+              x.targets.map((t) => h('span', { class: `dot c-${color(t.slotId)}` })),
+              h('span', { class: 'grow' }, `${x.targets.filter((t) => t.reply).length}/${x.targets.length} replied`),
+              ago(x.createdAt),
+            ),
+          ),
         ),
-      ),
     );
   }
 
@@ -1222,13 +1429,24 @@ function repliesView() {
     'div',
     { class: 'wrap', 'data-testid': 'replies' },
     seg,
-    h('input', { type: 'search', 'aria-label': 'Search replies', placeholder: 'Search replies and broadcasts…', value: S.search, oninput: (e) => ((S.search = e.target.value), render()), style: 'margin:10px 0' }),
+    h('input', {
+      type: 'search',
+      'aria-label': 'Search replies',
+      placeholder: 'Search replies and broadcasts…',
+      value: S.search,
+      oninput: (e) => ((S.search = e.target.value), render()),
+      style: 'margin:10px 0',
+    }),
     list.length ? null : h('p', { class: 'dim' }, q ? 'Nothing matches that search.' : 'Replies captured on the laptop show up here.'),
     list.map((r) => {
       const open = S.expanded.has(r.slotId);
       return h(
         'div',
-        { class: `card reply${r.at > S.seenReplyAt ? ' new' : ''}`, onclick: () => (open ? S.expanded.delete(r.slotId) : S.expanded.add(r.slotId), render()), 'data-slot': r.name },
+        {
+          class: `card reply${r.at > S.seenReplyAt ? ' new' : ''}`,
+          onclick: () => (open ? S.expanded.delete(r.slotId) : S.expanded.add(r.slotId), render()),
+          'data-slot': r.name,
+        },
         h('div', { class: 'row' }, avatarEl(slotById(r.slotId)), h('b', { class: 'grow' }, r.name), h('span', { class: 'dim' }, ago(r.at))),
         h('div', { class: 'dim', style: 'margin-top:4px' }, `↳ ${r.prompt.slice(0, 120)}`),
         h('div', { class: `text${open ? '' : ' clamp'}` }, r.reply),
@@ -1264,21 +1482,47 @@ function moreView() {
       'div',
       { class: 'card' },
       sup === 'https'
-        ? h('p', { class: 'muted', style: 'margin:0' }, 'Notifications need the secure (https) address. On the laptop: Settings → Phone companion → Use HTTPS, then pair this phone again from the new address.')
+        ? h(
+            'p',
+            { class: 'muted', style: 'margin:0' },
+            'Notifications need the secure (https) address. On the laptop: Settings → Phone companion → Use HTTPS, then pair this phone again from the new address.',
+          )
         : sup === 'homescreen'
-          ? h('p', { class: 'muted', style: 'margin:0' }, 'On iPhone, notifications work once this page is on your Home Screen: tap Share → Add to Home Screen, then open it from there.')
+          ? h(
+              'p',
+              { class: 'muted', style: 'margin:0' },
+              'On iPhone, notifications work once this page is on your Home Screen: tap Share → Add to Home Screen, then open it from there.',
+            )
           : sup === 'unsupported'
             ? h('p', { class: 'muted', style: 'margin:0' }, 'This browser can’t show web notifications.')
             : P
               ? [
-                  h('div', { class: 'row' }, h('span', { class: 'grow' }, P.on ? '🔔 On for this phone' : '🔕 Off'), P.on ? h('button', { class: 'btn ghost', onclick: pushOff }, 'Turn off') : h('button', { class: 'btn', onclick: () => pushOn() }, 'Turn on')),
+                  h(
+                    'div',
+                    { class: 'row' },
+                    h('span', { class: 'grow' }, P.on ? '🔔 On for this phone' : '🔕 Off'),
+                    P.on
+                      ? h('button', { class: 'btn ghost', onclick: pushOff }, 'Turn off')
+                      : h('button', { class: 'btn', onclick: () => pushOn() }, 'Turn on'),
+                  ),
                   P.on
                     ? [
                         KINDS.map(([k, l]) =>
-                          h('label', { class: 'row toggle' }, h('input', { type: 'checkbox', checked: P.prefs[k] !== false, onchange: (e) => setPushPref(k, e.target.checked) }), l),
+                          h(
+                            'label',
+                            { class: 'row toggle' },
+                            h('input', { type: 'checkbox', checked: P.prefs[k] !== false, onchange: (e) => setPushPref(k, e.target.checked) }),
+                            l,
+                          ),
                         ),
                         h('button', { class: 'link', onclick: pushTest }, 'Send a test notification'),
-                        h('p', { class: 'dim', style: 'margin:6px 0 0' }, P.preview ? 'Notifications include the start of each reply.' : 'Notifications don’t include reply text (change on the laptop: Settings → Phone companion).'),
+                        h(
+                          'p',
+                          { class: 'dim', style: 'margin:6px 0 0' },
+                          P.preview
+                            ? 'Notifications include the start of each reply.'
+                            : 'Notifications don’t include reply text (change on the laptop: Settings → Phone companion).',
+                        ),
                       ]
                     : null,
                 ]
@@ -1296,13 +1540,29 @@ function moreView() {
                   'div',
                   { class: 'proposal' },
                   h('div', {}, p.text),
-                  h('div', { class: 'row dim' }, h('span', { class: 'grow' }, `from ${p.name} · ${ago(p.at)}`), h('button', { class: 'btn', onclick: () => decideProposal(p.id, true) }, 'Add'), h('button', { class: 'btn ghost', onclick: () => decideProposal(p.id, false) }, 'Dismiss')),
+                  h(
+                    'div',
+                    { class: 'row dim' },
+                    h('span', { class: 'grow' }, `from ${p.name} · ${ago(p.at)}`),
+                    h('button', { class: 'btn', onclick: () => decideProposal(p.id, true) }, 'Add'),
+                    h('button', { class: 'btn ghost', onclick: () => decideProposal(p.id, false) }, 'Dismiss'),
+                  ),
                 ),
               )
             : h('p', { class: 'dim', style: 'margin:0' }, 'No suggestions waiting.'),
           h('label', { class: 'fld' }, 'The brief (sent to agents as {{brief}})'),
-          h('textarea', { 'aria-label': 'Brief text', style: 'min-height:120px', value: S.briefDraft ?? B.brief, oninput: (e) => (S.briefDraft = e.target.value) }),
-          h('label', { class: 'row toggle', style: 'margin-top:8px' }, h('input', { type: 'checkbox', checked: (S.briefInvite ?? B.invite) !== false, onchange: (e) => ((S.briefInvite = e.target.checked), render()) }), 'Let agents suggest additions'),
+          h('textarea', {
+            'aria-label': 'Brief text',
+            style: 'min-height:120px',
+            value: S.briefDraft ?? B.brief,
+            oninput: (e) => (S.briefDraft = e.target.value),
+          }),
+          h(
+            'label',
+            { class: 'row toggle', style: 'margin-top:8px' },
+            h('input', { type: 'checkbox', checked: (S.briefInvite ?? B.invite) !== false, onchange: (e) => ((S.briefInvite = e.target.checked), render()) }),
+            'Let agents suggest additions',
+          ),
           h('button', { class: 'btn', style: 'margin-top:8px', onclick: saveBrief }, 'Save brief'),
           B.history?.length ? h('h3', { style: 'margin:14px 0 6px' }, 'History') : null,
           (B.history || []).map((hp) =>
@@ -1310,7 +1570,12 @@ function moreView() {
               'div',
               { class: 'proposal' },
               h('div', {}, hp.text),
-              h('div', { class: 'row dim' }, h('span', { class: `pill ${hp.status === 'accepted' ? 'done' : 'stopped'}` }, hp.status === 'accepted' ? 'Added' : 'Dismissed'), h('span', { class: 'grow' }, `from ${hp.name} · ${ago(hp.at)}`)),
+              h(
+                'div',
+                { class: 'row dim' },
+                h('span', { class: `pill ${hp.status === 'accepted' ? 'done' : 'stopped'}` }, hp.status === 'accepted' ? 'Added' : 'Dismissed'),
+                h('span', { class: 'grow' }, `from ${hp.name} · ${ago(hp.at)}`),
+              ),
             ),
           ),
         )
@@ -1328,7 +1593,14 @@ function moreView() {
       { class: 'card', 'data-testid': 'activity' },
       S.activity
         ? S.activity.length
-          ? S.activity.map((a) => h('div', { class: 'row', style: 'align-items:flex-start;gap:8px' }, h('span', { class: 'dim', style: 'white-space:nowrap' }, ago(a.at)), h('span', {}, `${a.slotName ? `${a.slotName}: ` : ''}${a.detail || a.kind}`)))
+          ? S.activity.map((a) =>
+              h(
+                'div',
+                { class: 'row', style: 'align-items:flex-start;gap:8px' },
+                h('span', { class: 'dim', style: 'white-space:nowrap' }, ago(a.at)),
+                h('span', {}, `${a.slotName ? `${a.slotName}: ` : ''}${a.detail || a.kind}`),
+              ),
+            )
           : h('p', { class: 'dim', style: 'margin:0' }, 'Nothing yet.')
         : h('span', { class: 'dim' }, 'Loading…'),
     ),
@@ -1337,8 +1609,17 @@ function moreView() {
       'div',
       { class: 'card' },
       h('div', { class: 'row kv' }, h('span', { class: 'grow' }, 'Laptop'), h('span', { class: 'dim' }, location.host)),
-      h('div', { class: 'row kv' }, h('span', { class: 'grow' }, 'Connection'), h('span', { class: 'dim' }, location.protocol === 'https:' ? 'Encrypted (https + Tailscale)' : 'Encrypted by Tailscale')),
-      h('button', { class: 'btn ghost', style: 'margin-top:10px', onclick: () => confirm('Forget this phone? You’ll need to pair again.') && forget() }, 'Forget this phone'),
+      h(
+        'div',
+        { class: 'row kv' },
+        h('span', { class: 'grow' }, 'Connection'),
+        h('span', { class: 'dim' }, location.protocol === 'https:' ? 'Encrypted (https + Tailscale)' : 'Encrypted by Tailscale'),
+      ),
+      h(
+        'button',
+        { class: 'btn ghost', style: 'margin-top:10px', onclick: () => confirm('Forget this phone? You’ll need to pair again.') && forget() },
+        'Forget this phone',
+      ),
     ),
   );
 }
@@ -1346,7 +1627,13 @@ function moreView() {
 function promptFields(step) {
   return (STEP_PROMPTS[step.type] || []).flatMap(([key, label]) => [
     h('label', { class: 'fld' }, label),
-    h('textarea', { 'aria-label': label, style: 'min-height:64px', value: step[key] ?? '', placeholder: 'Leave empty for the built-in default', oninput: (e) => (step[key] = e.target.value) }),
+    h('textarea', {
+      'aria-label': label,
+      style: 'min-height:64px',
+      value: step[key] ?? '',
+      placeholder: 'Leave empty for the built-in default',
+      oninput: (e) => (step[key] = e.target.value),
+    }),
   ]);
 }
 function stepEditor(step, i) {
@@ -1363,23 +1650,56 @@ function stepEditor(step, i) {
   if (step.type === 'ask') {
     fields.push(h('label', { class: 'fld' }, 'Agents'), agentChips(step.agents || [], toggleIn('agents')));
   } else if (step.type === 'loop') {
-    fields.push(h('label', { class: 'fld' }, 'Writer'), agentSelect(step.writer, (v) => set({ writer: v }), 'Writer'));
-    fields.push(h('label', { class: 'fld' }, 'Critic'), agentSelect(step.critic, (v) => set({ critic: v }), 'Critic'));
+    fields.push(
+      h('label', { class: 'fld' }, 'Writer'),
+      agentSelect(step.writer, (v) => set({ writer: v }), 'Writer'),
+    );
+    fields.push(
+      h('label', { class: 'fld' }, 'Critic'),
+      agentSelect(step.critic, (v) => set({ critic: v }), 'Critic'),
+    );
     fields.push(
       h(
         'div',
         { class: 'row' },
-        h('label', { class: 'fld grow' }, 'Max rounds', h('input', { type: 'number', class: 'num', value: step.maxRounds ?? 3, oninput: (e) => (step.maxRounds = Number(e.target.value)) })),
-        h('label', { class: 'fld grow' }, 'Stop word', h('input', { type: 'text', value: step.stopWord ?? 'APPROVED', oninput: (e) => (step.stopWord = e.target.value) })),
+        h(
+          'label',
+          { class: 'fld grow' },
+          'Max rounds',
+          h('input', { type: 'number', class: 'num', value: step.maxRounds ?? 3, oninput: (e) => (step.maxRounds = Number(e.target.value)) }),
+        ),
+        h(
+          'label',
+          { class: 'fld grow' },
+          'Stop word',
+          h('input', { type: 'text', value: step.stopWord ?? 'APPROVED', oninput: (e) => (step.stopWord = e.target.value) }),
+        ),
       ),
     );
   } else if (step.type === 'split') {
-    fields.push(h('label', { class: 'fld' }, 'Lead'), agentSelect(step.lead, (v) => set({ lead: v }), 'Lead'));
+    fields.push(
+      h('label', { class: 'fld' }, 'Lead'),
+      agentSelect(step.lead, (v) => set({ lead: v }), 'Lead'),
+    );
     fields.push(h('label', { class: 'fld' }, 'Helpers'), agentChips(step.helpers || [], toggleIn('helpers')));
-    fields.push(h('label', { class: 'fld' }, 'Max parts', h('input', { type: 'number', class: 'num', value: step.maxParts ?? 8, oninput: (e) => (step.maxParts = Number(e.target.value)) })));
+    fields.push(
+      h(
+        'label',
+        { class: 'fld' },
+        'Max parts',
+        h('input', { type: 'number', class: 'num', value: step.maxParts ?? 8, oninput: (e) => (step.maxParts = Number(e.target.value)) }),
+      ),
+    );
   } else if (step.type === 'roundtable') {
     fields.push(h('label', { class: 'fld' }, 'Agents'), agentChips(step.agents || [], toggleIn('agents')));
-    fields.push(h('label', { class: 'fld' }, 'Rounds', h('input', { type: 'number', class: 'num', value: step.rounds ?? 2, oninput: (e) => (step.rounds = Number(e.target.value)) })));
+    fields.push(
+      h(
+        'label',
+        { class: 'fld' },
+        'Rounds',
+        h('input', { type: 'number', class: 'num', value: step.rounds ?? 2, oninput: (e) => (step.rounds = Number(e.target.value)) }),
+      ),
+    );
   }
   fields.push(...promptFields(step));
   return h(
@@ -1388,7 +1708,14 @@ function stepEditor(step, i) {
     h(
       'div',
       { class: 'row' },
-      h('input', { type: 'text', class: 'grow', value: step.label ?? '', placeholder: STEP_TYPES[step.type], 'aria-label': 'Step name', oninput: (e) => (step.label = e.target.value) }),
+      h('input', {
+        type: 'text',
+        class: 'grow',
+        value: step.label ?? '',
+        placeholder: STEP_TYPES[step.type],
+        'aria-label': 'Step name',
+        oninput: (e) => (step.label = e.target.value),
+      }),
       h('button', { class: 'btn ghost sm', disabled: i === 0, onclick: () => move(-1), 'aria-label': 'Move step up' }, '↑'),
       h('button', { class: 'btn ghost sm', disabled: i === steps.length - 1, onclick: () => move(1), 'aria-label': 'Move step down' }, '↓'),
       h('button', { class: 'btn ghost sm', onclick: () => (steps.splice(i, 1), render()), 'aria-label': 'Remove step' }, '✕'),
@@ -1418,12 +1745,21 @@ function flowEditorBody() {
           h('option', { value: 'each', selected: d.options.approval === 'each' }, 'Ask me at each step'),
         ),
       ),
-      h('label', { class: 'fld' }, 'Message limit', h('input', { type: 'number', class: 'num', value: d.options.maxMessages ?? 20, oninput: (e) => (d.options.maxMessages = Number(e.target.value)) })),
+      h(
+        'label',
+        { class: 'fld' },
+        'Message limit',
+        h('input', { type: 'number', class: 'num', value: d.options.maxMessages ?? 20, oninput: (e) => (d.options.maxMessages = Number(e.target.value)) }),
+      ),
     ),
     h('h2', {}, 'Steps'),
     d.steps.map((step, i) => stepEditor(step, i)),
     h('label', { class: 'fld' }, 'Add a step'),
-    h('div', { class: 'wrapline' }, Object.entries(STEP_TYPES).map(([k, l]) => h('button', { class: 'chip', onclick: () => (d.steps.push(newStep(k)), render()) }, `＋ ${l}`))),
+    h(
+      'div',
+      { class: 'wrapline' },
+      Object.entries(STEP_TYPES).map(([k, l]) => h('button', { class: 'chip', onclick: () => (d.steps.push(newStep(k)), render()) }, `＋ ${l}`)),
+    ),
     S.flowError ? h('p', { class: 'banner revoked', style: 'margin-top:12px' }, S.flowError) : null,
     h('button', { class: 'btn big', style: 'margin-top:14px', onclick: saveFlowDraft }, 'Save flow'),
     d.id ? h('button', { class: 'btn danger', style: 'margin-top:8px', onclick: deleteFlowDraft }, 'Delete this flow') : null,
@@ -1440,7 +1776,12 @@ function templatesBody() {
           h('input', { type: 'text', value: d.name, 'aria-label': 'Template name', oninput: (e) => (d.name = e.target.value) }),
           h('label', { class: 'fld' }, 'Message'),
           h('textarea', { 'aria-label': 'Template message', value: d.body, oninput: (e) => (d.body = e.target.value) }),
-          h('div', { class: 'row', style: 'margin-top:10px' }, h('button', { class: 'btn', onclick: saveTplDraft }, 'Save template'), h('button', { class: 'btn ghost', onclick: () => ((S.tplDraft = null), render()) }, 'Cancel')),
+          h(
+            'div',
+            { class: 'row', style: 'margin-top:10px' },
+            h('button', { class: 'btn', onclick: saveTplDraft }, 'Save template'),
+            h('button', { class: 'btn ghost', onclick: () => ((S.tplDraft = null), render()) }, 'Cancel'),
+          ),
         ]
       : h('button', { class: 'btn', onclick: () => ((S.tplDraft = { name: '', body: '' }), render()) }, '＋ New template'),
     h('h2', {}, 'Saved'),
@@ -1478,7 +1819,17 @@ function sheetView() {
         { class: 'wrapline' },
         (S.state?.slots || [])
           .filter((s) => s.name !== sh.name)
-          .map((s) => h('button', { class: `chip${S.forwardTo.has(s.id) ? ' on' : ''}`, onclick: () => (S.forwardTo.has(s.id) ? S.forwardTo.delete(s.id) : S.forwardTo.add(s.id), render()) }, avatarEl(s), s.name)),
+          .map((s) =>
+            h(
+              'button',
+              {
+                class: `chip${S.forwardTo.has(s.id) ? ' on' : ''}`,
+                onclick: () => (S.forwardTo.has(s.id) ? S.forwardTo.delete(s.id) : S.forwardTo.add(s.id), render()),
+              },
+              avatarEl(s),
+              s.name,
+            ),
+          ),
       ),
       h('button', { class: 'btn big', style: 'margin-top:12px', disabled: !S.forwardTo.size, onclick: forward }, `Forward to ${S.forwardTo.size || '…'}`),
     ];
@@ -1492,10 +1843,30 @@ function sheetView() {
     const a = sh.data;
     body = a
       ? [
-          h('div', { class: 'row', style: 'padding-right:36px' }, avatarEl(a, 'avatar avatar-lg'), h('h1', { class: 'grow' }, a.name), h('small', { class: `st-${a.status}` }, STATUS[a.status] || a.status)),
+          h(
+            'div',
+            { class: 'row', style: 'padding-right:36px' },
+            avatarEl(a, 'avatar avatar-lg'),
+            h('h1', { class: 'grow' }, a.name),
+            h('small', { class: `st-${a.status}` }, STATUS[a.status] || a.status),
+          ),
           a.role ? h('p', { class: 'dim' }, `🎭 ${a.role}`) : null,
           a.notes ? h('p', { class: 'dim' }, a.notes) : null,
-          h('button', { class: 'btn big', style: 'margin:8px 0', onclick: () => ((S.targets = new Set([a.id])), localStorage.setItem('mm.targets', JSON.stringify([a.id])), (S.sheet = null), (S.tab = 'send'), render()) }, `Send only to ${a.name}`),
+          h(
+            'button',
+            {
+              class: 'btn big',
+              style: 'margin:8px 0',
+              onclick: () => (
+                (S.targets = new Set([a.id])),
+                localStorage.setItem('mm.targets', JSON.stringify([a.id])),
+                (S.sheet = null),
+                (S.tab = 'send'),
+                render()
+              ),
+            },
+            `Send only to ${a.name}`,
+          ),
           h('h2', {}, 'Recent'),
           a.history.length ? null : h('p', { class: 'dim' }, 'Nothing yet.'),
           a.history.map((x) =>
@@ -1510,7 +1881,11 @@ function sheetView() {
         ]
       : [h('p', { class: 'dim' }, 'Loading…')];
   }
-  return h('div', { class: 'sheet-bg', onclick: (e) => e.target === e.currentTarget && close() }, h('div', { class: 'sheet', role: 'dialog' }, h('button', { class: 'link close', onclick: close, 'aria-label': 'Close' }, '✕'), body));
+  return h(
+    'div',
+    { class: 'sheet-bg', onclick: (e) => e.target === e.currentTarget && close() },
+    h('div', { class: 'sheet', role: 'dialog' }, h('button', { class: 'link close', onclick: close, 'aria-label': 'Close' }, '✕'), body),
+  );
 }
 
 function flowsView() {
@@ -1526,7 +1901,12 @@ function flowsView() {
       h(
         'div',
         { class: 'card', 'data-testid': 'active-run' },
-        h('div', { class: 'row' }, h('b', { class: 'grow' }, a.name || 'Flow'), h('span', { class: `pill ${a.pending ? 'waiting' : 'running'}` }, a.pending ? 'Needs your OK' : 'Running')),
+        h(
+          'div',
+          { class: 'row' },
+          h('b', { class: 'grow' }, a.name || 'Flow'),
+          h('span', { class: `pill ${a.pending ? 'waiting' : 'running'}` }, a.pending ? 'Needs your OK' : 'Running'),
+        ),
         h('div', { class: 'dim' }, `${a.messages} of ${a.maxMessages} messages`),
         a.runId !== S.runId ? h('button', { class: 'link', onclick: () => ((S.runId = a.runId), loadFlows()) }, 'Show timeline') : null,
         h('button', { class: 'btn danger big', style: 'margin-top:10px', onclick: () => stopRun(a.runId) }, 'Stop'),
@@ -1562,10 +1942,32 @@ function flowsView() {
               .map((e) =>
                 e.kind === 'step'
                   ? h('li', { class: 'step' }, e.text)
-                  : h('li', {}, h('div', {}, e.name ? h('b', {}, `${e.name} `) : null, { sent: '→ sent', reply: '← replied', failed: 'failed', no_reply: 'no reply', skipped: 'skipped', note: '', done: 'Done', stopped: 'Stopped', failed_run: '' }[e.kind] ?? e.kind), e.text ? h('div', { class: 'ev-text' }, e.text) : null),
+                  : h(
+                      'li',
+                      {},
+                      h(
+                        'div',
+                        {},
+                        e.name ? h('b', {}, `${e.name} `) : null,
+                        {
+                          sent: '→ sent',
+                          reply: '← replied',
+                          failed: 'failed',
+                          no_reply: 'no reply',
+                          skipped: 'skipped',
+                          note: '',
+                          done: 'Done',
+                          stopped: 'Stopped',
+                          failed_run: '',
+                        }[e.kind] ?? e.kind,
+                      ),
+                      e.text ? h('div', { class: 'ev-text' }, e.text) : null,
+                    ),
               ),
           ),
-          run.flowId && !['running', 'waiting'].includes(run.status) ? h('button', { class: 'btn', style: 'margin-top:8px', onclick: () => rerun(run) }, 'Run again') : null,
+          run.flowId && !['running', 'waiting'].includes(run.status)
+            ? h('button', { class: 'btn', style: 'margin-top:8px', onclick: () => rerun(run) }, 'Run again')
+            : null,
         )
       : null,
     h('h2', {}, 'Start from'),
@@ -1577,30 +1979,76 @@ function flowsView() {
         h('div', { class: 'dim', style: 'margin-top:2px' }, p.blurb),
       ),
     ),
-    h('div', { class: 'row', style: 'margin-top:18px' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Saved flows'), h('button', { class: 'btn', onclick: () => openFlowEditor(null) }, '＋ New flow')),
+    h(
+      'div',
+      { class: 'row', style: 'margin-top:18px' },
+      h('h2', { class: 'grow', style: 'margin:0' }, 'Saved flows'),
+      h('button', { class: 'btn', onclick: () => openFlowEditor(null) }, '＋ New flow'),
+    ),
     F.flows.length ? null : h('p', { class: 'dim' }, 'No flows yet. Tap New flow to build one here.'),
     F.flows.map((f) =>
       h(
         'div',
         { class: 'card', 'data-flow': f.name },
-        h('div', { class: 'row' }, h('b', { class: 'grow' }, f.name), h('span', { class: 'dim' }, `${f.steps.length} step${f.steps.length === 1 ? '' : 's'}${f.approval ? ' · asks first' : ''}`)),
-        h('textarea', { 'aria-label': `Input for ${f.name}`, placeholder: 'What should it work on? (optional)', style: 'min-height:60px;margin-top:8px', value: S.runInput[f.id] || '', oninput: (e) => (S.runInput[f.id] = e.target.value) }),
-        h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: () => runFlow(f) }, 'Run'), h('button', { class: 'btn ghost', onclick: () => openFlowEditor(f) }, 'Edit')),
+        h(
+          'div',
+          { class: 'row' },
+          h('b', { class: 'grow' }, f.name),
+          h('span', { class: 'dim' }, `${f.steps.length} step${f.steps.length === 1 ? '' : 's'}${f.approval ? ' · asks first' : ''}`),
+        ),
+        h('textarea', {
+          'aria-label': `Input for ${f.name}`,
+          placeholder: 'What should it work on? (optional)',
+          style: 'min-height:60px;margin-top:8px',
+          value: S.runInput[f.id] || '',
+          oninput: (e) => (S.runInput[f.id] = e.target.value),
+        }),
+        h(
+          'div',
+          { class: 'row', style: 'margin-top:8px' },
+          h('button', { class: 'btn', onclick: () => runFlow(f) }, 'Run'),
+          h('button', { class: 'btn ghost', onclick: () => openFlowEditor(f) }, 'Edit'),
+        ),
       ),
     ),
     F.recentRuns.length ? h('h2', {}, 'Recent runs') : null,
     F.recentRuns.map((r) =>
-      h('button', { class: 'card row', style: 'width:100%;text-align:left', onclick: () => ((S.runId = r.id), loadFlows()) }, h('span', { class: 'grow' }, r.name), h('span', { class: `pill ${r.status}` }, r.status), h('span', { class: 'dim' }, ago(r.startedAt))),
+      h(
+        'button',
+        { class: 'card row', style: 'width:100%;text-align:left', onclick: () => ((S.runId = r.id), loadFlows()) },
+        h('span', { class: 'grow' }, r.name),
+        h('span', { class: `pill ${r.status}` }, r.status),
+        h('span', { class: 'dim' }, ago(r.startedAt)),
+      ),
     ),
-    h('div', { class: 'row', style: 'margin-top:18px' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Triggers'), h('button', { class: 'btn', onclick: () => openTriggerEditor(null) }, '＋ New trigger')),
+    h(
+      'div',
+      { class: 'row', style: 'margin-top:18px' },
+      h('h2', { class: 'grow', style: 'margin:0' }, 'Triggers'),
+      h('button', { class: 'btn', onclick: () => openTriggerEditor(null) }, '＋ New trigger'),
+    ),
     (F.triggers || []).length ? null : h('p', { class: 'dim' }, 'No triggers yet.'),
     (F.triggers || []).map((t) =>
       h(
         'div',
         { class: 'card' },
-        h('div', { class: 'row' }, h('b', { class: 'grow' }, t.name || (t.kind === 'schedule' ? 'Scheduled run' : 'Reply trigger')), h('button', { class: `chip${t.enabled ? ' on' : ''}`, onclick: () => toggleTrigger(t), 'aria-pressed': String(!!t.enabled) }, t.enabled ? 'On' : 'Off')),
+        h(
+          'div',
+          { class: 'row' },
+          h('b', { class: 'grow' }, t.name || (t.kind === 'schedule' ? 'Scheduled run' : 'Reply trigger')),
+          h(
+            'button',
+            { class: `chip${t.enabled ? ' on' : ''}`, onclick: () => toggleTrigger(t), 'aria-pressed': String(!!t.enabled) },
+            t.enabled ? 'On' : 'Off',
+          ),
+        ),
         h('div', { class: 'dim' }, triggerSummary(t)),
-        h('div', { class: 'row', style: 'margin-top:6px' }, t.kind === 'schedule' ? h('button', { class: 'link', onclick: () => runTriggerNow(t) }, 'Run now') : null, h('button', { class: 'link', onclick: () => openTriggerEditor(t) }, 'Edit')),
+        h(
+          'div',
+          { class: 'row', style: 'margin-top:6px' },
+          t.kind === 'schedule' ? h('button', { class: 'link', onclick: () => runTriggerNow(t) }, 'Run now') : null,
+          h('button', { class: 'link', onclick: () => openTriggerEditor(t) }, 'Edit'),
+        ),
       ),
     ),
   );
@@ -1656,11 +2104,27 @@ function render() {
         ].map(([k, l]) =>
           h(
             'button',
-            { class: S.tab === k ? 'on' : '', onclick: () => ((S.tab = k), k === 'replies' ? (S.repliesMode === 'history' ? loadHistory() : loadReplies()) : k === 'flows' ? loadFlows() : k === 'more' ? loadMore() : render()) },
+            {
+              class: S.tab === k ? 'on' : '',
+              onclick: () => (
+                (S.tab = k),
+                k === 'replies'
+                  ? S.repliesMode === 'history'
+                    ? loadHistory()
+                    : loadReplies()
+                  : k === 'flows'
+                    ? loadFlows()
+                    : k === 'more'
+                      ? loadMore()
+                      : render()
+              ),
+            },
             l,
             k === 'send' && S.outbox.length ? h('span', { class: 'badge', style: 'background:#f59e0b', 'aria-label': 'messages queued' }) : null,
             k === 'flows' && pending ? h('span', { class: 'badge', 'aria-label': 'needs your OK' }) : null,
-            k === 'replies' && S.replies.some((r) => r.at > S.seenReplyAt) && S.tab !== 'replies' ? h('span', { class: 'badge', style: 'background:#a78bfa' }) : null,
+            k === 'replies' && S.replies.some((r) => r.at > S.seenReplyAt) && S.tab !== 'replies'
+              ? h('span', { class: 'badge', style: 'background:#a78bfa' })
+              : null,
             k === 'more' && S.state?.proposals ? h('span', { class: 'badge', style: 'background:#a78bfa', 'aria-label': 'brief suggestions waiting' }) : null,
           ),
         ),

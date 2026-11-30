@@ -25,8 +25,14 @@ test('app lock, backup & restore, update check', async () => {
     await win.evaluate(() => window.muse.lock.now());
     await win.waitForSelector('text=Muse Manager is locked');
     assert.equal(await docked(app), 0, 'no account visible while locked');
-    await assert.rejects(win.evaluate(() => window.muse.getState()), /Locked/);
-    await assert.rejects(win.evaluate(() => window.muse.broadcast('x', [])), /Locked/);
+    await assert.rejects(
+      win.evaluate(() => window.muse.getState()),
+      /Locked/,
+    );
+    await assert.rejects(
+      win.evaluate(() => window.muse.broadcast('x', [])),
+      /Locked/,
+    );
     await win.fill('[aria-label="PIN"]', '1111');
     await win.click('button:text-is("Unlock")');
     await win.waitForSelector('text=Wrong PIN');

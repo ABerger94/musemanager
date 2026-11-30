@@ -33,7 +33,10 @@ function createCompanionAuth({ db, now = () => Date.now() }) {
       if (now() > expires) return { ok: false, error: 'This pairing link has expired (5 minutes). Make a new one on the desktop.' };
       const token = random(32);
       const id = crypto.randomUUID();
-      const name = String(label || 'Phone').trim().slice(0, 60) || 'Phone';
+      const name =
+        String(label || 'Phone')
+          .trim()
+          .slice(0, 60) || 'Phone';
       db.addDevice({ id, label: name, tokenHash: hash(token) });
       return { ok: true, token, device: { id, label: name } };
     },

@@ -10,7 +10,12 @@ export function presets(slots) {
       steps: [
         { type: 'ask', label: 'Draft', agents: [pick(0)], prompt: '{{input}}' },
         { type: 'ask', label: 'Edit', agents: [pick(1)], prompt: 'Edit this for clarity and tone. Reply with the full edited version.\n\n{{previous}}' },
-        { type: 'ask', label: 'Fact-check', agents: [pick(2)], prompt: 'Fact-check this. Fix anything wrong and reply with the corrected version.\n\n{{previous}}' },
+        {
+          type: 'ask',
+          label: 'Fact-check',
+          agents: [pick(2)],
+          prompt: 'Fact-check this. Fix anything wrong and reply with the corrected version.\n\n{{previous}}',
+        },
         { type: 'ask', label: 'Polish', agents: [pick(3)], prompt: 'Give this a final polish. Reply with the finished version only.\n\n{{previous}}' },
       ],
       options: { approval: 'auto', maxMessages: 10 },
@@ -39,7 +44,8 @@ export function presets(slots) {
           type: 'ask',
           label: 'Judge',
           agents: [a[a.length - 1] ?? null],
-          prompt: 'Here are several answers to: "{{input}}"\n\n{{replies}}\n\nSay which is best and why, then write one improved answer that combines their strongest parts.',
+          prompt:
+            'Here are several answers to: "{{input}}"\n\n{{replies}}\n\nSay which is best and why, then write one improved answer that combines their strongest parts.',
         },
       ],
       options: { approval: 'auto', maxMessages: 10 },
@@ -54,7 +60,8 @@ export function presets(slots) {
           type: 'ask',
           label: 'Compare',
           agents: [a[a.length - 1] ?? null],
-          prompt: 'Compare these answers to "{{input}}". List (1) points they all agree on, (2) where they disagree and who says what, (3) what I should double-check.\n\n{{replies}}',
+          prompt:
+            'Compare these answers to "{{input}}". List (1) points they all agree on, (2) where they disagree and who says what, (3) what I should double-check.\n\n{{replies}}',
         },
       ],
       options: { approval: 'auto', maxMessages: 10 },

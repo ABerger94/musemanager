@@ -24,7 +24,6 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e?.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e }));
 
-
   const fileRef = useRef(null);
   const [avatarMsg, setAvatarMsg] = useState('');
 
@@ -54,8 +53,7 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
     reader.readAsDataURL(file);
   }
 
-  const toggleTeam = (id) =>
-    setForm((f) => ({ ...f, teamIds: f.teamIds.includes(id) ? f.teamIds.filter((t) => t !== id) : [...f.teamIds, id] }));
+  const toggleTeam = (id) => setForm((f) => ({ ...f, teamIds: f.teamIds.includes(id) ? f.teamIds.filter((t) => t !== id) : [...f.teamIds, id] }));
 
   // Applies the network settings as typed, then checks which IP this account appears from.
   async function testNetwork() {
@@ -131,7 +129,10 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
             ))}
           </div>
         </Field>
-        <Field label="Profile picture" hint="Shown on this account's dashboard card, at the right of the status row. Stored in the app and downscaled to 256px.">
+        <Field
+          label="Profile picture"
+          hint="Shown on this account's dashboard card, at the right of the status row. Stored in the app and downscaled to 256px."
+        >
           <div className="flex items-center gap-3">
             {form.avatar ? (
               <img src={form.avatar} alt="" className="h-11 w-11 rounded-full object-cover ring-1 ring-zinc-700" />
@@ -218,7 +219,10 @@ export default function SlotEditor({ slot, teams, api, onSave, onDelete, onClose
             <option value="google-chrome">Look like real Chrome (for Gemini / Google accounts)</option>
           </select>
         </Field>
-        <Field label="Role" hint="A standing briefing for this agent, e.g. “You are the editor: tighten, never add facts.” Sent at the start of each new chat (Settings), or with Send role; also {{role}}.">
+        <Field
+          label="Role"
+          hint="A standing briefing for this agent, e.g. “You are the editor: tighten, never add facts.” Sent at the start of each new chat (Settings), or with Send role; also {{role}}."
+        >
           <textarea className={`${inputCls} resize-y`} rows={2} value={form.role} onChange={set('role')} aria-label="Role" />
         </Field>
         <details className="rounded-md border border-zinc-800 px-3 py-2">

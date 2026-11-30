@@ -1,5 +1,18 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
-html, body, #root { height: 100%; }
-body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-::selection { background: rgb(139 92 246 / 0.4); }
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  font-family:
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+}
+::selection {
+  background: rgb(139 92 246 / 0.4);
+}

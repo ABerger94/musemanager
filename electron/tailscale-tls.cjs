@@ -14,7 +14,9 @@ const CANDIDATES = {
 
 function run(cli, args, timeout = 60_000) {
   return new Promise((resolve) => {
-    execFile(cli, args, { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ ok: !err, stdout: String(stdout), stderr: String(stderr || err?.message || '') }));
+    execFile(cli, args, { timeout, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) =>
+      resolve({ ok: !err, stdout: String(stdout), stderr: String(stderr || err?.message || '') }),
+    );
   });
 }
 
@@ -30,7 +32,8 @@ function explain(stderr) {
   if (/not enabled|HTTPS.*(disabled|not enabled)|enable HTTPS/i.test(stderr))
     return 'HTTPS certificates are off for your tailnet. Turn them on in the Tailscale admin console → DNS → HTTPS Certificates, then try again.';
   if (/MagicDNS/i.test(stderr)) return 'MagicDNS is off for your tailnet. Turn it on in the Tailscale admin console → DNS, then try again.';
-  if (/Access is denied|permission|operator/i.test(stderr)) return 'Tailscale refused to make a certificate for this user. Try running Muse Manager once as the user who set up Tailscale.';
+  if (/Access is denied|permission|operator/i.test(stderr))
+    return 'Tailscale refused to make a certificate for this user. Try running Muse Manager once as the user who set up Tailscale.';
   return `Tailscale couldn’t make a certificate: ${stderr.split('\n').find((l) => l.trim()) ?? 'unknown error'}`;
 }
 

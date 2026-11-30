@@ -9,7 +9,10 @@ const fresh = () => {
 
 test('seeds the four default accounts once', () => {
   const db = fresh();
-  assert.deepEqual(db.listSlots().map((s) => s.name), ['Milk', 'Boo', 'Aeva', 'Cereal']);
+  assert.deepEqual(
+    db.listSlots().map((s) => s.name),
+    ['Milk', 'Boo', 'Aeva', 'Cereal'],
+  );
   db.deleteSlot(db.listSlots()[0].id);
   assert.equal(db.listSlots().length, 3);
 });
@@ -82,7 +85,10 @@ test('teams: create, membership both ways, delete cascades', () => {
   db.deleteSlot(aeva);
   assert.equal(db.listTeams().find((t) => t.name === 'Writers').slotIds.length, 0);
   db.deleteTeam(builders.id);
-  assert.deepEqual(db.listTeams().map((t) => t.name), ['Writers']);
+  assert.deepEqual(
+    db.listTeams().map((t) => t.name),
+    ['Writers'],
+  );
 });
 
 test('proxy parsing and network settings', () => {
@@ -99,7 +105,13 @@ test('proxy parsing and network settings', () => {
   assert.equal(s.vpnHasPassword, true);
   s = db.setSlotNetwork(milk.id, { enabled: false, proxyUrl: 'http://me@h:1', secret: null }); // keep secret
   assert.equal(db.getSlotSecret(milk.id), 'enc');
-  assert.deepEqual(db.listActivity({ slotId: milk.id }).map((a) => a.kind).slice(0, 2), ['vpn_off', 'vpn_on']);
+  assert.deepEqual(
+    db
+      .listActivity({ slotId: milk.id })
+      .map((a) => a.kind)
+      .slice(0, 2),
+    ['vpn_off', 'vpn_on'],
+  );
   assert.equal(db.activityCounts(0)[milk.id].vpn_on, 1);
 });
 
@@ -124,14 +136,20 @@ test('broadcast history with replies, search, and templates', () => {
   assert.equal(got.targets[0].status, 'replied');
   assert.equal(got.targets[1].error, 'signed out');
   db.createBroadcast('Unrelated');
-  assert.deepEqual(db.listBroadcasts({ search: 'moonlight' }).map((x) => x.id), [b]);
+  assert.deepEqual(
+    db.listBroadcasts({ search: 'moonlight' }).map((x) => x.id),
+    [b],
+  );
   assert.equal(db.listBroadcasts().length, 2);
   db.deleteSlot(boo);
   assert.equal(db.getBroadcast(b).targets.length, 1);
 
   const t = db.saveTemplate({ name: 'Haiku', body: 'Write a {{name}} haiku' });
   db.saveTemplate({ id: t.id, name: 'Haiku v2', body: 'x' });
-  assert.deepEqual(db.listTemplates().map((x) => x.name), ['Haiku v2']);
+  assert.deepEqual(
+    db.listTemplates().map((x) => x.name),
+    ['Haiku v2'],
+  );
   assert.throws(() => db.saveTemplate({ name: 'Empty', body: ' ' }), /empty/);
 });
 
@@ -140,8 +158,14 @@ test('activity search and time filter', () => {
   const [milk, boo] = db.listSlots().map((s) => s.id);
   db.logActivity(milk, 'prompt_sent', 'launch thread');
   db.logActivity(boo, 'prompt_failed', 'Chat box not found');
-  assert.deepEqual(db.listActivity({ search: 'launch' }).map((a) => a.slotName), ['Milk']);
-  assert.deepEqual(db.listActivity({ search: 'Boo' }).map((a) => a.kind), ['prompt_failed', 'slot_created']);
+  assert.deepEqual(
+    db.listActivity({ search: 'launch' }).map((a) => a.slotName),
+    ['Milk'],
+  );
+  assert.deepEqual(
+    db.listActivity({ search: 'Boo' }).map((a) => a.kind),
+    ['prompt_failed', 'slot_created'],
+  );
   assert.equal(db.listActivity({ search: 'prompt_failed' }).length, 1);
   const cutoff = db.listActivity({ limit: 1 })[0].at;
   assert.equal(db.listActivity({ since: cutoff }).length, 1);
@@ -165,7 +189,10 @@ test('backup round-trip keeps ids, teams, templates and history; no secrets', ()
   const c = fresh(); // a different computer: its own four default slots get replaced
   const { removed } = c.importData(json);
   assert.equal(removed.length, 4);
-  assert.deepEqual(c.listSlots().map((s) => s.id), a.listSlots().map((s) => s.id));
+  assert.deepEqual(
+    c.listSlots().map((s) => s.id),
+    a.listSlots().map((s) => s.id),
+  );
   assert.equal(c.getSlot(milk).notes, 'intro writer');
   assert.equal(c.getSlot(milk).vpnProxy, 'http://me@h:8080');
   assert.equal(c.getSlot(milk).vpnHasPassword, false);
@@ -204,7 +231,10 @@ test('flows, runs, triggers, proposals, shared files and roles', () => {
   assert.equal(db.getRun(r).endedAt, null);
   db.updateRun(r, { status: 'done' });
   assert.ok(db.getRun(r).endedAt);
-  assert.deepEqual(db.getRun(r).events.map((e) => e.kind), ['sent', 'reply']);
+  assert.deepEqual(
+    db.getRun(r).events.map((e) => e.kind),
+    ['sent', 'reply'],
+  );
   const r2 = db.createRun({ name: 'Stuck' });
   db.closeStaleRuns();
   assert.equal(db.getRun(r2).status, 'stopped');
@@ -263,6 +293,15 @@ test('browser identity per account', () => {
   assert.equal(db.updateSlot(g, { identity: 'firefox' }).identity, 'firefox');
   assert.equal(db.updateSlot(g, { identity: 'nonsense' }).identity, 'auto');
   const c = fresh();
-  c.importData(JSON.parse(JSON.stringify((() => { db.updateSlot(g, { identity: 'firefox' }); return db.exportData(); })())));
+  c.importData(
+    JSON.parse(
+      JSON.stringify(
+        (() => {
+          db.updateSlot(g, { identity: 'firefox' });
+          return db.exportData();
+        })(),
+      ),
+    ),
+  );
   assert.equal(c.getSlot(g).identity, 'firefox');
 });

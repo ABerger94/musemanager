@@ -2,14 +2,29 @@
 export const COLORS = ['violet', 'sky', 'emerald', 'amber', 'rose', 'fuchsia', 'teal', 'orange', 'lime', 'indigo'];
 
 export const DOT = {
-  violet: 'bg-violet-400', sky: 'bg-sky-400', emerald: 'bg-emerald-400', amber: 'bg-amber-400', rose: 'bg-rose-400',
-  fuchsia: 'bg-fuchsia-400', teal: 'bg-teal-400', orange: 'bg-orange-400', lime: 'bg-lime-400', indigo: 'bg-indigo-400',
+  violet: 'bg-violet-400',
+  sky: 'bg-sky-400',
+  emerald: 'bg-emerald-400',
+  amber: 'bg-amber-400',
+  rose: 'bg-rose-400',
+  fuchsia: 'bg-fuchsia-400',
+  teal: 'bg-teal-400',
+  orange: 'bg-orange-400',
+  lime: 'bg-lime-400',
+  indigo: 'bg-indigo-400',
 };
 
 export const RING = {
-  violet: 'border-t-violet-400', sky: 'border-t-sky-400', emerald: 'border-t-emerald-400', amber: 'border-t-amber-400',
-  rose: 'border-t-rose-400', fuchsia: 'border-t-fuchsia-400', teal: 'border-t-teal-400', orange: 'border-t-orange-400',
-  lime: 'border-t-lime-400', indigo: 'border-t-indigo-400',
+  violet: 'border-t-violet-400',
+  sky: 'border-t-sky-400',
+  emerald: 'border-t-emerald-400',
+  amber: 'border-t-amber-400',
+  rose: 'border-t-rose-400',
+  fuchsia: 'border-t-fuchsia-400',
+  teal: 'border-t-teal-400',
+  orange: 'border-t-orange-400',
+  lime: 'border-t-lime-400',
+  indigo: 'border-t-indigo-400',
 };
 
 export function timeAgo(ts, now = Date.now()) {
@@ -50,9 +65,15 @@ export const ACTIVITY_LABEL = {
 };
 
 export const CHIP = {
-  violet: 'bg-violet-500/15 text-violet-300', sky: 'bg-sky-500/15 text-sky-300', emerald: 'bg-emerald-500/15 text-emerald-300',
-  amber: 'bg-amber-500/15 text-amber-300', rose: 'bg-rose-500/15 text-rose-300', fuchsia: 'bg-fuchsia-500/15 text-fuchsia-300',
-  teal: 'bg-teal-500/15 text-teal-300', orange: 'bg-orange-500/15 text-orange-300', lime: 'bg-lime-500/15 text-lime-300',
+  violet: 'bg-violet-500/15 text-violet-300',
+  sky: 'bg-sky-500/15 text-sky-300',
+  emerald: 'bg-emerald-500/15 text-emerald-300',
+  amber: 'bg-amber-500/15 text-amber-300',
+  rose: 'bg-rose-500/15 text-rose-300',
+  fuchsia: 'bg-fuchsia-500/15 text-fuchsia-300',
+  teal: 'bg-teal-500/15 text-teal-300',
+  orange: 'bg-orange-500/15 text-orange-300',
+  lime: 'bg-lime-500/15 text-lime-300',
   indigo: 'bg-indigo-500/15 text-indigo-300',
 };
 

@@ -26,8 +26,17 @@ test('sign-out alert, activity search, chart data and CSV exports', async () => 
     assert.equal(st.stats.dailySends[13], 1, "today's bar counts the send");
 
     // Signed out behind our back -> alert in the log
-    await app.evaluate(({ webContents }, u) => webContents.getAllWebContents().find((w) => w.getURL() === u).loadURL(`${u}logout`), muse.url);
-    await waitFor(async () => (await win.evaluate(() => window.muse.activity.list({ search: 'signed_out_alert' }))).length === 1, { message: 'sign-out alert' });
+    await app.evaluate(
+      ({ webContents }, u) =>
+        webContents
+          .getAllWebContents()
+          .find((w) => w.getURL() === u)
+          .loadURL(`${u}logout`),
+      muse.url,
+    );
+    await waitFor(async () => (await win.evaluate(() => window.muse.activity.list({ search: 'signed_out_alert' }))).length === 1, {
+      message: 'sign-out alert',
+    });
     assert.equal((await state(win)).slots.find((s) => s.name === 'Milk').status.state, 'signed_out');
 
     // Dashboard: search box filters the log

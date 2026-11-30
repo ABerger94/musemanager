@@ -75,7 +75,11 @@ function pageProbe(o) {
     };
     const block = (t) => (t.trim() ? `\n\n${t.trim()}\n\n` : '');
     const kids = (el) => [...el.childNodes].map(walk).join('');
-    const indent = (text, pad) => text.split('\n').map((l, i) => (i && l ? pad + l : l)).join('\n');
+    const indent = (text, pad) =>
+      text
+        .split('\n')
+        .map((l, i) => (i && l ? pad + l : l))
+        .join('\n');
     function walk(n) {
       if (range && where(n) === 'skip') return '';
       if (n.nodeType === 3) {
@@ -114,7 +118,15 @@ function pageProbe(o) {
         });
         return block(lines.join('\n'));
       }
-      if (tag === 'BLOCKQUOTE') return block(kids(el).trim().replace(/\n{2,}/g, '\n\n').split('\n').map((l) => `> ${l}`.trimEnd()).join('\n'));
+      if (tag === 'BLOCKQUOTE')
+        return block(
+          kids(el)
+            .trim()
+            .replace(/\n{2,}/g, '\n\n')
+            .split('\n')
+            .map((l) => `> ${l}`.trimEnd())
+            .join('\n'),
+        );
       if (tag === 'TABLE') {
         const rows = [...el.querySelectorAll('tr')].map((tr) => [...tr.children].map((c) => kids(c).replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim()));
         if (!rows.length) return '';
@@ -168,7 +180,8 @@ function pageProbe(o) {
   const replySel = o.replySelector || site?.reply || '';
   const els = o.countOnly ? [] : all(replySel || o.guess);
   if (o.replySelector && els === null) return { error: 'bad-reply-selector', busy };
-  if (els && els.length) return { busy, method: o.replySelector ? 'selector' : site ? 'site' : 'auto', count: els.length, reply: toMarkdown(els[els.length - 1]).slice(0, 50000) };
+  if (els && els.length)
+    return { busy, method: o.replySelector ? 'selector' : site ? 'site' : 'auto', count: els.length, reply: toMarkdown(els[els.length - 1]).slice(0, 50000) };
   if (o.prompt) {
     // Fallback: find the bubble that holds exactly your prompt, and take the readable text after it,
     // skipping toolbars, buttons, hidden bits and timestamps.
@@ -176,7 +189,9 @@ function pageProbe(o) {
     const want = norm(o.prompt);
     // The site may render your own message as Markdown too (list markers, bold...): match either way
     const plain = norm(o.prompt.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s+/gm, '').replace(/[*_`~]/g, ''));
-    const candidates = [...document.querySelectorAll('body *')].filter((el) => vis(el) && !el.matches('textarea,[contenteditable],input') && !el.closest('textarea,[contenteditable]'));
+    const candidates = [...document.querySelectorAll('body *')].filter(
+      (el) => vis(el) && !el.matches('textarea,[contenteditable],input') && !el.closest('textarea,[contenteditable]'),
+    );
     const exact = candidates.filter((el) => {
       const t = norm(el.innerText);
       return t === want || t === plain;
@@ -188,12 +203,13 @@ function pageProbe(o) {
     // so it can match too: the turn remembers how many there were before sending (anchorIndex),
     // and your message is the first new one.
     const head = (plain || want).slice(0, 60);
-    const loose = head.length >= 8
-      ? candidates.filter((el) => {
-          const t = norm(el.innerText);
-          return t.includes(head) && t.length <= Math.max(want.length, plain.length) * 1.5 + 80;
-        })
-      : [];
+    const loose =
+      head.length >= 8
+        ? candidates.filter((el) => {
+            const t = norm(el.innerText);
+            return t.includes(head) && t.length <= Math.max(want.length, plain.length) * 1.5 + 80;
+          })
+        : [];
     const leaves = loose.filter((el) => !loose.some((o) => o !== el && el.contains(o)));
     if (o.countOnly) return { busy, method: null, count: 0, reply: '', anchors: exact.length ? -1 : leaves.length };
     if (!anchor) anchor = leaves[o.anchorIndex ?? 0];
@@ -252,7 +268,12 @@ function pageHints() {
       continue;
     }
     const last = top[top.length - 1];
-    out.push({ selector, count: top.length, bottom: Math.round(last.getBoundingClientRect().bottom), sample: last.innerText.trim().replace(/\s+/g, ' ').slice(0, 140) });
+    out.push({
+      selector,
+      count: top.length,
+      bottom: Math.round(last.getBoundingClientRect().bottom),
+      sample: last.innerText.trim().replace(/\s+/g, ' ').slice(0, 140),
+    });
   }
   out.sort((a, b) => b.bottom - a.bottom || b.count - a.count);
   return { page: location.host + location.pathname, title: document.title, chatBox: composer ? sig(composer) : null, candidates: out.slice(0, 8) };
@@ -261,7 +282,15 @@ function pageHints() {
 const hintsScript = () => `(${pageHints.toString()})()`;
 
 function probeScript({ replySelector, busySelector, prompt, anchorIndex, countOnly = false }) {
-  const opts = { replySelector: replySelector || '', busySelector: busySelector || '', prompt: prompt || '', anchorIndex, countOnly, guess: ASSISTANT_GUESS, sites: SITE_PROFILES };
+  const opts = {
+    replySelector: replySelector || '',
+    busySelector: busySelector || '',
+    prompt: prompt || '',
+    anchorIndex,
+    countOnly,
+    guess: ASSISTANT_GUESS,
+    sites: SITE_PROFILES,
+  };
   return `(${pageProbe.toString()})(${JSON.stringify(opts)})`;
 }
 
@@ -307,7 +336,9 @@ function createMonitor({ db, panes, onChange, onReplyReady, getContents = (id) =
     if (!wc || wc.isDestroyed?.() || wc.isLoading()) return null;
     const g = db.getSettings();
     const own = db.getSlot(id)?.selectors ?? {};
-    return wc.executeJavaScript(probeScript({ replySelector: own.reply || g.replySelector, busySelector: own.busy || g.busySelector, prompt, anchorIndex, countOnly })).catch((e) => ({ error: String(e?.message || e) }));
+    return wc
+      .executeJavaScript(probeScript({ replySelector: own.reply || g.replySelector, busySelector: own.busy || g.busySelector, prompt, anchorIndex, countOnly }))
+      .catch((e) => ({ error: String(e?.message || e) }));
   }
 
   // A turn's reply as a promise (resolves with the text, '' if none came, null if the send failed).
@@ -371,7 +402,8 @@ function createMonitor({ db, panes, onChange, onReplyReady, getContents = (id) =
     log(id, `turn ends: ${why || (reply ? 'reply finished' : 'no reply')}`, { replyLength: (reply || '').length, method: p?.method ?? null });
     // Keep watching this turn's reply for a while (late arrival, or more text after a long pause)
     // (count = reply bubbles on the page at the end: growth is only accepted for that same bubble)
-    if (t?.broadcastId || t?.prompt) s.follow = { t, reply: reply || '', count: p?.count ?? null, method: p?.method ?? null, until: Date.now() + FOLLOW_MS, pending: null };
+    if (t?.broadcastId || t?.prompt)
+      s.follow = { t, reply: reply || '', count: p?.count ?? null, method: p?.method ?? null, until: Date.now() + FOLLOW_MS, pending: null };
     // What's on screen now, so a later reply (even a quick one) is recognised as new.
     s.lastSeen = p && p.method !== 'after-prompt' ? { count: p.count, reply: p.reply } : null;
     const hasReply = !!reply;
@@ -560,7 +592,8 @@ function createMonitor({ db, panes, onChange, onReplyReady, getContents = (id) =
   // Read the reply to a given prompt again from what the page shows now (to fix a bad capture).
   async function reread(id, prompt) {
     const p = await probe(id, prompt);
-    if (!p || p.error) return { ok: false, error: p?.error === 'bad-reply-selector' ? 'The reply selector is invalid' : "Couldn't read the page (is the pane open?)" };
+    if (!p || p.error)
+      return { ok: false, error: p?.error === 'bad-reply-selector' ? 'The reply selector is invalid' : "Couldn't read the page (is the pane open?)" };
     if (p.busy) return { ok: false, error: 'Still writing; try again when it has finished' };
     if (!p.reply) return { ok: false, error: 'No reply found on the page' };
     return { ok: true, reply: p.reply, method: p.method };

@@ -31,7 +31,14 @@ test('microphone, autoplay, mute and sign-in pop-ups', async () => {
     await waitFor(async () => (await win.evaluate(() => window.muse.getState())).slots[0].muted, { message: 'muted' });
 
     await win.evaluate(() => window.muse.settings.update({ micEnabled: false }));
-    await app.evaluate(({ webContents }, u) => webContents.getAllWebContents().find((w) => w.getURL() === u).reload(), page);
+    await app.evaluate(
+      ({ webContents }, u) =>
+        webContents
+          .getAllWebContents()
+          .find((w) => w.getURL() === u)
+          .reload(),
+      page,
+    );
     const off = await waitFor(async () => (await pageEval(app, page, 'window.results && window.results.mic')) || null, { message: 'mic result after reload' });
     assert.equal(off, 'denied');
   } finally {

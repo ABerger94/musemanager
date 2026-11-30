@@ -9,7 +9,11 @@ test('Google sign-in hosts, modes, Firefox profile and headers', () => {
   assert.equal(id.actsAsFirefox('auto', 'https://accounts.google.com/v3/signin', ''), true);
   assert.equal(id.actsAsFirefox('auto', 'https://gemini.google.com/app', ''), true, 'Gemini itself, so the whole flow matches');
   assert.equal(id.actsAsFirefox('auto', 'https://ssl.gstatic.com/x.js', 'https://accounts.google.com/signin'), true, 'resources of a Google page too');
-  assert.equal(id.actsAsFirefox('auto', 'https://fonts.googleapis.com/x', 'https://chatgpt.com/'), false, 'Google infra host on a non-Google page is not spoofed');
+  assert.equal(
+    id.actsAsFirefox('auto', 'https://fonts.googleapis.com/x', 'https://chatgpt.com/'),
+    false,
+    'Google infra host on a non-Google page is not spoofed',
+  );
   assert.equal(id.actsAsFirefox('auto', 'https://chatgpt.com/', 'https://chatgpt.com/'), false);
   assert.ok(id.isGoogleHost('gemini.google.com') && id.isGoogleHost('accounts.google.com') && id.isGoogleHost('www.youtube.com'));
   assert.ok(!id.isGoogleHost('gstatic.com') && !id.isGoogleHost('googleapis.com') && !id.isGoogleHost('google.com.evil.com'));
@@ -43,7 +47,10 @@ test('Chrome identity: profile, scope and headers agree', () => {
   assert.equal(id.actsAsFirefox('google-chrome', 'https://accounts.google.com/', ''), false, 'google-chrome never acts as Firefox');
   assert.ok(id.MODES.includes('google-chrome'));
 
-  const h = id.chromeHeaders({ 'User-Agent': 'X', 'sec-ch-ua': '"Chromium";v="140"', 'Sec-CH-UA-Full-Version-List': '"Chromium";v="140.0.0.0"', Accept: '*/*' }, p);
+  const h = id.chromeHeaders(
+    { 'User-Agent': 'X', 'sec-ch-ua': '"Chromium";v="140"', 'Sec-CH-UA-Full-Version-List': '"Chromium";v="140.0.0.0"', Accept: '*/*' },
+    p,
+  );
   assert.equal(h['User-Agent'], p.userAgent);
   assert.equal(h['Sec-CH-UA'], p.secChUa);
   assert.equal(h['Sec-CH-UA-Mobile'], '?0');

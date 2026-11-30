@@ -48,7 +48,9 @@ function createNetwork({ db, sessionFor, slotForSession }) {
     const scheme = url.split(':')[0];
     const hasUser = url.includes('@');
     if (hasUser && scheme.startsWith('socks')) {
-      throw new Error("SOCKS proxies with a username/password aren't supported by Chromium. Use the provider's HTTP proxy, or a SOCKS endpoint that doesn't need a login.");
+      throw new Error(
+        "SOCKS proxies with a username/password aren't supported by Chromium. Use the provider's HTTP proxy, or a SOCKS endpoint that doesn't need a login.",
+      );
     }
     // No username: forget any old password. Username + password: store it encrypted. Username only: keep the saved one.
     const secret = !hasUser ? '' : password ? encrypt(password) : null;

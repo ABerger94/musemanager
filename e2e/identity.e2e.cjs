@@ -8,7 +8,27 @@ const { execFileSync } = require('node:child_process');
 
 // A self-signed cert good for both stand-in hostnames
 const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-id-'));
-execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '3', '-subj', '/CN=accounts.google.com', '-addext', 'subjectAltName=DNS:accounts.google.com,DNS:app.example.com', '-keyout', path.join(certDir, 'k.pem'), '-out', path.join(certDir, 'c.pem')], { stdio: 'ignore' });
+execFileSync(
+  'openssl',
+  [
+    'req',
+    '-x509',
+    '-newkey',
+    'rsa:2048',
+    '-nodes',
+    '-days',
+    '3',
+    '-subj',
+    '/CN=accounts.google.com',
+    '-addext',
+    'subjectAltName=DNS:accounts.google.com,DNS:app.example.com',
+    '-keyout',
+    path.join(certDir, 'k.pem'),
+    '-out',
+    path.join(certDir, 'c.pem'),
+  ],
+  { stdio: 'ignore' },
+);
 const TLS = { key: fs.readFileSync(path.join(certDir, 'k.pem')), cert: fs.readFileSync(path.join(certDir, 'c.pem')) };
 const { launchApp, slotIds, waitFor } = require('./helpers.cjs');
 
@@ -33,7 +53,9 @@ function siteServer(port) {
     res.setHeader('content-type', 'text/html');
     res.end(page);
   });
-  return new Promise((r) => srv.listen(port, '127.0.0.1', () => r({ seen, lastFor: (h) => [...seen].reverse().find((x) => (x.host || '').startsWith(h)), close: () => srv.close() })));
+  return new Promise((r) =>
+    srv.listen(port, '127.0.0.1', () => r({ seen, lastFor: (h) => [...seen].reverse().find((x) => (x.host || '').startsWith(h)), close: () => srv.close() })),
+  );
 }
 
 const idOf = (app, prefix) =>
