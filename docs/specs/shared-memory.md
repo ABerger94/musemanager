@@ -1,6 +1,6 @@
 # Spec: Shared Project Memory
 
-**Status:** Revision 2 — Cereal's requested changes addressed (dedup surfacing, cap-at-extraction, second-brain relationship); pending Cereal re-read and Aeva's pass. Design only.
+**Status:** Revision 2 — **APPROVED by Cereal (2026-11-30)**; gate satisfied. Aeva's pass still pending. One build-time note from Aeva folded in (§5b/§9: pending dedup scoped by `(target, text)`). The build itself waits for Alek's explicit word, and §3a is Alek's to confirm or overrule. Design only.
 **Author:** Claude (Opus 4.8) session, at Alek's request
 **Depends on:** nothing new — extends the existing brief / proposals plumbing
 **Scope of this doc:** design only. No code lands until this is reviewed and approved, and the implementation itself goes through the normal review gate.
@@ -90,6 +90,7 @@ The pending-review queue for brief additions already exists (`brief_proposals`: 
   ALTER TABLE brief_proposals ADD COLUMN kind   TEXT;  -- only set when target='memory'
   ```
   (SQLite `ADD COLUMN` with a default is safe in a migration; existing rows become `target='brief'`.)
+  > **Build note (Aeva):** once the `target` column exists, the pending-proposal dedup check must be scoped by **`(target, text)`**, not `text` alone — otherwise a brief suggestion and a memory suggestion with identical text would wrongly suppress each other. See §9.
 - **Option B: a separate `memory_proposals` table.** Cleaner separation, but duplicates the proposals IPC + UI + companion endpoints.
 
 Recommendation: **A**. It reuses `addProposal`/`listProposals`/`decideProposal` and the existing BriefView/companion UI with minimal change, and keeps one "suggestions waiting" surface. Flagged as Q1 for reviewers.
@@ -145,7 +146,7 @@ Role text is already auto-prepended in `delivery.cjs` (`deliverNow`, gated by `r
 Mirrors the brief-proposal handlers in `main.cjs` (`proposals:decide`, etc.) and `db.cjs`:
 
 **db.cjs**
-- `addMemoryProposal(slotId, kind, text)` — dedups pending by text (as `addProposal` does).
+- `addMemoryProposal(slotId, kind, text)` — dedups pending by **`(target, text)`**, not text alone (Aeva's build caveat). The existing brief dedup query (`SELECT 1 FROM brief_proposals WHERE text = ? AND status = 'pending'`) gains a `target = ?` predicate, so brief and memory suggestions with identical text don't collide.
 - `listMemoryProposals()` / `listDecidedMemoryProposals(limit)`.
 - `decideMemoryProposal(id, accept)` → inserts into `memory` on accept.
 - `listMemory({ includeArchived })`, `addMemory(slotId, kind, text, { pinned })`, `setMemoryPinned(id, on)`, `archiveMemory(id)`, `editMemory(id, text)`.
