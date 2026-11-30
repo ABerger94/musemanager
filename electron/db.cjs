@@ -372,8 +372,9 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         fileInputSelector: api.getSetting('fileInputSelector', ''),
         brief: api.getSetting('brief', ''),
         briefInvite: api.getSetting('briefInvite', true), // ask agents to suggest additions (BRIEF+: lines)
-        memoryInvite: api.getSetting('memoryInvite', true), // ask agents to record findings (MEM+: lines)
-        memoryMode: api.getSetting('memoryMode', 'always'), // auto-inject {{memory}}: 'always' | 'new-chat' | 'off'
+        memoryInvite: api.getSetting('memoryInvite', false), // MEM+ reply extraction; off by default (CLI is the write path)
+        memoryMode: api.getSetting('memoryMode', 'off'), // digest injection: 'off' (default, pull model) | 'new-chat' | 'always'
+        memoryPointer: api.getSetting('memoryPointer', true), // inject the one-line "search the team memory" pointer
         roleMode: api.getSetting('roleMode', 'new-chat'), // 'new-chat' | 'off'
         relayMentions: api.getSetting('relayMentions', false),
         mentionApproval: api.getSetting('mentionApproval', true),
@@ -393,7 +394,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         api.setSetting('sleepAfterMin', Number.isFinite(m) && m >= 0 ? Math.min(m, 24 * 60) : 20);
       }
       if ('brief' in patch) api.setSetting('brief', String(patch.brief ?? '').slice(0, 100_000));
-      for (const k of ['briefInvite', 'memoryInvite', 'relayMentions', 'mentionApproval']) if (k in patch) api.setSetting(k, !!patch[k]);
+      for (const k of ['briefInvite', 'memoryInvite', 'memoryPointer', 'relayMentions', 'mentionApproval']) if (k in patch) api.setSetting(k, !!patch[k]);
       if ('roleMode' in patch) api.setSetting('roleMode', patch.roleMode === 'off' ? 'off' : 'new-chat');
       if ('memoryMode' in patch) api.setSetting('memoryMode', ['off', 'new-chat', 'always'].includes(patch.memoryMode) ? patch.memoryMode : 'always');
       if ('mentionMaxHops' in patch) api.setSetting('mentionMaxHops', Math.max(1, Math.min(10, Number(patch.mentionMaxHops) || 3)));

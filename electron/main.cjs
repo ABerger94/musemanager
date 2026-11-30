@@ -647,17 +647,19 @@ function onReply(slotId, reply, broadcastId, meta) {
       url: '/#tab=more',
     }).catch(() => {});
 
-  // Agents record durable findings with "MEM+:" / "MEM+decision:" / "MEM+open:" lines; you approve
-  // them the same way. Shared-memory writes are always human-gated (see docs/specs/shared-memory.md).
-  const newMemory = findMemoryProposals(reply);
-  for (const m of newMemory) db.addMemoryProposal(slotId, m.kind, m.text);
-  if (newMemory.length)
-    phonePush('proposals', {
-      title: 'Memory suggestion waiting',
-      body: newMemory[0].text.replace(/\s+/g, ' ').slice(0, 140),
-      tag: 'memory',
-      url: '/#tab=more',
-    }).catch(() => {});
+  // MEM+ reply extraction is the untrusted/opt-in write path, gated by memoryInvite (off by default —
+  // trusted agents use the muse-memory CLI for deliberate writes; see docs/specs/shared-memory-retrieval.md).
+  if (settings.memoryInvite) {
+    const newMemory = findMemoryProposals(reply);
+    for (const m of newMemory) db.addMemoryProposal(slotId, m.kind, m.text);
+    if (newMemory.length)
+      phonePush('proposals', {
+        title: 'Memory suggestion waiting',
+        body: newMemory[0].text.replace(/\s+/g, ' ').slice(0, 140),
+        tag: 'memory',
+        url: '/#tab=more',
+      }).catch(() => {});
+  }
 
   // "@Boo: ..." hands a message to Boo and brings the answer back, up to a few hops.
   // Only for replies outside a flow (or inside an earlier hand-off), so flows stay predictable.

@@ -8,6 +8,7 @@ const { memoryDigest } = require('./text.cjs');
 function createDelivery({ db, panes, monitor, profiles }) {
   let queue = Promise.resolve();
   const rolesSent = new Set(); // accounts given their role this session
+  const pointerSent = new Set(); // accounts given the memory pointer this session
 
   // Auto-injected shared memory, per the memoryMode setting:
   //   'off'       never
@@ -21,6 +22,16 @@ function createDelivery({ db, panes, monitor, profiles }) {
     const digest = memoryDigest(db.listMemory(), { nameOf: (id) => db.getSlot(id)?.name ?? 'an agent' });
     if (!digest || (text && text.includes(digest))) return '';
     return `Shared memory (what the team has recorded so far):\n${digest}`;
+  }
+
+  // The pull-model pointer: a tiny constant line telling the agent it has a team memory to query
+  // (via the muse-memory CLI over SSH). Injected like the role — new chat / first of session — and
+  // only when there is memory to pull and the setting is on. Replaces the old digest dump.
+  const MEMORY_POINTER =
+    'You share a team memory. When a question touches team projects, decisions or people, search it first (`muse-memory search "<topic>"`) and record durable findings (`muse-memory add`). Never put health, money, credentials, addresses or contact details in it.';
+  function memoryPointerText() {
+    if (!db.getSettings().memoryPointer) return '';
+    return db.listMemory().length ? MEMORY_POINTER : '';
   }
 
   // Returns { status: 'sent' | 'unconfirmed' | 'failed', error?, sentText }
@@ -42,6 +53,7 @@ function createDelivery({ db, panes, monitor, profiles }) {
     const roleMode = g.roleMode;
     let sentText = text;
     let roleApplied = false;
+    let pointerApplied = false;
     let r;
     try {
       r = await panes.withInput(slotId, async (wc) => {
@@ -52,9 +64,17 @@ function createDelivery({ db, panes, monitor, profiles }) {
           body = `Your role: ${slot.role.trim()}\n\n${body}`;
           roleApplied = true;
         }
-        // Shared memory, auto-injected per memoryMode (leading context block)
+        // Shared memory, auto-injected per memoryMode (leading context block; off by default)
         const mem = memoryPrefix(newChat, body);
         if (mem) body = `${mem}\n\n${body}`;
+        // Pull-model pointer at the start of a new chat / first message this session
+        if (newChat || !pointerSent.has(slotId)) {
+          const ptr = memoryPointerText();
+          if (ptr) {
+            body = `${ptr}\n\n${body}`;
+            pointerApplied = true;
+          }
+        }
         sentText = body;
         if (sentText !== text) await monitor.beginTurn(slotId, { broadcastId, prompt: sentText, meta });
         let note = '';
@@ -73,6 +93,7 @@ function createDelivery({ db, panes, monitor, profiles }) {
     if (broadcastId) db.setTarget(broadcastId, slotId, { sentPrompt: sentText, status: r.status, error: r.error || '' });
     if (r.status !== 'failed') {
       if (roleApplied) rolesSent.add(slotId);
+      if (pointerApplied) pointerSent.add(slotId);
       db.logActivity(slotId, 'prompt_sent', `${files.length ? `📎${files.length} ` : ''}${sentText}`.slice(0, 200));
       profiles.touch(slotId);
       monitor.markSent(slotId);
