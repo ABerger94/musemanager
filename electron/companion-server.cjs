@@ -11,6 +11,9 @@ const crypto = require('node:crypto');
 const PORT = 3939;
 const MAX_JSON = 1024 * 1024;
 const MAX_UPLOAD = 25 * 1024 * 1024;
+const IDEMPOTENT_TTL = 10 * 60_000; // how long a repeated Idempotency-Key replays its first result
+const UPLOAD_TTL = 3600_000; // staged uploads are dropped (and their files deleted) after an hour
+const SWEEP_MS = 60_000; // how often expired idempotent results / uploads / tickets are swept
 const UPLOAD_TYPES =
   /^(image\/(png|jpe?g|gif|webp|heic|heif)|application\/pdf|text\/(plain|markdown|csv)|application\/json|application\/vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|spreadsheetml\.sheet|presentationml\.presentation)|audio\/(mpeg|mp4|x-m4a|wav))$/;
 const UPLOAD_EXT = /\.(png|jpe?g|gif|webp|heic|heif|pdf|txt|md|csv|json|docx|xlsx|pptx|mp3|m4a|wav)$/i;
@@ -60,6 +63,7 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
   const uploads = new Map(); // attachmentId -> { path, name, size, at }
   let pairAttempts = [];
   let watchTimer = null;
+  let sweepTimer = null;
   let lastTouch = new Map();
 
   const send = (res, code, body, headers = {}) => {
@@ -108,7 +112,7 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     if (!key) return fn();
     const k = `${deviceId}:${String(key).slice(0, 100)}`;
     const hit = idempotent.get(k);
-    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.result;
+    if (hit && Date.now() - hit.at < IDEMPOTENT_TTL) return hit.result;
     const result = await fn();
     idempotent.set(k, { at: Date.now(), result });
     return result;
@@ -217,7 +221,7 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       const file = await handlers.stageAttachment(name, bytes);
       const attachmentId = crypto.randomUUID();
       uploads.set(attachmentId, { ...file, at: Date.now() });
-      for (const [k, v] of uploads) if (Date.now() - v.at > 3600_000) uploads.delete(k);
+      for (const [k, v] of uploads) if (Date.now() - v.at > UPLOAD_TTL) uploads.delete(k);
       log(device, 'uploaded', `${file.name} (${file.size} bytes)`);
       return send(res, 200, { attachmentId, name: file.name, size: file.size });
     }
@@ -437,6 +441,20 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     return send(res, 404, { error: 'Not found' });
   }
 
+  // One sweep for every expiring in-memory map, so a long-running app doesn't
+  // accumulate idempotent results, staged uploads, or auth tickets forever.
+  function sweep() {
+    const t = Date.now();
+    for (const [k, v] of idempotent) if (t - v.at > IDEMPOTENT_TTL) idempotent.delete(k);
+    for (const [k, v] of uploads) {
+      if (t - v.at > UPLOAD_TTL) {
+        uploads.delete(k);
+        if (v.path) fs.unlink(v.path, () => {});
+      }
+    }
+    auth.sweep?.();
+  }
+
   function onRequest(req, res) {
     if (!hostAllowed(req)) return send(res, 421, { error: 'Wrong host' });
     route(req, res).catch((e) => {
@@ -515,11 +533,15 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       await sync();
       clearInterval(watchTimer);
       watchTimer = setInterval(() => sync().catch(() => {}), 30_000);
+      clearInterval(sweepTimer);
+      sweepTimer = setInterval(sweep, SWEEP_MS);
       return status;
     },
     stop() {
       clearInterval(watchTimer);
       watchTimer = null;
+      clearInterval(sweepTimer);
+      sweepTimer = null;
       closeServer();
       status = { state: 'off' };
     },

@@ -66,6 +66,13 @@ function createCompanionAuth({ db, now = () => Date.now() }) {
       if (!t || now() > t.expires) return null;
       return t.deviceId;
     },
+    // Drop expired tickets and pairing codes so the maps stay bounded in a
+    // long-running app. Called on the server's sweep timer.
+    sweep() {
+      const t = now();
+      for (const [k, v] of this.tickets) if (t > v.expires) this.tickets.delete(k);
+      for (const [k, e] of pairings) if (t > e) pairings.delete(k);
+    },
     hasPendingPairing: () => [...pairings.values()].some((e) => e > now()),
     cancelPairing: () => pairings.clear(),
   };

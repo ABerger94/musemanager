@@ -10,6 +10,8 @@ const S = {
   token: localStorage.getItem(TOKEN_KEY),
   conn: 'ok', // ok | unreachable | revoked
   revokedReason: '',
+  lastOk: 0, // when /api/state last loaded cleanly
+  stale: false, // true when a refresh failed but older state is still on screen
   tab: 'send',
   state: null,
   replies: [],
@@ -105,17 +107,25 @@ const avatarEl = (slot, cls = 'avatar') =>
 
 // ---------- network ----------
 async function api(path, opts = {}) {
+  // A hung request must not leave the UI waiting forever: abort after `timeout`
+  // (default 15s; uploads pass longer) and treat it like any other unreachable.
+  const { timeout = 15000, ...rest } = opts;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeout);
   let res;
   try {
     res = await fetch(path, {
-      ...opts,
-      headers: { ...(opts.headers || {}), Authorization: `Bearer ${S.token}`, ...(opts.json ? { 'Content-Type': 'application/json' } : {}) },
-      body: opts.json ? JSON.stringify(opts.json) : opts.body,
+      ...rest,
+      signal: ctrl.signal,
+      headers: { ...(rest.headers || {}), Authorization: `Bearer ${S.token}`, ...(rest.json ? { 'Content-Type': 'application/json' } : {}) },
+      body: rest.json ? JSON.stringify(rest.json) : rest.body,
       cache: 'no-store',
     });
   } catch {
     setConn('unreachable');
     throw new Error('unreachable');
+  } finally {
+    clearTimeout(timer);
   }
   if (res.status === 401) {
     const j = await res.json().catch(() => ({}));
@@ -190,13 +200,18 @@ async function refreshAll() {
   if (!S.token || S.conn !== 'ok') return;
   try {
     S.state = await api('/api/state');
+    S.lastOk = Date.now();
+    S.stale = false;
     if (S.lastBroadcast) S.lastBroadcast = await api(`/api/broadcasts/${S.lastBroadcast.id}`);
     if (S.tab === 'replies' || !S.replies.length) await loadReplies(false);
     if (S.tab === 'replies' && S.repliesMode === 'history') await loadHistory(false);
     if (S.tab === 'flows' || S.state.pendingApprovals) await loadFlows(false);
     if (S.tab === 'more') await loadMore(false);
     if (S.sheet?.kind === 'account') S.sheet.data = await api(`/api/accounts/${S.sheet.id}`);
-  } catch {}
+  } catch {
+    // Keep showing the last good state, but say so (see banner()).
+    if (S.state) S.stale = true;
+  }
   render();
 }
 async function loadReplies(draw = true) {
@@ -212,9 +227,10 @@ async function loadHistory(draw = true) {
   if (draw) render();
 }
 async function loadMore(draw = true) {
-  try {
-    [S.push, S.brief, S.memory] = await Promise.all([api('/api/push'), api('/api/brief'), api('/api/memory')]);
-  } catch {}
+  const [push, brief, memory] = await Promise.allSettled([api('/api/push'), api('/api/brief'), api('/api/memory')]);
+  if (push.status === 'fulfilled') S.push = push.value;
+  if (brief.status === 'fulfilled') S.brief = brief.value;
+  if (memory.status === 'fulfilled') S.memory = memory.value;
   if (!S.flows) await loadFlows(false);
   try {
     S.activity = await api('/api/activity?limit=40');
@@ -281,6 +297,7 @@ async function uploadFiles(list) {
     try {
       const r = await api('/api/attachments', {
         method: 'POST',
+        timeout: 120000,
         body: f,
         headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-Filename': encodeURIComponent(f.name) },
       });
@@ -1196,6 +1213,8 @@ function banner() {
       'This phone’s access was turned off on the desktop. Pair again from Settings → Phone companion.',
       h('button', { onclick: forget }, 'Forget this phone'),
     );
+  if (S.stale && S.state)
+    return h('div', { class: 'banner stale', role: 'status', 'data-conn': 'stale' }, `Couldn't refresh — showing the last known state from ${ago(S.lastOk)}.`);
   return null;
 }
 
