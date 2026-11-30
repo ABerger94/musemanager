@@ -624,13 +624,19 @@ function onReply(slotId, reply, broadcastId, meta) {
 
   // "@Boo: ..." hands a message to Boo and brings the answer back, up to a few hops.
   // Only for replies outside a flow (or inside an earlier hand-off), so flows stay predictable.
+  // Every outcome is logged to Activity so a hand-off that doesn't route is never silent.
+  const hasAtLine = /^[ \t]*@[^:\n]{1,60}:/m.test(reply);
   if (settings.relayMentions && (!meta?.runId || meta.origin === 'mention')) {
     const hop = (meta?.hop ?? 0) + 1;
-    for (const m of findMentions(reply, db.listSlots(), slotId)) {
+    const mentions = findMentions(reply, db.listSlots(), slotId);
+    if (!mentions.length && hasAtLine)
+      db.logActivity(slotId, 'mention_unmatched', 'an @name: line matched no account — check the account name matches exactly');
+    for (const m of mentions) {
       if (hop > settings.mentionMaxHops) {
         db.logActivity(slotId, 'mention_blocked', `@${m.to.name}: more than ${settings.mentionMaxHops} hand-offs in a row`);
         continue;
       }
+      db.logActivity(slotId, 'mention_relayed', `@${m.to.name}: ${m.text.slice(0, 80)}`);
       runner.start(
         {
           name: `${from.name} → ${m.to.name}`,
@@ -643,6 +649,14 @@ function onReply(slotId, reply, broadcastId, meta) {
         { input: m.text, origin: 'mention', meta: { origin: 'mention', hop } },
       );
     }
+  } else if (settings.relayMentions && hasAtLine && meta?.runId) {
+    // Relay is on, but this reply is part of a flow run — mentions are intentionally not relayed
+    // inside flows. Logged so it's visible rather than a silent no-op.
+    db.logActivity(
+      slotId,
+      'mention_skipped_in_flow',
+      'an @name: hand-off inside a flow reply was not relayed (mentions relay from broadcasts/replies, not flow steps)',
+    );
   }
 
   // "When Milk replies, ..." triggers (not for replies that are part of a flow)
