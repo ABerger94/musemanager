@@ -8,7 +8,6 @@ const { memoryDigest } = require('./text.cjs');
 function createDelivery({ db, panes, monitor, profiles }) {
   let queue = Promise.resolve();
   const rolesSent = new Set(); // accounts given their role this session
-  const pointerSent = new Set(); // accounts given the memory pointer this session
 
   // Auto-injected shared memory, per the memoryMode setting:
   //   'off'       never
@@ -53,7 +52,6 @@ function createDelivery({ db, panes, monitor, profiles }) {
     const roleMode = g.roleMode;
     let sentText = text;
     let roleApplied = false;
-    let pointerApplied = false;
     let r;
     try {
       r = await panes.withInput(slotId, async (wc) => {
@@ -67,13 +65,10 @@ function createDelivery({ db, panes, monitor, profiles }) {
         // Shared memory, auto-injected per memoryMode (leading context block; off by default)
         const mem = memoryPrefix(newChat, body);
         if (mem) body = `${mem}\n\n${body}`;
-        // Pull-model pointer at the start of a new chat / first message this session
-        if (newChat || !pointerSent.has(slotId)) {
+        // Pull-model pointer — only at the start of a new chat (kept quiet; not every first message)
+        if (newChat) {
           const ptr = memoryPointerText();
-          if (ptr) {
-            body = `${ptr}\n\n${body}`;
-            pointerApplied = true;
-          }
+          if (ptr) body = `${ptr}\n\n${body}`;
         }
         sentText = body;
         if (sentText !== text) await monitor.beginTurn(slotId, { broadcastId, prompt: sentText, meta });
@@ -93,7 +88,6 @@ function createDelivery({ db, panes, monitor, profiles }) {
     if (broadcastId) db.setTarget(broadcastId, slotId, { sentPrompt: sentText, status: r.status, error: r.error || '' });
     if (r.status !== 'failed') {
       if (roleApplied) rolesSent.add(slotId);
-      if (pointerApplied) pointerSent.add(slotId);
       db.logActivity(slotId, 'prompt_sent', `${files.length ? `📎${files.length} ` : ''}${sentText}`.slice(0, 200));
       profiles.touch(slotId);
       monitor.markSent(slotId);

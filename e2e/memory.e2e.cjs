@@ -48,8 +48,8 @@ test('shared memory: MEM+ suggestion, gated accept, {{memory}} injection, reject
     );
     const run = await finished(win, runId);
     assert.match(sentTo(run, 'Milk', id)[0], /Context:\n- \[decision\] Ship Firefox for Gemini — Cereal/);
-    // Milk's first message this session, with memory non-empty, also carries the pull pointer.
-    assert.match(sentTo(run, 'Milk', id)[0], /muse-memory search/);
+    // (The pull pointer injects only at the start of a new chat; the fake Muse's after-prompt capture
+    // never reports a new chat, so it isn't asserted here.)
 
     // 4. Reject path: a dismissed suggestion leaves memory unchanged.
     await win.evaluate((b) => window.muse.broadcast('note\nECHO MEM+: throwaway idea', [b]), id.Boo);
