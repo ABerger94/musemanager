@@ -836,7 +836,9 @@ function createMainWindow() {
   const bounds = savedBounds();
   mainWindow = new BrowserWindow({
     ...bounds,
-    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    // On Windows the taskbar button needs the multi-size .ico — a .png window icon is
+    // silently ignored there and the button falls back to the Electron exe icon.
+    icon: path.join(__dirname, '..', 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     minWidth: 760,
     minHeight: 520,
     title: 'Muse Manager',
