@@ -1,5 +1,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const os = require('node:os');
+const path = require('node:path');
+const fs = require('node:fs');
 const { chromium, devices } = require('playwright');
 const { createFakeMuse } = require('./fake-muse.cjs');
 const { launchApp, slotIds } = require('./helpers.cjs');
@@ -75,6 +79,16 @@ test('memory API: auth, trusted direct write, search, supersede, collision, mone
     const money = await call('/api/memory/add', { token, method: 'POST', json: { kind: 'fact', text: 'we spent $5,000 on ads' } });
     assert.equal(money.body.status, 'blocked');
     assert.equal(money.body.category, 'money');
+
+    // The muse-memory CLI: pair (stores a token in its own config), then read via that config.
+    const cfgPath = path.join(os.tmpdir(), `mm-cli-${Date.now()}.json`);
+    const cli = (args) => execFileSync('node', ['bin/muse-memory.js', ...args], { env: { ...process.env, MUSE_MEMORY_CONFIG: cfgPath }, encoding: 'utf8' });
+    const pairing = await win.evaluate(() => window.muse.companion.pair());
+    const code = pairing.url.split('#pair=')[1];
+    assert.match(cli(['pair', '--code', code, '--label', 'CLI agent', '--url', 'http://127.0.0.1:3939']), /Paired as "CLI agent"/);
+    assert.ok(JSON.parse(fs.readFileSync(cfgPath, 'utf8')).token, 'CLI stored a token in its config');
+    assert.match(cli(['search', 'editor']), /editor flow/); // reads url+token from the saved config, no env
+    fs.unlinkSync(cfgPath);
   } finally {
     await page.close().catch(() => {});
     await browser.close().catch(() => {});
