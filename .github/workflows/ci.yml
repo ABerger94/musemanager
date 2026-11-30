@@ -5,7 +5,8 @@ on:
   pull_request:
 
 jobs:
-  test:
+  # Fast gate: formatting, linting and unit tests (no Electron).
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,6 +17,33 @@ jobs:
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      - run: npm run format:check
+      - run: npm run lint
       - run: npm test
-      - name: End-to-end tests (real Electron against a fake Muse)
-        run: xvfb-run -a -s "-screen 0 1600x1000x24" npm run e2e
+
+  # End-to-end (real Electron against a fake Muse), split into parallel shards so the
+  # whole set finishes quickly and a slow/hung suite can't stall everything.
+  e2e:
+    needs: check
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - 'e2e/broadcast.e2e.cjs e2e/files.e2e.cjs e2e/replies.e2e.cjs e2e/markdown.e2e.cjs e2e/composer.e2e.cjs e2e/othersites.e2e.cjs'
+          - 'e2e/collab.e2e.cjs e2e/capture.e2e.cjs e2e/network.e2e.cjs e2e/history.e2e.cjs e2e/security.e2e.cjs'
+          - 'e2e/voice.e2e.cjs e2e/panes.e2e.cjs e2e/identity.e2e.cjs e2e/companion.e2e.cjs e2e/companion2.e2e.cjs'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      # Some suites (phone companion) drive a real browser via Playwright.
+      - run: npx playwright install --with-deps chromium
+      - run: npx vite build
+      - name: Run shard
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" node --test --test-concurrency=1 ${{ matrix.shard }}
