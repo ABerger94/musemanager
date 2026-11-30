@@ -166,17 +166,15 @@ function companionHandlers() {
     touchDevice: (id) => db.touchDevice(id),
     deviceActive: (id) => db.listDevices().some((d) => d.id === id && !d.revokedAt),
     state: () => ({
-      slots: db
-        .listSlots()
-        .map((s) => ({
-          id: s.id,
-          name: s.name,
-          color: s.color,
-          avatar: s.avatar,
-          isBackup: s.isBackup,
-          signedIn: s.signedIn,
-          status: monitor.statusOf(s.id).state,
-        })),
+      slots: db.listSlots().map((s) => ({
+        id: s.id,
+        name: s.name,
+        color: s.color,
+        avatar: s.avatar,
+        isBackup: s.isBackup,
+        signedIn: s.signedIn,
+        status: monitor.statusOf(s.id).state,
+      })),
       teams: db.listTeams().map((t) => ({ id: t.id, name: t.name, color: t.color, slotIds: t.slotIds })),
       sentToday: db.countActivity('prompt_sent', startOfDay()),
       desktopLocked: lock.isLocked(),
