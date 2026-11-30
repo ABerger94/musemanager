@@ -12,6 +12,7 @@ import SendsChart from './components/SendsChart.jsx';
 import LockScreen from './components/LockScreen.jsx';
 import FlowsView from './components/FlowsView.jsx';
 import BriefView from './components/BriefView.jsx';
+import MemoryView from './components/MemoryView.jsx';
 import CaptureCheck from './components/CaptureCheck.jsx';
 import { btn } from './components/Modal.jsx';
 import { DOT, errMsg } from './lib/ui.js';
@@ -223,8 +224,10 @@ export default function App() {
           </button>
           <button className={tabCls(tab === 'brief')} onClick={() => setTab('brief')}>
             Brief
-            {state.proposals.length > 0 && (
-              <span className="ml-1.5 rounded-full bg-violet-500/30 px-1.5 text-[10px] text-violet-200">{state.proposals.length}</span>
+            {state.proposals.length + state.memoryProposals.length > 0 && (
+              <span className="ml-1.5 rounded-full bg-violet-500/30 px-1.5 text-[10px] text-violet-200">
+                {state.proposals.length + state.memoryProposals.length}
+              </span>
             )}
           </button>
           <button className={tabCls(tab === 'replies')} onClick={() => setTab('replies')}>
@@ -305,7 +308,9 @@ export default function App() {
               attachToComposer(files);
               setTab('panes');
             }}
-          />
+          >
+            <MemoryView api={api} slots={slots} memory={state.memory} memoryProposals={state.memoryProposals} />
+          </BriefView>
         </main>
       ) : tab === 'replies' ? (
         <main className="flex min-h-0 flex-1 flex-col">

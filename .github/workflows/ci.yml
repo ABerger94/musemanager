@@ -31,7 +31,7 @@ jobs:
       matrix:
         shard:
           - 'e2e/broadcast.e2e.cjs e2e/files.e2e.cjs e2e/replies.e2e.cjs e2e/markdown.e2e.cjs e2e/composer.e2e.cjs e2e/othersites.e2e.cjs'
-          - 'e2e/collab.e2e.cjs e2e/capture.e2e.cjs e2e/network.e2e.cjs e2e/history.e2e.cjs e2e/security.e2e.cjs'
+          - 'e2e/collab.e2e.cjs e2e/capture.e2e.cjs e2e/network.e2e.cjs e2e/history.e2e.cjs e2e/security.e2e.cjs e2e/memory.e2e.cjs'
           - 'e2e/voice.e2e.cjs e2e/panes.e2e.cjs e2e/identity.e2e.cjs e2e/companion.e2e.cjs e2e/companion2.e2e.cjs'
     steps:
       - uses: actions/checkout@v4

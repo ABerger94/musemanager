@@ -52,6 +52,7 @@ function createRunner({
   waitForReply,
   isBusy = () => false,
   briefText = () => '',
+  memoryText = () => '',
   onChange = () => {},
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
 }) {
@@ -80,7 +81,7 @@ function createRunner({
       stopReason: '',
       pending: null,
       lastByAgent: {},
-      vars: { input, previous: input, replies: '', brief: briefText() },
+      vars: { input, previous: input, replies: '', brief: briefText(), memory: memoryText() },
       wake: null,
     };
     active.set(runId, st);

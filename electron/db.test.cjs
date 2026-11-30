@@ -305,3 +305,59 @@ test('browser identity per account', () => {
   );
   assert.equal(c.getSlot(g).identity, 'firefox');
 });
+
+test('shared memory: proposals, (target,text) dedup, surfaced duplicates, pin/archive, reject', () => {
+  const db = fresh();
+  const [milk] = db.listSlots();
+  // pending dedup is per text, within the memory queue
+  db.addMemoryProposal(milk.id, 'decision', 'Ship Firefox for Gemini');
+  db.addMemoryProposal(milk.id, 'decision', 'Ship Firefox for Gemini');
+  assert.equal(db.listMemoryProposals().length, 1);
+  // a brief proposal with identical text is a separate queue — NOT suppressed (Aeva's caveat)
+  db.addProposal(milk.id, 'Ship Firefox for Gemini');
+  assert.equal(db.listProposals().length, 1);
+  // accept inserts one active entry, carrying its kind
+  const p = db.listMemoryProposals()[0];
+  assert.equal(db.decideMemoryProposal(p.id, true).status, 'accepted');
+  assert.equal(db.listMemory().length, 1);
+  assert.equal(db.listMemory()[0].kind, 'decision');
+  // a verbatim restatement is SURFACED, not silently dropped — nothing added until resolved
+  db.addMemoryProposal(milk.id, 'decision', 'Ship Firefox for Gemini');
+  const dupProp = db.listMemoryProposals()[0];
+  const d = db.decideMemoryProposal(dupProp.id, true);
+  assert.equal(d.status, 'duplicate');
+  assert.equal(d.match.text, 'Ship Firefox for Gemini');
+  assert.equal(db.listMemory().length, 1);
+  // resolve → keep both
+  assert.equal(db.resolveMemoryProposal(dupProp.id, 'keepBoth').status, 'accepted');
+  assert.equal(db.listMemory().length, 2);
+  // pin floats to top; archive hides from the active list but survives with includeArchived
+  const top = db.listMemory()[0];
+  db.setMemoryPinned(top.id, true);
+  assert.equal(db.listMemory()[0].pinned, true);
+  db.archiveMemory(db.listMemory()[1].id);
+  assert.equal(db.listMemory().length, 1);
+  assert.equal(db.listMemory({ includeArchived: true }).length, 2);
+  // reject clears the proposal without adding
+  db.addMemoryProposal(milk.id, 'open', 'which timezone?');
+  const op = db.listMemoryProposals()[0];
+  assert.equal(db.decideMemoryProposal(op.id, false).status, 'rejected');
+  assert.equal(db.listMemoryProposals().length, 0);
+  // kinds are validated; unknown kind falls back to 'fact'; text capped at 280
+  const id = db.addMemory(null, 'bogus', 'x'.repeat(400));
+  const e = db.getMemory(id);
+  assert.equal(e.kind, 'fact');
+  assert.equal(e.text.length, 280);
+  assert.equal(e.slotId, null);
+});
+
+test('memory entries survive their author being deleted (no FK)', () => {
+  const db = fresh();
+  const [milk] = db.listSlots();
+  const id = db.addMemory(milk.id, 'fact', 'authored by milk');
+  db.deleteSlot(milk.id);
+  const e = db.getMemory(id);
+  assert.ok(e);
+  assert.equal(e.text, 'authored by milk');
+  assert.equal(e.slotId, milk.id); // dangling id; the UI/digest resolve it to "an agent"
+});

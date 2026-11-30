@@ -35,10 +35,45 @@ function findMentions(reply, slots, fromId) {
 // "BRIEF+: something everyone should know" lines -> ['something everyone should know']
 const findProposals = (reply) => [...String(reply ?? '').matchAll(/^\s*BRIEF\+:\s*(.+)$/gim)].map((m) => m[1].trim().replace(/["”]+$/, '')).filter(Boolean);
 
+// Shared-memory suggestions in a reply:
+//   "MEM+: <fact>"  "MEM+decision: <choice>"  "MEM+open: <question>"
+// -> [{ kind, text, truncated }]. The 280-char cap is applied HERE, at extraction, so what
+// lands in the review queue is byte-for-byte what can enter memory (never trimmed after accept).
+const MEMORY_MAX = 280;
+const findMemoryProposals = (reply) =>
+  [...String(reply ?? '').matchAll(/^\s*MEM\+(decision|open)?:\s*(.+)$/gim)]
+    .map((m) => {
+      const t = m[2].trim().replace(/["”]+$/, '');
+      return { kind: m[1] || 'fact', text: t.slice(0, MEMORY_MAX), truncated: t.length > MEMORY_MAX };
+    })
+    .filter((p) => p.text);
+
+// Render active memory entries as the {{memory}} digest. `entries` is already active and ordered
+// (pinned first, then newest). Pinned entries are always included; the rest fill a char budget,
+// newest-first, with a trailing "(+N older entries)" marker when truncated. The author is kept on
+// each line so a questionable entry stays traceable.
+function memoryDigest(entries, { budget = 4000, nameOf = () => 'an agent' } = {}) {
+  const lines = [];
+  let used = 0;
+  let dropped = 0;
+  for (const e of entries) {
+    const who = e.slotId ? nameOf(e.slotId) : 'you';
+    const line = `- [${e.kind}] ${e.text} — ${who}`;
+    if (!e.pinned && used + line.length + 1 > budget) {
+      dropped++;
+      continue;
+    }
+    lines.push(line);
+    used += line.length + 1;
+  }
+  if (dropped) lines.push(`(+${dropped} older entries)`);
+  return lines.join('\n');
+}
+
 // Replies labelled by agent, for {{replies}} and the judge
 const labelled = (entries) => entries.map(({ name, text }) => `### ${name}\n${String(text ?? '').trim() || '(no reply)'}`).join('\n\n');
 
-// Flow-level variables: {{input}} {{previous}} {{replies}} {{brief}} {{round}} {{draft}} {{critique}}
+// Flow-level variables: {{input}} {{previous}} {{replies}} {{brief}} {{memory}} {{round}} {{draft}} {{critique}}
 // {{part}} {{parts}} {{discussion}} {{from}} {{message}}. Per-account ones ({{name}} etc.) are filled later.
 function fillFlowVars(text, vars) {
   return String(text ?? '').replace(/\{\{\s*(\w+)\s*\}\}/g, (m, key) => {
@@ -65,4 +100,4 @@ function splitParts(text, max = 8) {
   return parts.slice(0, max);
 }
 
-module.exports = { wordCount, similarity, findMentions, findProposals, labelled, fillFlowVars, splitParts };
+module.exports = { wordCount, similarity, findMentions, findProposals, findMemoryProposals, memoryDigest, labelled, fillFlowVars, splitParts };

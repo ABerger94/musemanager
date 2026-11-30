@@ -3,12 +3,16 @@
 // Never stores passwords or cookies: those live only in each slot's browser profile.
 const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
+const { similarity } = require('./text.cjs');
 
 const PANE_COUNTS = [1, 2, 3, 4, 6, 9];
 const SELECTOR_KEYS = ['reply', 'busy', 'composer', 'send', 'fileInput'];
 const MAX_PANES = 9;
 
 const COLORS = ['violet', 'sky', 'emerald', 'amber', 'rose', 'fuchsia', 'teal', 'orange', 'lime', 'indigo'];
+const MEMORY_KINDS = ['fact', 'decision', 'open'];
+const MEMORY_MAX = 280; // one entry stays short enough to read; enforced at every write
+const memKind = (k) => (MEMORY_KINDS.includes(k) ? k : 'fact');
 
 const MIGRATIONS = [
   // v1: slots, teams, activity log, settings
@@ -159,6 +163,23 @@ const MIGRATIONS = [
   `ALTER TABLE slots ADD COLUMN identity TEXT NOT NULL DEFAULT 'auto';`,
   // v10: profile picture per account (an image data URL, downscaled by the editor)
   `ALTER TABLE slots ADD COLUMN avatar TEXT NOT NULL DEFAULT '';`,
+  // v11: shared project memory — app-local working memory for flows/panes/triggers. The team's
+  //      second brain (FACTS/STATE/LOG) stays canonical and wins conflicts; no sync here.
+  //      brief_proposals becomes one review queue, scoped by target ('brief' | 'memory').
+  `
+  CREATE TABLE memory (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    slot_id TEXT,   -- author; no FK (like brief_proposals) so an entry survives its agent's deletion
+    text    TEXT NOT NULL,
+    kind    TEXT NOT NULL DEFAULT 'fact',
+    pinned  INTEGER NOT NULL DEFAULT 0,
+    status  TEXT NOT NULL DEFAULT 'active',
+    at      INTEGER NOT NULL
+  );
+  CREATE INDEX memory_active ON memory(status, pinned DESC, id DESC);
+  ALTER TABLE brief_proposals ADD COLUMN target TEXT NOT NULL DEFAULT 'brief';
+  ALTER TABLE brief_proposals ADD COLUMN kind TEXT;
+  `,
 ];
 
 const DEFAULT_SLOTS = [
@@ -732,34 +753,123 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     },
 
     // ---- brief proposals (agents suggest additions with "BRIEF+:" lines; you approve)
+    // One pending queue, scoped by target ('brief' | 'memory'); dedup is per (target, text).
     addProposal(slotId, text) {
       const t = String(text).trim().slice(0, 2000);
       if (!t) return;
-      if (db.prepare("SELECT 1 FROM brief_proposals WHERE text = ? AND status = 'pending'").get(t)) return;
-      db.prepare('INSERT INTO brief_proposals (slot_id, text, at) VALUES (?, ?, ?)').run(slotId, t, now());
+      if (db.prepare("SELECT 1 FROM brief_proposals WHERE target = 'brief' AND text = ? AND status = 'pending'").get(t)) return;
+      db.prepare("INSERT INTO brief_proposals (slot_id, text, at, target) VALUES (?, ?, ?, 'brief')").run(slotId, t, now());
     },
     listProposals() {
       return db
-        .prepare("SELECT * FROM brief_proposals WHERE status = 'pending' ORDER BY id")
+        .prepare("SELECT * FROM brief_proposals WHERE status = 'pending' AND target = 'brief' ORDER BY id")
         .all()
         .map((p) => ({ id: p.id, slotId: p.slot_id, text: p.text, at: p.at }));
     },
     // Decided proposals, newest first (the phone's brief history).
     listProposalHistory(limit = 20) {
       return db
-        .prepare("SELECT * FROM brief_proposals WHERE status != 'pending' ORDER BY id DESC LIMIT ?")
+        .prepare("SELECT * FROM brief_proposals WHERE status != 'pending' AND target = 'brief' ORDER BY id DESC LIMIT ?")
         .all(Math.max(1, Math.min(100, Number(limit) || 20)))
         .map((p) => ({ id: p.id, slotId: p.slot_id, text: p.text, at: p.at, status: p.status }));
     },
     decideProposal(id, accept) {
       const p = db.prepare('SELECT * FROM brief_proposals WHERE id = ?').get(id);
-      if (!p || p.status !== 'pending') return api.getSettings().brief;
+      if (!p || p.status !== 'pending' || p.target !== 'brief') return api.getSettings().brief;
       db.prepare('UPDATE brief_proposals SET status = ? WHERE id = ?').run(accept ? 'accepted' : 'rejected', id);
       if (accept) {
         const brief = api.getSettings().brief.trimEnd();
         api.setSetting('brief', `${brief}${brief ? '\n' : ''}- ${p.text}`);
       }
       return api.getSettings().brief;
+    },
+
+    // ---- shared project memory (app-local working memory; the second brain stays canonical)
+    // Agents suggest entries with "MEM+:" / "MEM+decision:" / "MEM+open:" lines; you approve.
+    // Text is already capped at extraction (text.cjs), capped again here as a backstop.
+    addMemoryProposal(slotId, kind, text) {
+      const t = String(text).trim().slice(0, MEMORY_MAX);
+      if (!t) return;
+      if (db.prepare("SELECT 1 FROM brief_proposals WHERE target = 'memory' AND text = ? AND status = 'pending'").get(t)) return;
+      db.prepare("INSERT INTO brief_proposals (slot_id, text, at, target, kind) VALUES (?, ?, ?, 'memory', ?)").run(slotId, t, now(), memKind(kind));
+    },
+    listMemoryProposals() {
+      return db
+        .prepare("SELECT * FROM brief_proposals WHERE status = 'pending' AND target = 'memory' ORDER BY id")
+        .all()
+        .map((p) => ({ id: p.id, slotId: p.slot_id, kind: p.kind || 'fact', text: p.text, at: p.at }));
+    },
+    // An active entry that's a near-duplicate of `text` (>= 0.9 similar), or null. Surfaced on
+    // accept so a correction ("limit is 120/min" vs a stored "60/min") is never silently dropped.
+    similarMemory(text) {
+      const t = String(text ?? '');
+      for (const e of db.prepare("SELECT * FROM memory WHERE status = 'active'").all()) {
+        if (similarity(e.text, t) >= 0.9) return { id: e.id, slotId: e.slot_id, kind: e.kind, text: e.text, at: e.at };
+      }
+      return null;
+    },
+    // Accept/reject a pending memory proposal.
+    //   reject  -> { status: 'rejected' }
+    //   accept  -> if a near-duplicate exists, { status: 'duplicate', match, proposal } and NOTHING
+    //              changes; the caller resolves it (resolveMemoryProposal). Otherwise inserts and
+    //              returns { status: 'accepted', entry }.
+    decideMemoryProposal(id, accept) {
+      const p = db.prepare('SELECT * FROM brief_proposals WHERE id = ?').get(id);
+      if (!p || p.status !== 'pending' || p.target !== 'memory') return { status: 'gone' };
+      if (!accept) {
+        db.prepare("UPDATE brief_proposals SET status = 'rejected' WHERE id = ?").run(id);
+        return { status: 'rejected' };
+      }
+      const match = api.similarMemory(p.text);
+      if (match) return { status: 'duplicate', match, proposal: { id: p.id, slotId: p.slot_id, kind: p.kind || 'fact', text: p.text } };
+      const entryId = api.addMemory(p.slot_id, p.kind || 'fact', p.text);
+      db.prepare("UPDATE brief_proposals SET status = 'accepted' WHERE id = ?").run(id);
+      return { status: 'accepted', entry: api.getMemory(entryId) };
+    },
+    // The human's answer to a surfaced duplicate: 'keepBoth' | 'replace' | 'discard'.
+    resolveMemoryProposal(id, action, matchId) {
+      const p = db.prepare('SELECT * FROM brief_proposals WHERE id = ?').get(id);
+      if (!p || p.status !== 'pending' || p.target !== 'memory') return { status: 'gone' };
+      if (action === 'discard') {
+        db.prepare("UPDATE brief_proposals SET status = 'rejected' WHERE id = ?").run(id);
+        return { status: 'rejected' };
+      }
+      if (action === 'replace' && matchId != null) api.archiveMemory(matchId);
+      const entryId = api.addMemory(p.slot_id, p.kind || 'fact', p.text);
+      db.prepare("UPDATE brief_proposals SET status = 'accepted' WHERE id = ?").run(id);
+      return { status: 'accepted', entry: api.getMemory(entryId) };
+    },
+    getMemory(id) {
+      const e = db.prepare('SELECT * FROM memory WHERE id = ?').get(id);
+      return e ? { id: e.id, slotId: e.slot_id, kind: e.kind, text: e.text, pinned: !!e.pinned, status: e.status, at: e.at } : null;
+    },
+    listMemory({ includeArchived = false } = {}) {
+      const sql = includeArchived
+        ? 'SELECT * FROM memory ORDER BY pinned DESC, id DESC'
+        : "SELECT * FROM memory WHERE status = 'active' ORDER BY pinned DESC, id DESC";
+      return db
+        .prepare(sql)
+        .all()
+        .map((e) => ({ id: e.id, slotId: e.slot_id, kind: e.kind, text: e.text, pinned: !!e.pinned, status: e.status, at: e.at }));
+    },
+    addMemory(slotId, kind, text, { pinned = false } = {}) {
+      const t = String(text).trim().slice(0, MEMORY_MAX);
+      if (!t) return null;
+      return Number(
+        db.prepare('INSERT INTO memory (slot_id, text, kind, pinned, at) VALUES (?, ?, ?, ?, ?)').run(slotId ?? null, t, memKind(kind), pinned ? 1 : 0, now())
+          .lastInsertRowid,
+      );
+    },
+    editMemory(id, text) {
+      const t = String(text).trim().slice(0, MEMORY_MAX);
+      if (!t) return;
+      db.prepare('UPDATE memory SET text = ? WHERE id = ?').run(t, id);
+    },
+    setMemoryPinned(id, on) {
+      db.prepare('UPDATE memory SET pinned = ? WHERE id = ?').run(on ? 1 : 0, id);
+    },
+    archiveMemory(id) {
+      db.prepare("UPDATE memory SET status = 'archived' WHERE id = ?").run(id);
     },
 
     // ---- shared shelf of files (saved replies etc.)
