@@ -35,7 +35,18 @@ Milk's "Plan for Claude — Shared Project Memory" describes a **larger, differe
 | Parity + backup/restore scripts (Phase 2)                                                                                                   | none                                             | Net-new, unblocked once schema settles.                                                                                                                                      |
 | Cutover flag `memory.canonical = docs\|app` (Phase 3, don't flip)                                                                           | none                                             | Net-new, unblocked once schema settles.                                                                                                                                      |
 
-## Decisions needed from Alek (these gate the big rework)
+## Resolution (Milk, as coordinator, on Alek's standing record — Nov 30)
+
+Milk confirmed the migration design in his plan was **not** approved (it conflated the reviewers' three spec conditions with his own larger architecture). The approved, shipped `fact/decision/open` store governs. Specifically:
+
+1. **Kinds + schema:** keep the shipped store. No rebuild to `memory_entries` / `fact-state-log-person`. Layer any further rules onto what shipped.
+2. **Canonical direction:** the app store is the working memory; no Google Docs mirror or cutover. (The earlier "sync in v1" question is therefore moot — no sync; any docs↔app migration is a separate future proposal.)
+3. **Google Docs importer:** **do not build it.** The migration proposal goes to a proper Cereal/Aeva review round only if Alek asks.
+4. **Tier 3 definition:** use the second-brain exclusion Alek ratified Nov 29 — no health/medication, no money specifics, no credentials, no home address or **contact specifics**, ever. The guard now covers all five (credentials, bank, health, address, contact).
+
+The original decision list below is kept as the record of what was open.
+
+## Decisions (originally open — now resolved above)
 
 1. **Kinds + schema.** Adopt Milk's `fact/state/log/person` + `memory_entries`/`memory_proposals` model, **migrating** the shipped `memory` rows (map `decision`/`open` → `state`? keep as tags?)? This reshapes the shipped UI and data. I won't rewrite the live schema until you confirm.
 2. **Canonical direction (§3a).** The shipped feature already behaves as app-canonical working memory. Milk's plan keeps the **Google Docs canonical** through Phases 0–2 and makes the app a _mirror_ until a flag flips. Confirm we're doing the phased docs→app cutover (app is a mirror for now), not app-canonical-from-day-one.

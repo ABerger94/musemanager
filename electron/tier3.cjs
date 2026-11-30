@@ -1,6 +1,8 @@
 'use strict';
-// Tier 3 — categories of sensitive data that must NEVER enter shared memory:
-// credentials, bank/card numbers, health/medication specifics, and home address.
+// Tier 3 — the second-brain exclusion Alek ratified Nov 29, 2026: data that must NEVER enter the
+// shared layer — no health or medication details, no money specifics, no credentials, no home
+// address or contact specifics, ever. Categories below: credentials, bank/card numbers,
+// health/medication, home address, and contact specifics (email / phone).
 // This is a heuristic DENYLIST backstop that sits behind the author's attestation on propose;
 // it errs toward blocking the clearly-sensitive. It deliberately does NOT blanket-block currency
 // amounts (a project budget like "$5k" is legitimate) — personal-finance scope is a policy call
@@ -38,6 +40,13 @@ const RULES = [
     ],
   ],
   ['address', [/\b\d{1,5}\s+[A-Za-z0-9.'\s]{2,30}\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|way|place|pl|terrace|ter)\.?\b/i]],
+  [
+    'contact',
+    [
+      /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/, // email address
+      /(?:\+?\d{1,3}[ .-]?)?(?:\(\d{3}\)|\d{3})[ .-]?\d{3}[ .-]?\d{4}\b/, // phone number
+    ],
+  ],
 ];
 
 function scan(text) {

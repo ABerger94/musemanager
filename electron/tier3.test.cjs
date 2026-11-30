@@ -19,4 +19,6 @@ test('tier3 denylist: flags each sensitive category', () => {
   assert.equal(scan('takes 50 mg twice daily').category, 'health');
   assert.equal(scan('was diagnosed last spring').category, 'health');
   assert.equal(scan('lives at 42 Maple Street').category, 'address');
+  assert.equal(scan('reach them at jo@example.com').category, 'contact');
+  assert.equal(scan('call (415) 555-0137').category, 'contact');
 });
