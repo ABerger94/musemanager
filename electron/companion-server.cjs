@@ -277,6 +277,37 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       log(device, 'resolved a memory duplicate', `#${m[1]} ${action}`);
       return send(res, 200, r);
     }
+    // Pull-model API: agents query and write over SSH/localhost. Author = this device's label.
+    if (req.method === 'GET' && p === '/api/memory/search')
+      return send(
+        res,
+        200,
+        await handlers.memorySearch(url.searchParams.get('q') || '', url.searchParams.get('kind') || null, Number(url.searchParams.get('limit')) || 20),
+      );
+    if (req.method === 'GET' && p === '/api/memory/entries')
+      return send(res, 200, await handlers.memoryEntries(url.searchParams.get('kind') || null, Number(url.searchParams.get('limit')) || 20));
+    if (req.method === 'GET' && (m = p.match(/^\/api\/memory\/(\d+)$/))) {
+      const r = await handlers.memoryGet(Number(m[1]));
+      return r.entry ? send(res, 200, r) : send(res, 404, { error: 'Not found' });
+    }
+    if (req.method === 'POST' && p === '/api/memory/add') {
+      const b = await readJson(req);
+      const r = await handlers.memoryWrite(device, { kind: b.kind, text: String(b.text ?? ''), keepBoth: !!b.keepBoth });
+      log(device, 'wrote memory', r.status);
+      return send(res, 200, r);
+    }
+    if (req.method === 'POST' && p === '/api/memory/supersede') {
+      const b = await readJson(req);
+      const r = await handlers.memorySupersede(device, { id: Number(b.id), kind: b.kind, text: String(b.text ?? '') });
+      log(device, 'superseded memory', `#${b.id} ${r.status}`);
+      return send(res, 200, r);
+    }
+    if (req.method === 'POST' && p === '/api/memory/propose') {
+      const b = await readJson(req);
+      const r = await handlers.memoryProposeOnly(device, { kind: b.kind, text: String(b.text ?? '') });
+      log(device, 'proposed memory', '');
+      return send(res, 200, r);
+    }
 
     // Push notifications for this phone
     if (req.method === 'GET' && p === '/api/push/key') return send(res, 200, { publicKey: await handlers.pushKey() });

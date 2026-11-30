@@ -131,6 +131,8 @@ contextBridge.exposeInMainWorld('muse', {
     archive: (id) => invoke('memory:archive', id),
     decide: (id, accept) => invoke('memory:decide', id, accept),
     resolveDuplicate: (id, action, matchId) => invoke('memory:resolveDuplicate', id, action, matchId),
+    history: (id) => invoke('memory:history', id),
+    hardDelete: (id) => invoke('memory:hardDelete', id),
   },
   companion: {
     state: () => invoke('companion:state'),
@@ -138,6 +140,7 @@ contextBridge.exposeInMainWorld('muse', {
     pair: () => invoke('companion:pair'),
     cancelPair: () => invoke('companion:cancelPair'),
     revoke: (id) => invoke('companion:revoke', id),
+    setTrusted: (id, on) => invoke('companion:setTrusted', id, on),
     forgetRevoked: () => invoke('companion:forgetRevoked'),
     setHttps: (on) => invoke('companion:setHttps', on),
     setPreview: (on) => invoke('companion:setPreview', on),

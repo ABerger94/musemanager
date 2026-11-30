@@ -18,8 +18,21 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
   const [editing, setEditing] = useState(null); // { id, text }
   const [dups, setDups] = useState({}); // proposalId -> matching active entry (collision to resolve)
   const [msg, setMsg] = useState('');
+  const [history, setHistory] = useState(null); // { id, chain } — the supersede chain, expanded
 
   const author = (slotId) => (slotId ? (byId[slotId]?.name ?? 'an agent') : 'you');
+  const authorOf = (e) => e.authorLabel || author(e.slotId);
+
+  const showHistory = async (id) => {
+    if (history?.id === id) return setHistory(null);
+    setHistory({ id, chain: await api.memory.history(id) });
+  };
+  const hardDelete = async (e) => {
+    if (!confirm('Permanently delete this entry? Use this only to remove sensitive data that slipped in — it cannot be undone.')) return;
+    setMsg('');
+    await api.memory.hardDelete(e.id);
+    setHistory(null);
+  };
 
   const blockMsg = (r) => (r?.status === 'blocked' ? `Blocked — that looks like sensitive (${r.category}) data and can't go in shared memory.` : '');
 
@@ -80,16 +93,25 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
             Invite agents to record findings (MEM+: lines)
           </label>
           <label className="flex items-center gap-2 text-sm text-zinc-300">
-            <span>Send memory to agents:</span>
+            <input
+              type="checkbox"
+              checked={settings.memoryPointer !== false}
+              onChange={(e) => api.settings.update({ memoryPointer: e.target.checked })}
+              className="accent-violet-500"
+            />
+            Point agents at the memory (one line; they pull with the muse-memory tool)
+          </label>
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <span>Also inject the digest:</span>
             <select
               className={`${inputCls} w-auto`}
-              value={settings.memoryMode ?? 'always'}
+              value={settings.memoryMode ?? 'off'}
               onChange={(e) => api.settings.update({ memoryMode: e.target.value })}
-              aria-label="When to send memory to agents"
+              aria-label="When to inject the memory digest"
             >
-              <option value="always">With every message</option>
+              <option value="off">Never (pull model — recommended)</option>
               <option value="new-chat">At the start of each new chat</option>
-              <option value="off">Only when a prompt uses {'{{memory}}'}</option>
+              <option value="always">With every message</option>
             </select>
           </label>
         </div>
@@ -178,10 +200,20 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
                     <span className="block text-xs text-zinc-500">
                       <span className="inline-flex items-center gap-1">
                         <span className={`h-1.5 w-1.5 rounded-full ${s ? DOT[s.color] : 'bg-zinc-600'}`} />
-                        {author(e.slotId)}
+                        {authorOf(e)}
                       </span>{' '}
                       · {timeAgo(e.at)}
                     </span>
+                    {history?.id === e.id && (
+                      <ul className="mt-1 space-y-0.5 border-l border-zinc-800 pl-2 text-xs text-zinc-500" data-testid="memory-history">
+                        {history.chain.map((h) => (
+                          <li key={h.id} className={h.status === 'active' ? 'text-zinc-300' : ''}>
+                            {h.status === 'active' ? '• now: ' : h.status === 'superseded' ? '↳ was: ' : `(${h.status}) `}
+                            {h.text} — {authorOf(h)}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </>
                 )}
               </span>
@@ -210,11 +242,26 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
                     Edit
                   </button>
                   <button
+                    className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-zinc-200"
+                    onClick={() => showHistory(e.id)}
+                    title="Show the supersede history"
+                  >
+                    History
+                  </button>
+                  <button
                     className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-rose-300"
                     onClick={() => api.memory.archive(e.id)}
                     aria-label="Archive entry"
                   >
                     Archive
+                  </button>
+                  <button
+                    className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-rose-400"
+                    onClick={() => hardDelete(e)}
+                    aria-label="Delete entry"
+                    title="Permanently delete (for removing sensitive data that slipped in)"
+                  >
+                    🗑
                   </button>
                 </span>
               )}

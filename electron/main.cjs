@@ -335,6 +335,43 @@ function companionHandlers() {
       emitChanged();
       return r;
     },
+    // ---- pull-model memory API (agents query/write over SSH; author = the authenticated device) ----
+    memorySearch: (q, kind, limit) => db.searchMemory(q, { kind, limit }),
+    memoryEntries: (kind, limit) => db.searchMemory('', { kind, limit }),
+    memoryGet: (id) => ({ entry: db.getMemory(id), history: db.memoryHistory(id) }),
+    // add: a trusted device writes active memory directly; anything else files a proposal. The author
+    // label is the device's own label — never taken from the request body.
+    memoryWrite: (device, { kind, text, keepBoth } = {}) => {
+      try {
+        if (db.isDeviceTrusted(device.id)) {
+          const r = db.addMemoryDirect(device.label, kind, text, { keepBoth: !!keepBoth });
+          emitChanged();
+          return r;
+        }
+        const p = db.addMemoryProposal(null, kind, text);
+        emitChanged();
+        return p && p.blocked ? { status: 'blocked', category: p.category } : { status: 'proposed' };
+      } catch (e) {
+        if (e.tier3) return { status: 'blocked', category: e.tier3 };
+        throw e;
+      }
+    },
+    memorySupersede: (device, { id, kind, text } = {}) => {
+      if (!db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
+      try {
+        const r = db.supersedeMemory(id, device.label, kind, text);
+        emitChanged();
+        return r;
+      } catch (e) {
+        if (e.tier3) return { status: 'blocked', category: e.tier3 };
+        throw e;
+      }
+    },
+    memoryProposeOnly: (_device, { kind, text } = {}) => {
+      const p = db.addMemoryProposal(null, kind, text);
+      emitChanged();
+      return p && p.blocked ? { status: 'blocked', category: p.category } : { status: 'proposed' };
+    },
     // ---- phone-side management (companion build-out: flow editor, brief editor, triggers, templates) ----
     saveFlow: (body) => {
       try {
@@ -610,17 +647,19 @@ function onReply(slotId, reply, broadcastId, meta) {
       url: '/#tab=more',
     }).catch(() => {});
 
-  // Agents record durable findings with "MEM+:" / "MEM+decision:" / "MEM+open:" lines; you approve
-  // them the same way. Shared-memory writes are always human-gated (see docs/specs/shared-memory.md).
-  const newMemory = findMemoryProposals(reply);
-  for (const m of newMemory) db.addMemoryProposal(slotId, m.kind, m.text);
-  if (newMemory.length)
-    phonePush('proposals', {
-      title: 'Memory suggestion waiting',
-      body: newMemory[0].text.replace(/\s+/g, ' ').slice(0, 140),
-      tag: 'memory',
-      url: '/#tab=more',
-    }).catch(() => {});
+  // MEM+ reply extraction is the untrusted/opt-in write path, gated by memoryInvite (off by default —
+  // trusted agents use the muse-memory CLI for deliberate writes; see docs/specs/shared-memory-retrieval.md).
+  if (settings.memoryInvite) {
+    const newMemory = findMemoryProposals(reply);
+    for (const m of newMemory) db.addMemoryProposal(slotId, m.kind, m.text);
+    if (newMemory.length)
+      phonePush('proposals', {
+        title: 'Memory suggestion waiting',
+        body: newMemory[0].text.replace(/\s+/g, ' ').slice(0, 140),
+        tag: 'memory',
+        url: '/#tab=more',
+      }).catch(() => {});
+  }
 
   // "@Boo: ..." hands a message to Boo and brings the answer back, up to a few hops.
   // Only for replies outside a flow (or inside an earlier hand-off), so flows stay predictable.
@@ -1046,6 +1085,18 @@ function registerIpc() {
     const r = db.resolveMemoryProposal(id, action, matchId);
     emitChanged();
     return r;
+  });
+  handle('memory:history', (id) => db.memoryHistory(id));
+  // Admin-only hard delete — the one way to truly remove a Tier 3 item that slipped in. Logged.
+  handle('memory:hardDelete', (id) => {
+    const e = db.hardDeleteMemory(id);
+    if (e) db.logActivity(null, 'memory_deleted', `#${id} ${(e.text || '').slice(0, 60)}`);
+    emitChanged();
+    return e;
+  });
+  handle('companion:setTrusted', (id, on) => {
+    db.setDeviceTrusted(id, !!on);
+    emitChanged();
   });
 
   // Shared shelf: save text (e.g. a reply) as a file other agents can be sent

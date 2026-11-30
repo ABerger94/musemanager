@@ -25,6 +25,8 @@ test('shared memory: MEM+ suggestion, gated accept, {{memory}} injection, reject
     await win.evaluate((ids) => window.muse.settings.update({ panes: { count: 4, slotIds: ids } }), [id.Milk, id.Boo, id.Aeva, id.Cereal]);
     await win.click('button:text-is("Panes")');
     await waitFor(async () => (await state(win)).slots.every((s) => s.signedIn), { message: 'all signed in' });
+    // MEM+ reply extraction is off by default now (the CLI is the write path); turn it on to test it.
+    await win.evaluate(() => window.muse.settings.update({ memoryInvite: true }));
 
     // 1. An agent suggests a memory entry; it waits as a proposal — nothing is stored yet.
     await win.evaluate((c) => window.muse.broadcast('Decision reached\nECHO MEM+decision: Ship Firefox for Gemini', [c]), id.Cereal);
@@ -46,6 +48,8 @@ test('shared memory: MEM+ suggestion, gated accept, {{memory}} injection, reject
     );
     const run = await finished(win, runId);
     assert.match(sentTo(run, 'Milk', id)[0], /Context:\n- \[decision\] Ship Firefox for Gemini — Cereal/);
+    // Milk's first message this session, with memory non-empty, also carries the pull pointer.
+    assert.match(sentTo(run, 'Milk', id)[0], /muse-memory search/);
 
     // 4. Reject path: a dismissed suggestion leaves memory unchanged.
     await win.evaluate((b) => window.muse.broadcast('note\nECHO MEM+: throwaway idea', [b]), id.Boo);
@@ -64,8 +68,9 @@ test('shared memory: MEM+ suggestion, gated accept, {{memory}} injection, reject
     await win.locator('[data-testid="memory-duplicate"] button:text-is("Keep both")').click();
     await waitFor(async () => (await state(win)).memory.length === 2, { message: 'kept both after surfaced duplicate' });
 
-    // 6. Auto-inject (memoryMode defaults to 'always'): a plain prompt with no {{memory}} still
-    //    carries the digest, so agents "just know".
+    // 6. Opt-in auto-inject: with memoryMode 'always', a plain prompt with no {{memory}} still
+    //    carries the digest. (Default is now 'off' — the pull pointer is the standing path.)
+    await win.evaluate(() => window.muse.settings.update({ memoryMode: 'always' }));
     const autoId = await win.evaluate(
       (b) => window.muse.runs.start({ flow: { name: 'Auto', steps: [{ type: 'ask', agents: [b], prompt: 'What is my favorite color?' }] } }),
       id.Boo,
@@ -73,8 +78,8 @@ test('shared memory: MEM+ suggestion, gated accept, {{memory}} injection, reject
     const autoRun = await finished(win, autoId);
     assert.match(sentTo(autoRun, 'Boo', id)[0], /Shared memory \(what the team has recorded so far\):/);
 
-    // ...and turning it off means a plain prompt carries nothing extra.
-    await win.evaluate(() => window.muse.settings.update({ memoryMode: 'off' }));
+    // ...and with digest and pointer both off, a plain prompt carries nothing extra.
+    await win.evaluate(() => window.muse.settings.update({ memoryMode: 'off', memoryPointer: false }));
     const offId = await win.evaluate(
       (b) => window.muse.runs.start({ flow: { name: 'Off', steps: [{ type: 'ask', agents: [b], prompt: 'Plain question.' }] } }),
       id.Boo,

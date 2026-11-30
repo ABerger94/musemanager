@@ -185,6 +185,18 @@ export default function CompanionSection({ api }) {
                     paired {timeAgo(d.createdAt, now)} · last seen {d.lastSeen ? timeAgo(d.lastSeen, now) : 'never'}
                   </span>
                 </span>
+                <label
+                  className="flex items-center gap-1.5 text-xs text-zinc-300"
+                  title="Trusted devices write shared memory directly; untrusted ones can only propose."
+                >
+                  <input
+                    type="checkbox"
+                    checked={d.trusted !== false}
+                    onChange={act(() => api.companion.setTrusted(d.id, d.trusted === false))}
+                    className="accent-violet-500"
+                  />
+                  Memory writes
+                </label>
                 <button className={btn.danger} onClick={act(() => api.companion.revoke(d.id))}>
                   Revoke
                 </button>

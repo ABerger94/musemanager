@@ -49,6 +49,14 @@ const RULES = [
   ],
 ];
 
+// Money figures. On the human-gated proposal path these pass (the accept click judges context —
+// a project budget like "$5k" is fine). On the un-gated DIRECT write path they are blocked, because
+// no human is judging. scanDirect() adds this to the base scan; scan() does not.
+const MONEY = [
+  /(?:\$|€|£|¥)\s?\d[\d,]*(?:\.\d+)?\s?(?:k|m|bn|b|billion|million|thousand)?\b/i,
+  /\b\d[\d,]*(?:\.\d+)?\s?(?:k|m|bn|b|billion|million|thousand)?\s?(?:dollars|euros|pounds|usd|eur|gbp)\b/i,
+];
+
 function scan(text) {
   const s = String(text ?? '');
   for (const [category, patterns] of RULES) {
@@ -60,4 +68,16 @@ function scan(text) {
   return null;
 }
 
-module.exports = { scan };
+// Stricter scan for un-gated direct writes: everything scan() blocks, plus money figures.
+function scanDirect(text) {
+  const base = scan(text);
+  if (base) return base;
+  const s = String(text ?? '');
+  for (const re of MONEY) {
+    const m = re.exec(s);
+    if (m) return { category: 'money', sample: m[0].slice(0, 40) };
+  }
+  return null;
+}
+
+module.exports = { scan, scanDirect };
