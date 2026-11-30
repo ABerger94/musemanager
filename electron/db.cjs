@@ -377,7 +377,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         memoryPointer: api.getSetting('memoryPointer', true), // inject the one-line "search the team memory" pointer
         roleMode: api.getSetting('roleMode', 'new-chat'), // 'new-chat' | 'off'
         relayMentions: api.getSetting('relayMentions', false),
-        mentionApproval: api.getSetting('mentionApproval', true),
+        mentionApproval: api.getSetting('mentionApproval', false), // mentions auto-send by default; turn on to review each hand-off
         mentionMaxHops: api.getSetting('mentionMaxHops', 3),
         sleepAfterMin: api.getSetting('sleepAfterMin', 20), // 0 = never
         autoUpdate: api.getSetting('autoUpdate', true),
