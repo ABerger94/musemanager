@@ -12,7 +12,7 @@ const KIND_CLS = {
   open: 'bg-amber-500/15 text-amber-300',
 };
 
-export default function MemoryView({ api, slots, memory, memoryProposals }) {
+export default function MemoryView({ api, slots, settings, memory, memoryProposals }) {
   const byId = useMemo(() => Object.fromEntries(slots.map((s) => [s.id, s])), [slots]);
   const [draft, setDraft] = useState({ kind: 'fact', text: '' });
   const [editing, setEditing] = useState(null); // { id, text }
@@ -51,6 +51,17 @@ export default function MemoryView({ api, slots, memory, memoryProposals }) {
         <h2 className="text-sm font-semibold">Shared memory {memory.length > 0 && <span className="text-violet-300">({memory.length})</span>}</h2>
         <span className="text-xs text-zinc-500">Working facts, decisions and open questions. Agents read it with {'{{memory}}'}.</span>
       </div>
+      {settings && (
+        <label className="mt-2 flex items-center gap-2 text-sm text-zinc-300">
+          <input
+            type="checkbox"
+            checked={settings.memoryInvite !== false}
+            onChange={(e) => api.settings.update({ memoryInvite: e.target.checked })}
+            className="accent-violet-500"
+          />
+          Invite agents to record findings (MEM+: lines)
+        </label>
+      )}
 
       {/* Agent suggestions waiting for approval */}
       {memoryProposals.length > 0 && (

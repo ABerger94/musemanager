@@ -347,6 +347,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         fileInputSelector: api.getSetting('fileInputSelector', ''),
         brief: api.getSetting('brief', ''),
         briefInvite: api.getSetting('briefInvite', true), // ask agents to suggest additions (BRIEF+: lines)
+        memoryInvite: api.getSetting('memoryInvite', true), // ask agents to record findings (MEM+: lines)
         roleMode: api.getSetting('roleMode', 'new-chat'), // 'new-chat' | 'off'
         relayMentions: api.getSetting('relayMentions', false),
         mentionApproval: api.getSetting('mentionApproval', true),
@@ -366,7 +367,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         api.setSetting('sleepAfterMin', Number.isFinite(m) && m >= 0 ? Math.min(m, 24 * 60) : 20);
       }
       if ('brief' in patch) api.setSetting('brief', String(patch.brief ?? '').slice(0, 100_000));
-      for (const k of ['briefInvite', 'relayMentions', 'mentionApproval']) if (k in patch) api.setSetting(k, !!patch[k]);
+      for (const k of ['briefInvite', 'memoryInvite', 'relayMentions', 'mentionApproval']) if (k in patch) api.setSetting(k, !!patch[k]);
       if ('roleMode' in patch) api.setSetting('roleMode', patch.roleMode === 'off' ? 'off' : 'new-chat');
       if ('mentionMaxHops' in patch) api.setSetting('mentionMaxHops', Math.max(1, Math.min(10, Number(patch.mentionMaxHops) || 3)));
       if ('autoUpdate' in patch) api.setSetting('autoUpdate', !!patch.autoUpdate);

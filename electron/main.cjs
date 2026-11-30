@@ -180,6 +180,7 @@ function companionHandlers() {
       desktopLocked: lock.isLocked(),
       templates: db.listTemplates(),
       proposals: db.listProposals().length,
+      memoryProposals: db.listMemoryProposals().length,
       activeRuns: runner.active().length,
       pendingApprovals: runner.active().filter((r) => r.pending).length,
     }),
@@ -314,6 +315,25 @@ function companionHandlers() {
     decideProposal: (id, accept) => {
       db.decideProposal(id, accept);
       emitChanged();
+    },
+    // Shared memory for the phone: active entries (read), and the pending proposals to approve.
+    memory: () => {
+      const n = names();
+      return {
+        entries: db.listMemory().map((e) => ({ ...e, name: e.slotId ? (n[e.slotId] ?? 'an agent') : 'you' })),
+        proposals: db.listMemoryProposals().map((p) => ({ ...p, name: n[p.slotId] ?? 'an agent' })),
+        invite: db.getSettings().memoryInvite,
+      };
+    },
+    decideMemory: (id, accept) => {
+      const r = db.decideMemoryProposal(id, !!accept);
+      emitChanged();
+      return r;
+    },
+    resolveMemory: (id, action, matchId) => {
+      const r = db.resolveMemoryProposal(id, action, matchId);
+      emitChanged();
+      return r;
     },
     // ---- phone-side management (companion build-out: flow editor, brief editor, triggers, templates) ----
     saveFlow: (body) => {
@@ -558,8 +578,14 @@ function briefText() {
 
 // Shared project memory as it goes into a prompt ({{memory}}): the active entries as a bounded
 // digest, author kept per line. App-local working memory; the team's second brain stays canonical.
+// When the invite is on, agents are told how to record findings — included even with no entries,
+// so the memory can start being populated.
 function memoryText() {
-  return memoryDigest(db.listMemory(), { nameOf: (id) => db.getSlot(id)?.name ?? 'an agent' });
+  const digest = memoryDigest(db.listMemory(), { nameOf: (id) => db.getSlot(id)?.name ?? 'an agent' });
+  if (!db.getSettings().memoryInvite) return digest;
+  const invite =
+    '(If you learn a durable fact, decision or open question the team should keep, add a line starting "MEM+: " — or "MEM+decision: " / "MEM+open: ". Keep each to one sentence.)';
+  return digest ? `${digest}\n\n${invite}` : invite;
 }
 
 // Every finished reply passes through here.
@@ -593,7 +619,7 @@ function onReply(slotId, reply, broadcastId, meta) {
       title: 'Memory suggestion waiting',
       body: newMemory[0].text.replace(/\s+/g, ' ').slice(0, 140),
       tag: 'memory',
-      url: '/#tab=brief',
+      url: '/#tab=more',
     }).catch(() => {});
 
   // "@Boo: ..." hands a message to Boo and brings the answer back, up to a few hops.
