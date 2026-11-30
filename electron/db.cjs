@@ -749,11 +749,22 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     deleteRun(id) {
       db.prepare('DELETE FROM runs WHERE id = ?').run(id);
     },
-    // Runs left "running" by a crash or quit can't continue.
-    closeStaleRuns() {
-      db.prepare(
-        "UPDATE runs SET status = 'stopped', reason = 'The app was closed while this was running', ended_at = ? WHERE status IN ('running', 'waiting')",
-      ).run(now());
+    // Runs left "running" by a crash or quit can't continue: close them out as
+    // interrupted, with the reason on the run and in its timeline. Runs the live
+    // engine is driving (exceptIds) are spared. Returns the ids it closed.
+    closeStaleRuns(exceptIds = []) {
+      const keep = new Set(exceptIds);
+      const stale = db
+        .prepare("SELECT id FROM runs WHERE status IN ('running', 'waiting')")
+        .all()
+        .map((r) => r.id)
+        .filter((id) => !keep.has(id));
+      const reason = 'The app closed while this was running';
+      for (const id of stale) {
+        db.prepare("UPDATE runs SET status = 'interrupted', reason = ?, ended_at = ? WHERE id = ?").run(reason, now(), id);
+        api.addRunEvent(id, 'interrupted', null, reason);
+      }
+      return stale;
     },
 
     // ---- triggers ("when Milk replies, ...") and routines ("every weekday at 9:00, ...")

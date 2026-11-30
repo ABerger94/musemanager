@@ -11,11 +11,12 @@ const { renderPrompt } = require('./template.cjs');
 const { toCsv } = require('./csv.cjs');
 const { createLock } = require('./lock.cjs');
 const { createUpdater } = require('./updater.cjs');
+const { createGitUpdate } = require('./git-update.cjs');
 const { describe: describeFile } = require('./attach.cjs');
 const { createDelivery } = require('./delivery.cjs');
 const { fillFlowVars, findMentions, findProposals, findMemoryProposals, memoryDigest } = require('./text.cjs');
 const { createRunner } = require('./runner.cjs');
-const { replyMatches } = require('./trigger-match.cjs');
+const { replyMatches, lastScheduledOccurrence } = require('./trigger-match.cjs');
 const { createCompanionAuth } = require('./companion-auth.cjs');
 const { createCompanionServer, resolveTailscaleIPv4, PORT: COMPANION_PORT } = require('./companion-server.cjs');
 const webpush = require('./webpush.cjs');
@@ -44,6 +45,7 @@ let network;
 let monitor;
 let lock;
 let updater;
+let gitUpdate;
 let delivery;
 let runner;
 let companion;
@@ -720,7 +722,6 @@ function onReply(slotId, reply, broadcastId, meta) {
 
 // Start whatever a trigger or routine does: run a saved flow, or send to some agents.
 function fireTrigger(t, input, origin) {
-  db.markTriggerRun(t.id);
   try {
     let runId;
     if (t.action === 'flow') {
@@ -739,6 +740,10 @@ function fireTrigger(t, input, origin) {
         { input, origin },
       );
     }
+    // Only mark it run once it actually started. Marking first meant a flow that
+    // failed to start (deleted, no agents left) was recorded as run and then
+    // failed silently every day; now the failure below is what gets recorded.
+    db.markTriggerRun(t.id);
     if (origin === 'trigger')
       phonePush('triggers', {
         title: `Trigger fired: ${t.name || 'Trigger'}`,
@@ -1349,6 +1354,12 @@ function registerIpc() {
   });
   handle('updates:install', () => updater.install());
   handle('updates:openReleases', () => shell.openExternal(updater.state().releasesUrl));
+  handle('gitupdate:state', () => gitUpdate.state());
+  handle('gitupdate:check', async () => {
+    await gitUpdate.check();
+    return gitUpdate.state();
+  });
+  handle('gitupdate:apply', () => gitUpdate.apply());
   handle('app:openDataFolder', () => shell.openPath(app.getPath('userData')));
 }
 
@@ -1365,6 +1376,15 @@ app.whenReady().then(async () => {
     }
   } catch {}
   updater = createUpdater({ db, onState: () => mainWindow?.webContents.send('updates:changed', updater.state()) });
+  gitUpdate = createGitUpdate({
+    dir: app.getAppPath(),
+    db,
+    onState: () => mainWindow?.webContents.send('gitupdate:changed', gitUpdate.state()),
+    relaunch: () => {
+      app.relaunch();
+      app.quit();
+    },
+  });
   profiles = createProfiles({
     db,
     onSignedOut: notifySignedOut,
@@ -1384,7 +1404,6 @@ app.whenReady().then(async () => {
     liveIds: () => [...new Set([...panes.liveIds(), ...profiles.openIds()])],
   });
   delivery = createDelivery({ db, panes, monitor, profiles });
-  db.closeStaleRuns();
   runner = createRunner({
     db,
     deliver: delivery.deliver,
@@ -1394,6 +1413,28 @@ app.whenReady().then(async () => {
     memoryText,
     onChange: emitChanged,
   });
+  // Runs that were mid-flight when the app last closed have no engine anymore:
+  // close them out as interrupted instead of leaving them "running" forever.
+  const interruptedRuns = runner.reconcile();
+  if (interruptedRuns.length)
+    db.logActivity(
+      null,
+      'runs_interrupted',
+      `${interruptedRuns.length} run${interruptedRuns.length === 1 ? ' was' : 's were'} interrupted when the app closed`,
+    );
+  // Routines only fire while the app is running. One that fell due while the app
+  // was closed used to be skipped silently; name it in Activity instead. It is
+  // NOT fired late — a 09:00 standup delivered at 18:00 is noise, not help.
+  const lastLaunchAt = db.getSetting('appLastLaunchAt', null);
+  db.setSetting('appLastLaunchAt', Date.now());
+  if (lastLaunchAt) {
+    for (const t of db.listTriggers()) {
+      if (!t.enabled || t.kind !== 'schedule') continue;
+      const due = lastScheduledOccurrence(t, Date.now());
+      if (due && due > lastLaunchAt && (t.lastRun ?? 0) < due)
+        db.logActivity(null, 'routine_missed', `${t.name || 'Routine'}: was due at ${new Date(due).toLocaleString()} while the app was closed`);
+    }
+  }
   setInterval(() => checkRoutines(), 20_000);
 
   companionAuth = createCompanionAuth({ db });
@@ -1440,6 +1481,7 @@ app.whenReady().then(async () => {
   buildMenu({ send: sendMenu, isDev: !!DEV_URL || !app.isPackaged });
   createMainWindow();
   updater.start();
+  gitUpdate.start();
   profiles.refreshAll().catch(() => {});
   // Sign-in watchdog: re-check every few minutes so a dropped account shows up before you broadcast to it.
   setInterval(() => profiles.refreshAll().catch(() => {}), 5 * 60_000);

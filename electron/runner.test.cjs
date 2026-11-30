@@ -205,3 +205,93 @@ test('guardrails: message cap, repetition, failures, approvals, stop', async () 
   assert.deepEqual(s.sent, [['Milk', 'one, edited']]);
   assert.ok(r.events.some((e) => e.kind === 'skipped'));
 });
+
+// A bespoke harness for the cases setup() can't express: a delivery that fails
+// only once, and an agent that never replies.
+function customRunner({ deliver, waitForReply }) {
+  const db = openDb(':memory:');
+  const ids = Object.fromEntries(db.listSlots().map((s) => [s.name, s.id]));
+  const runner = createRunner({
+    db,
+    deliver,
+    waitForReply,
+    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))),
+  });
+  const finished = (runId) =>
+    new Promise((resolve) => {
+      const t = setInterval(() => {
+        const r = db.getRun(runId);
+        if (!['running', 'waiting'].includes(r.status)) {
+          clearInterval(t);
+          resolve(r);
+        }
+      }, 5);
+    });
+  return { db, ids, runner, finished };
+}
+
+test('a reply timeout fails the step instead of finishing done with empty content', async () => {
+  const { ids, runner, finished } = customRunner({
+    deliver: async () => ({ status: 'sent', sentText: 'hi' }),
+    waitForReply: () => new Promise(() => {}), // never replies
+  });
+  const runId = runner.start(
+    { name: 'Timeout', steps: [{ type: 'ask', agents: [ids.Milk], prompt: 'hello?' }], options: { replyTimeoutMin: 10 } },
+    { input: '' },
+  );
+  const r = await finished(runId);
+  assert.equal(r.status, 'failed');
+  assert.match(r.reason, /Milk didn't reply within 10 minutes/);
+  assert.ok(r.events.some((e) => e.kind === 'no_reply' && /didn't reply/.test(e.text)));
+});
+
+test('a failed delivery is retried once and the run can still finish', async () => {
+  let attempts = 0;
+  const { ids, runner, finished } = customRunner({
+    deliver: async (slotId, text) => {
+      attempts++;
+      return attempts === 1 ? { status: 'failed', error: 'Chat box not found', sentText: text } : { status: 'sent', sentText: text };
+    },
+    waitForReply: async () => 'all good',
+  });
+  const runId = runner.start({ name: 'Retry', steps: [{ type: 'ask', agents: [ids.Milk], prompt: 'go' }] }, { input: '' });
+  const r = await finished(runId);
+  assert.equal(r.status, 'done');
+  assert.equal(attempts, 2);
+  assert.ok(r.events.some((e) => e.kind === 'note' && /retrying once/.test(e.text)));
+});
+
+test('a delivery that fails twice fails the step, after exactly one retry', async () => {
+  let attempts = 0;
+  const { ids, runner, finished } = customRunner({
+    deliver: async (slotId, text) => {
+      attempts++;
+      return { status: 'failed', error: 'Chat box not found', sentText: text };
+    },
+    waitForReply: async () => 'unused',
+  });
+  const runId = runner.start({ name: 'RetryFail', steps: [{ type: 'ask', agents: [ids.Milk], prompt: 'go' }] }, { input: '' });
+  const r = await finished(runId);
+  assert.equal(r.status, 'failed');
+  assert.match(r.reason, /Milk: Chat box not found/);
+  assert.equal(attempts, 2);
+});
+
+test('reconcile closes orphaned runs as interrupted but spares live ones', async () => {
+  const { db, ids, runner } = customRunner({
+    deliver: async () => ({ status: 'sent', sentText: 'x' }),
+    waitForReply: async () => 'x',
+  });
+  const orphan = db.createRun({ name: 'Orphaned by a restart' });
+  // A live run parked at an approval prompt is in the engine's map: not an orphan.
+  const liveId = runner.start({ name: 'Live', steps: [{ type: 'ask', agents: [ids.Milk], prompt: 'one' }], options: { approval: 'each' } }, { input: '' });
+  for (let i = 0; i < 200 && !runner.active().find((a) => a.runId === liveId)?.pending; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(db.getRun(liveId).status, 'waiting');
+
+  const closed = runner.reconcile();
+  assert.deepEqual(closed, [orphan]);
+  assert.equal(db.getRun(orphan).status, 'interrupted');
+  assert.equal(db.getRun(liveId).status, 'waiting');
+
+  runner.stop(liveId);
+});

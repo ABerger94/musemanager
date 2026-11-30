@@ -16,11 +16,18 @@ const STATUS_TEXT = {
 // Updates + backup/restore, inside Settings.
 export default function MaintenanceSection({ api, autoUpdate, onAutoUpdate }) {
   const [up, setUp] = useState(null);
+  const [gu, setGu] = useState(null);
   const [msg, setMsg] = useState('');
+  const [guMsg, setGuMsg] = useState('');
 
   useEffect(() => {
     api.updates.state().then(setUp);
     return api.updates.onChange(setUp);
+  }, [api]);
+
+  useEffect(() => {
+    api.gitupdate.state().then(setGu);
+    return api.gitupdate.onChange(setGu);
   }, [api]);
 
   const text = up
@@ -68,6 +75,35 @@ export default function MaintenanceSection({ api, autoUpdate, onAutoUpdate }) {
           {text && <p className="text-xs text-zinc-400">{text}</p>}
           {up && !up.canInstall && up.status !== 'unsupported' && (
             <p className="text-xs text-zinc-500">This copy can't update itself (portable or macOS build), so it only tells you when a new version is out.</p>
+          )}
+          {gu && gu.status !== 'not-a-checkout' && gu.status !== 'error' && (
+            <div className="border-t border-zinc-800 pt-2">
+              <p className="text-zinc-200">Source checkout</p>
+              {gu.status === 'behind' ? (
+                <>
+                  <p className="text-xs text-zinc-400">
+                    This checkout is {gu.behind} commit{gu.behind === 1 ? '' : 's'} behind GitHub.
+                  </p>
+                  <button
+                    type="button"
+                    className={btn.primary}
+                    onClick={async () => {
+                      try {
+                        setGuMsg('');
+                        await api.gitupdate.apply();
+                      } catch (e) {
+                        setGuMsg(errMsg(e));
+                      }
+                    }}
+                  >
+                    Pull &amp; restart
+                  </button>
+                </>
+              ) : (
+                <p className="text-xs text-zinc-400">{gu.status === 'checking' ? 'Checking GitHub…' : "You're up to date."}</p>
+              )}
+              {guMsg && <p className="text-xs text-zinc-400">{guMsg}</p>}
+            </div>
           )}
         </div>
       </details>

@@ -185,7 +185,15 @@ function createRunner({
     db.updateRun(st.runId, { messages: st.messages });
     const broadcastId = db.createBroadcast(text, st.files, st.runId);
     db.setTarget(broadcastId, slotId, { sentPrompt: '', status: 'pending' });
-    const r = await deliver(slotId, text, { files: st.files, broadcastId, meta: st.meta });
+    let r = await deliver(slotId, text, { files: st.files, broadcastId, meta: st.meta });
+    if (r.status === 'failed') {
+      // One retry: a momentary hiccup (pane reloading, chat box not ready) shouldn't
+      // kill a run that has already done several steps. A second failure fails the
+      // step exactly as before.
+      db.addRunEvent(st.runId, 'note', slotId, `Delivery failed (${r.error}); retrying once`);
+      onChange();
+      r = await deliver(slotId, text, { files: st.files, broadcastId, meta: st.meta });
+    }
     db.addRunEvent(st.runId, r.status === 'failed' ? 'failed' : 'sent', slotId, r.status === 'failed' ? r.error : (r.sentText ?? text));
     onChange();
     if (r.status === 'failed') throw new Error(`${slotName(slotId)}: ${r.error}`);
@@ -195,7 +203,15 @@ function createRunner({
   async function reply(st, slotId) {
     const timeout = sleep(st.options.replyTimeoutMin * 60_000).then(() => '__timeout__');
     let text = await raceStop(st, Promise.race([waitForReply(slotId), timeout]));
-    if (text === '__timeout__' || text == null) text = '';
+    if (text === '__timeout__') {
+      // A timeout is a failed step, not an empty reply: continuing with '' used to
+      // let a run finish "done" with hollow content downstream.
+      const reason = `${slotName(slotId)} didn't reply within ${st.options.replyTimeoutMin} minutes`;
+      db.addRunEvent(st.runId, 'no_reply', slotId, reason);
+      onChange();
+      throw new Error(reason);
+    }
+    if (text == null) text = '';
     db.addRunEvent(st.runId, text ? 'reply' : 'no_reply', slotId, text);
     onChange();
     // Repeating itself: a substantial reply (8+ distinct words) that's nearly the same as its last one
@@ -299,6 +315,13 @@ function createRunner({
 
   return {
     start,
+    // Startup reconciliation: run records live in the DB, but the engines behind
+    // them lived in this map — a restart orphans them. Close out any run still
+    // marked running/waiting that this runner isn't driving, as interrupted.
+    // Returns the ids it closed.
+    reconcile() {
+      return db.closeStaleRuns([...active.keys()]);
+    },
     stop(runId) {
       const st = active.get(runId);
       if (!st) return;
