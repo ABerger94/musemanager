@@ -32,7 +32,7 @@ test('shared memory: MEM+ suggestion, gated accept, {{memory}} injection, reject
     assert.equal((await state(win)).memory.length, 0);
 
     // 2. Approve it from the Brief tab -> it becomes an active entry, carrying its kind.
-    await win.click('button:has-text("Brief")');
+    await win.click('button:text-is("Memory")');
     await win.locator('[data-testid="memory-proposals"] button:text-is("Add")').click();
     await waitFor(async () => (await state(win)).memory.length === 1, { message: 'entry stored' });
     const entry = (await state(win)).memory[0];
@@ -50,7 +50,7 @@ test('shared memory: MEM+ suggestion, gated accept, {{memory}} injection, reject
     // 4. Reject path: a dismissed suggestion leaves memory unchanged.
     await win.evaluate((b) => window.muse.broadcast('note\nECHO MEM+: throwaway idea', [b]), id.Boo);
     await waitFor(async () => (await state(win)).memoryProposals.length === 1, { message: 'second proposal' });
-    await win.click('button:has-text("Brief")');
+    await win.click('button:text-is("Memory")');
     await win.locator('[data-testid="memory-proposals"] button:text-is("Dismiss")').click();
     await waitFor(async () => (await state(win)).memoryProposals.length === 0, { message: 'proposal dismissed' });
     assert.equal((await state(win)).memory.length, 1);
@@ -58,7 +58,7 @@ test('shared memory: MEM+ suggestion, gated accept, {{memory}} injection, reject
     // 5. Duplicate surfacing: a verbatim restatement is flagged for a decision, never dropped silently.
     await win.evaluate((a) => window.muse.broadcast('again\nECHO MEM+decision: Ship Firefox for Gemini', [a]), id.Aeva);
     await waitFor(async () => (await state(win)).memoryProposals.length === 1, { message: 'duplicate proposal' });
-    await win.click('button:has-text("Brief")');
+    await win.click('button:text-is("Memory")');
     await win.locator('[data-testid="memory-proposals"] button:text-is("Add")').click();
     await win.waitForSelector('[data-testid="memory-duplicate"]');
     await win.locator('[data-testid="memory-duplicate"] button:text-is("Keep both")').click();

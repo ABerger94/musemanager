@@ -37,6 +37,8 @@ const S = {
   push: null, // { on, prefs, preview }
   pushMsg: '',
   brief: null,
+  memory: null, // { entries, proposals, invite }
+  memDup: {}, // proposalId -> matching active entry (a surfaced duplicate to resolve)
   flowDraft: null, // flow being edited in the editor sheet
   flowError: '',
   briefDraft: null, // brief text being edited (null = untouched)
@@ -211,7 +213,7 @@ async function loadHistory(draw = true) {
 }
 async function loadMore(draw = true) {
   try {
-    [S.push, S.brief] = await Promise.all([api('/api/push'), api('/api/brief')]);
+    [S.push, S.brief, S.memory] = await Promise.all([api('/api/push'), api('/api/brief'), api('/api/memory')]);
   } catch {}
   if (!S.flows) await loadFlows(false);
   try {
@@ -1157,6 +1159,25 @@ async function decideProposal(id, accept) {
   } catch {}
   await loadMore();
 }
+async function decideMemory(id, accept) {
+  try {
+    const r = await api(`/api/memory/${id}/decide`, { method: 'POST', json: { accept } });
+    if (r && r.status === 'duplicate') {
+      S.memDup = { ...S.memDup, [id]: r.match };
+      render();
+      return;
+    }
+  } catch {}
+  delete S.memDup[id];
+  await loadMore();
+}
+async function resolveMemory(id, action, matchId) {
+  try {
+    await api(`/api/memory/${id}/resolve`, { method: 'POST', json: { action, matchId } });
+  } catch {}
+  delete S.memDup[id];
+  await loadMore();
+}
 
 if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
@@ -1578,6 +1599,52 @@ function moreView() {
               ),
             ),
           ),
+        )
+      : h('div', { class: 'dim' }, 'Loading…'),
+    h('h2', {}, 'Memory'),
+    S.memory
+      ? h(
+          'div',
+          { class: 'card', 'data-testid': 'memory' },
+          S.memory.proposals.length
+            ? S.memory.proposals.map((p) =>
+                h(
+                  'div',
+                  { class: 'proposal' },
+                  h('div', {}, `[${p.kind}] ${p.text}`),
+                  S.memDup[p.id]
+                    ? h(
+                        'div',
+                        { 'data-testid': 'memory-duplicate' },
+                        h('div', { class: 'dim', style: 'margin:4px 0' }, `Close to an existing entry: “${S.memDup[p.id].text}”`),
+                        h(
+                          'div',
+                          { class: 'row' },
+                          h('button', { class: 'btn', onclick: () => resolveMemory(p.id, 'replace', S.memDup[p.id].id) }, 'Replace'),
+                          h('button', { class: 'btn', onclick: () => resolveMemory(p.id, 'keepBoth') }, 'Keep both'),
+                          h('button', { class: 'btn ghost', onclick: () => resolveMemory(p.id, 'discard') }, 'Discard'),
+                        ),
+                      )
+                    : h(
+                        'div',
+                        { class: 'row dim' },
+                        h('span', { class: 'grow' }, `from ${p.name} · ${ago(p.at)}`),
+                        h('button', { class: 'btn', onclick: () => decideMemory(p.id, true) }, 'Add'),
+                        h('button', { class: 'btn ghost', onclick: () => decideMemory(p.id, false) }, 'Dismiss'),
+                      ),
+                ),
+              )
+            : null,
+          S.memory.entries.length
+            ? S.memory.entries.map((e) =>
+                h(
+                  'div',
+                  { class: 'proposal' },
+                  h('div', {}, `${e.pinned ? '📌 ' : ''}[${e.kind}] ${e.text}`),
+                  h('div', { class: 'row dim' }, h('span', { class: 'grow' }, `${e.name} · ${ago(e.at)}`)),
+                ),
+              )
+            : h('p', { class: 'dim', style: 'margin:0' }, 'Nothing yet. Approve a suggestion, or add one on the laptop.'),
         )
       : h('div', { class: 'dim' }, 'Loading…'),
     h('h2', {}, 'Templates'),
@@ -2125,7 +2192,9 @@ function render() {
             k === 'replies' && S.replies.some((r) => r.at > S.seenReplyAt) && S.tab !== 'replies'
               ? h('span', { class: 'badge', style: 'background:#a78bfa' })
               : null,
-            k === 'more' && S.state?.proposals ? h('span', { class: 'badge', style: 'background:#a78bfa', 'aria-label': 'brief suggestions waiting' }) : null,
+            k === 'more' && (S.state?.proposals || S.state?.memoryProposals)
+              ? h('span', { class: 'badge', style: 'background:#a78bfa', 'aria-label': 'suggestions waiting' })
+              : null,
           ),
         ),
       ),

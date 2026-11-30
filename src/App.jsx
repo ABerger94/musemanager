@@ -224,10 +224,14 @@ export default function App() {
           </button>
           <button className={tabCls(tab === 'brief')} onClick={() => setTab('brief')}>
             Brief
-            {state.proposals.length + state.memoryProposals.length > 0 && (
-              <span className="ml-1.5 rounded-full bg-violet-500/30 px-1.5 text-[10px] text-violet-200">
-                {state.proposals.length + state.memoryProposals.length}
-              </span>
+            {state.proposals.length > 0 && (
+              <span className="ml-1.5 rounded-full bg-violet-500/30 px-1.5 text-[10px] text-violet-200">{state.proposals.length}</span>
+            )}
+          </button>
+          <button className={tabCls(tab === 'memory')} onClick={() => setTab('memory')}>
+            Memory
+            {state.memoryProposals.length > 0 && (
+              <span className="ml-1.5 rounded-full bg-violet-500/30 px-1.5 text-[10px] text-violet-200">{state.memoryProposals.length}</span>
             )}
           </button>
           <button className={tabCls(tab === 'replies')} onClick={() => setTab('replies')}>
@@ -308,9 +312,13 @@ export default function App() {
               attachToComposer(files);
               setTab('panes');
             }}
-          >
-            <MemoryView api={api} slots={slots} memory={state.memory} memoryProposals={state.memoryProposals} />
-          </BriefView>
+          />
+        </main>
+      ) : tab === 'memory' ? (
+        <main className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            <MemoryView api={api} slots={slots} settings={state.settings} memory={state.memory} memoryProposals={state.memoryProposals} />
+          </div>
         </main>
       ) : tab === 'replies' ? (
         <main className="flex min-h-0 flex-1 flex-col">
