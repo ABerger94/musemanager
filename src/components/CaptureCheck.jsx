@@ -60,6 +60,18 @@ export default function CaptureCheck({ api, slot, onClose }) {
           <ul className="space-y-1">
             <li>Chat box: {r.hints?.chatBox ? <span className="text-emerald-300">found</span> : <span className="text-rose-300">not found</span>}</li>
             <li>
+              Attach files:{' '}
+              {r.hints?.attach?.fileInputs > 0 ? (
+                <span className="text-emerald-300">
+                  ready ({r.hints.attach.fileInputs} file input{r.hints.attach.fileInputs > 1 ? 's' : ''})
+                </span>
+              ) : r.hints?.attach?.button ? (
+                <span className="text-emerald-300">ready (button “{r.hints.attach.button}”)</span>
+              ) : (
+                <span className="text-amber-300">no upload control found — drag-drop only</span>
+              )}
+            </li>
+            <li>
               Reply:{' '}
               {p?.reply ? (
                 <span className="text-emerald-300">found via {METHOD[p.method] ?? p.method}</span>

@@ -281,7 +281,21 @@ function pageHints() {
     });
   }
   out.sort((a, b) => b.bottom - a.bottom || b.count - a.count);
-  return { page: location.host + location.pathname, title: document.title, chatBox: composer ? sig(composer) : null, candidates: out.slice(0, 8) };
+  // Where a file could be attached (for sharing a document via the shelf/broadcast). attach.cjs tries
+  // a hidden <input type=file>, then an attach/upload button, then drag-drop — so either control means
+  // uploads work here without a custom selector.
+  const fileInputs = [...document.querySelectorAll('input[type=file]')].filter((i) => !i.disabled).length;
+  const attachRe = /attach|upload|add (a )?(file|photo|image|document)|paperclip|insert (file|image)/i;
+  const visEl = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const btn = [...document.querySelectorAll('button,[role="button"],label')].find(
+    (b) =>
+      visEl(b) && !b.disabled && attachRe.test([b.getAttribute('aria-label'), b.title, b.getAttribute('data-testid'), b.innerText].filter(Boolean).join(' ')),
+  );
+  const attach = { fileInputs, button: btn ? (btn.getAttribute('aria-label') || btn.title || btn.innerText || 'button').trim().slice(0, 40) : null };
+  return { page: location.host + location.pathname, title: document.title, chatBox: composer ? sig(composer) : null, attach, candidates: out.slice(0, 8) };
 }
 
 const hintsScript = () => `(${pageHints.toString()})()`;
