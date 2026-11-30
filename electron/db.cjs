@@ -15,6 +15,21 @@ const MEMORY_KINDS = ['fact', 'decision', 'open'];
 const MEMORY_MAX = 280; // one entry stays short enough to read; enforced at every write
 const MEMORY_PROPOSALS_PER_HOUR = 20; // extraction cap: proposals one author may file per hour
 const memKind = (k) => (MEMORY_KINDS.includes(k) ? k : 'fact');
+const mapMem = (e) =>
+  e
+    ? {
+        id: e.id,
+        slotId: e.slot_id,
+        authorLabel: e.author_label ?? null,
+        kind: e.kind,
+        text: e.text,
+        pinned: !!e.pinned,
+        status: e.status,
+        supersedesId: e.supersedes_id ?? null,
+        at: e.at,
+        updatedAt: e.updated_at ?? e.at,
+      }
+    : null;
 
 const MIGRATIONS = [
   // v1: slots, teams, activity log, settings
@@ -181,6 +196,14 @@ const MIGRATIONS = [
   CREATE INDEX memory_active ON memory(status, pinned DESC, id DESC);
   ALTER TABLE brief_proposals ADD COLUMN target TEXT NOT NULL DEFAULT 'brief';
   ALTER TABLE brief_proposals ADD COLUMN kind TEXT;
+  `,
+  // v12: pull-based memory — device-level author label, supersede chain, updated_at, and a
+  //      per-device trust flag for un-gated direct writes (default trusted for paired devices).
+  `
+  ALTER TABLE memory ADD COLUMN author_label TEXT;
+  ALTER TABLE memory ADD COLUMN supersedes_id INTEGER;
+  ALTER TABLE memory ADD COLUMN updated_at INTEGER;
+  ALTER TABLE companion_devices ADD COLUMN trusted INTEGER NOT NULL DEFAULT 1;
   `,
 ];
 
@@ -868,40 +891,120 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       return { status: 'accepted', entry: api.getMemory(entryId) };
     },
     getMemory(id) {
-      const e = db.prepare('SELECT * FROM memory WHERE id = ?').get(id);
-      return e ? { id: e.id, slotId: e.slot_id, kind: e.kind, text: e.text, pinned: !!e.pinned, status: e.status, at: e.at } : null;
+      return mapMem(db.prepare('SELECT * FROM memory WHERE id = ?').get(id));
     },
     listMemory({ includeArchived = false } = {}) {
       const sql = includeArchived
-        ? 'SELECT * FROM memory ORDER BY pinned DESC, id DESC'
+        ? "SELECT * FROM memory WHERE status != 'superseded' ORDER BY pinned DESC, id DESC"
         : "SELECT * FROM memory WHERE status = 'active' ORDER BY pinned DESC, id DESC";
-      return db
-        .prepare(sql)
-        .all()
-        .map((e) => ({ id: e.id, slotId: e.slot_id, kind: e.kind, text: e.text, pinned: !!e.pinned, status: e.status, at: e.at }));
+      return db.prepare(sql).all().map(mapMem);
     },
-    addMemory(slotId, kind, text, { pinned = false } = {}) {
+    // The supersede chain for one entry (oldest first), for the audit view.
+    memoryHistory(id) {
+      const cur = db.prepare('SELECT * FROM memory WHERE id = ?').get(id);
+      if (!cur) return [];
+      const back = [];
+      for (let a = cur; a && a.supersedes_id != null;) {
+        a = db.prepare('SELECT * FROM memory WHERE id = ?').get(a.supersedes_id);
+        if (a) back.unshift(a);
+      }
+      const fwd = [];
+      for (let b = cur; ;) {
+        const nx = db.prepare('SELECT * FROM memory WHERE supersedes_id = ?').get(b.id);
+        if (!nx) break;
+        fwd.push(nx);
+        b = nx;
+      }
+      return [...back, cur, ...fwd].map(mapMem);
+    },
+    // Human / proposal-accept write. Keeps the base Tier 3 scan (currency passes — a human judged it).
+    addMemory(slotId, kind, text, { pinned = false, authorLabel = null } = {}) {
       const t = String(text).trim().slice(0, MEMORY_MAX);
       if (!t) return null;
       const t3 = tier3.scan(t);
       if (t3) throw Object.assign(new Error(`That looks like sensitive (${t3.category}) data, which can't go in shared memory.`), { tier3: t3.category });
       return Number(
-        db.prepare('INSERT INTO memory (slot_id, text, kind, pinned, at) VALUES (?, ?, ?, ?, ?)').run(slotId ?? null, t, memKind(kind), pinned ? 1 : 0, now())
-          .lastInsertRowid,
+        db
+          .prepare('INSERT INTO memory (slot_id, author_label, text, kind, pinned, at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(slotId ?? null, authorLabel, t, memKind(kind), pinned ? 1 : 0, now(), now()).lastInsertRowid,
       );
+    },
+    // Un-gated direct write by a trusted caller (author comes from the authenticated token, never the
+    // caller). Uses the stricter scanDirect (money blocked); a near-duplicate is SURFACED, not written.
+    addMemoryDirect(authorLabel, kind, text, { keepBoth = false } = {}) {
+      const t = String(text).trim().slice(0, MEMORY_MAX);
+      if (!t) return { status: 'empty' };
+      const t3 = tier3.scanDirect(t);
+      if (t3) throw Object.assign(new Error(`That looks like sensitive (${t3.category}) data, which can't go in shared memory.`), { tier3: t3.category });
+      if (!keepBoth) {
+        const match = api.similarMemory(t);
+        if (match) return { status: 'collision', match };
+      }
+      const id = Number(
+        db
+          .prepare("INSERT INTO memory (slot_id, author_label, text, kind, pinned, status, at, updated_at) VALUES (NULL, ?, ?, ?, 0, 'active', ?, ?)")
+          .run(authorLabel, t, memKind(kind), now(), now()).lastInsertRowid,
+      );
+      return { status: 'added', entry: api.getMemory(id) };
+    },
+    // Replace an active entry in ONE transaction. Succeeds only against a currently-active target;
+    // if it was already superseded (another writer won the race), returns the current active entry so
+    // the caller can re-target — never last-writer-wins, never two active entries in one chain.
+    supersedeMemory(targetId, authorLabel, kind, text) {
+      const t = String(text).trim().slice(0, MEMORY_MAX);
+      if (!t) return { status: 'empty' };
+      const t3 = tier3.scanDirect(t);
+      if (t3) throw Object.assign(new Error(`That looks like sensitive (${t3.category}) data, which can't go in shared memory.`), { tier3: t3.category });
+      db.exec('BEGIN');
+      try {
+        const r = db.prepare("UPDATE memory SET status = 'superseded', updated_at = ? WHERE id = ? AND status = 'active'").run(now(), targetId);
+        if (r.changes === 0) {
+          db.exec('ROLLBACK');
+          const repl = db.prepare("SELECT * FROM memory WHERE supersedes_id = ? AND status = 'active'").get(targetId);
+          return { status: 'stale', current: mapMem(repl) };
+        }
+        const id = Number(
+          db
+            .prepare(
+              "INSERT INTO memory (slot_id, author_label, text, kind, pinned, status, supersedes_id, at, updated_at) VALUES (NULL, ?, ?, ?, 0, 'active', ?, ?, ?)",
+            )
+            .run(authorLabel, t, memKind(kind), targetId, now(), now()).lastInsertRowid,
+        );
+        db.exec('COMMIT');
+        return { status: 'superseded', entry: api.getMemory(id) };
+      } catch (e) {
+        try {
+          db.exec('ROLLBACK');
+        } catch {}
+        throw e;
+      }
     },
     editMemory(id, text) {
       const t = String(text).trim().slice(0, MEMORY_MAX);
       if (!t) return;
       const t3 = tier3.scan(t);
       if (t3) throw Object.assign(new Error(`That looks like sensitive (${t3.category}) data, which can't go in shared memory.`), { tier3: t3.category });
-      db.prepare('UPDATE memory SET text = ? WHERE id = ?').run(t, id);
+      db.prepare('UPDATE memory SET text = ?, updated_at = ? WHERE id = ?').run(t, now(), id);
     },
     setMemoryPinned(id, on) {
-      db.prepare('UPDATE memory SET pinned = ? WHERE id = ?').run(on ? 1 : 0, id);
+      db.prepare('UPDATE memory SET pinned = ?, updated_at = ? WHERE id = ?').run(on ? 1 : 0, now(), id);
     },
     archiveMemory(id) {
-      db.prepare("UPDATE memory SET status = 'archived' WHERE id = ?").run(id);
+      db.prepare("UPDATE memory SET status = 'archived', updated_at = ? WHERE id = ?").run(now(), id);
+    },
+    // Admin-only (desktop human) hard delete — the one way to truly remove a Tier 3 item that slipped
+    // through. Never exposed to an agent/token. Returns the deleted entry (for the audit log).
+    hardDeleteMemory(id) {
+      const e = api.getMemory(id);
+      db.prepare('DELETE FROM memory WHERE id = ?').run(id);
+      return e;
+    },
+    isDeviceTrusted(deviceId) {
+      const r = db.prepare('SELECT trusted FROM companion_devices WHERE id = ?').get(deviceId);
+      return r ? !!r.trusted : false;
+    },
+    setDeviceTrusted(deviceId, on) {
+      db.prepare('UPDATE companion_devices SET trusted = ? WHERE id = ?').run(on ? 1 : 0, deviceId);
     },
 
     // ---- shared shelf of files (saved replies etc.)

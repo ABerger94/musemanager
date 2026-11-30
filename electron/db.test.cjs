@@ -379,6 +379,49 @@ test('Tier 3 content never enters shared memory', () => {
   assert.equal(db.decideMemoryProposal(p.id, true).status, 'accepted');
 });
 
+test('pull memory: direct writes, collision surfacing, supersede invariant, trust, hard delete', () => {
+  const db = fresh();
+  // trusted direct write: author comes from the label, lands active, carries updated_at
+  const r = db.addMemoryDirect('Milk', 'fact', 'the API base path is /v2');
+  assert.equal(r.status, 'added');
+  assert.equal(r.entry.authorLabel, 'Milk');
+  assert.ok(r.entry.updatedAt);
+  // a near-duplicate direct write is surfaced, not written
+  const c = db.addMemoryDirect('Boo', 'fact', 'the API base path is /v2');
+  assert.equal(c.status, 'collision');
+  assert.equal(c.match.id, r.entry.id);
+  assert.equal(db.listMemory().length, 1);
+  // keepBoth overrides
+  assert.equal(db.addMemoryDirect('Boo', 'fact', 'the API base path is /v2', { keepBoth: true }).status, 'added');
+  assert.equal(db.listMemory().length, 2);
+  // money is blocked on the direct path
+  assert.throws(() => db.addMemoryDirect('Milk', 'fact', 'we spent $5,000 on ads'), /sensitive/);
+
+  // supersede: single active, old deactivated, chain linked
+  const base = db.addMemoryDirect('Milk', 'fact', 'release is in March', { keepBoth: true }).entry;
+  const s = db.supersedeMemory(base.id, 'Cereal', 'fact', 'release is in April');
+  assert.equal(s.status, 'superseded');
+  assert.equal(s.entry.supersedesId, base.id);
+  assert.equal(db.getMemory(base.id).status, 'superseded');
+  // racing the already-superseded target loses and is handed the current active entry to re-target
+  const race = db.supersedeMemory(base.id, 'Aeva', 'fact', 'release is in May');
+  assert.equal(race.status, 'stale');
+  assert.equal(race.current.text, 'release is in April');
+  // exactly one active entry in the chain
+  assert.equal(db.memoryHistory(base.id).filter((e) => e.status === 'active').length, 1);
+
+  // admin hard delete truly removes
+  const del = db.addMemoryDirect('Milk', 'fact', 'scratch entry', { keepBoth: true }).entry;
+  db.hardDeleteMemory(del.id);
+  assert.equal(db.getMemory(del.id), null);
+
+  // per-device trust flag defaults on for a paired device; can be toggled
+  db.addDevice({ id: 'dev1', label: 'Milk phone', tokenHash: 'h1' });
+  assert.equal(db.isDeviceTrusted('dev1'), true);
+  db.setDeviceTrusted('dev1', false);
+  assert.equal(db.isDeviceTrusted('dev1'), false);
+});
+
 test('extraction cap: at most 20 memory proposals per author per hour', () => {
   const db = openDb(':memory:', { now: () => 5_000_000 });
   const [milk] = db.listSlots();
