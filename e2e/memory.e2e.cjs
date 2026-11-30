@@ -63,6 +63,24 @@ test('shared memory: MEM+ suggestion, gated accept, {{memory}} injection, reject
     await win.waitForSelector('[data-testid="memory-duplicate"]');
     await win.locator('[data-testid="memory-duplicate"] button:text-is("Keep both")').click();
     await waitFor(async () => (await state(win)).memory.length === 2, { message: 'kept both after surfaced duplicate' });
+
+    // 6. Auto-inject (memoryMode defaults to 'always'): a plain prompt with no {{memory}} still
+    //    carries the digest, so agents "just know".
+    const autoId = await win.evaluate(
+      (b) => window.muse.runs.start({ flow: { name: 'Auto', steps: [{ type: 'ask', agents: [b], prompt: 'What is my favorite color?' }] } }),
+      id.Boo,
+    );
+    const autoRun = await finished(win, autoId);
+    assert.match(sentTo(autoRun, 'Boo', id)[0], /Shared memory \(what the team has recorded so far\):/);
+
+    // ...and turning it off means a plain prompt carries nothing extra.
+    await win.evaluate(() => window.muse.settings.update({ memoryMode: 'off' }));
+    const offId = await win.evaluate(
+      (b) => window.muse.runs.start({ flow: { name: 'Off', steps: [{ type: 'ask', agents: [b], prompt: 'Plain question.' }] } }),
+      id.Boo,
+    );
+    const offRun = await finished(win, offId);
+    assert.equal(sentTo(offRun, 'Boo', id)[0], 'Plain question.');
   } finally {
     await app.close();
     muse.close();
