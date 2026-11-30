@@ -1,6 +1,6 @@
 # Spec: Shared Project Memory
 
-**Status:** Draft for review (Cereal / Aeva)
+**Status:** Revision 2 — Cereal's requested changes addressed (dedup surfacing, cap-at-extraction, second-brain relationship); pending Cereal re-read and Aeva's pass. Design only.
 **Author:** Claude (Opus 4.8) session, at Alek's request
 **Depends on:** nothing new — extends the existing brief / proposals plumbing
 **Scope of this doc:** design only. No code lands until this is reviewed and approved, and the implementation itself goes through the normal review gate.
@@ -35,6 +35,18 @@ The brief is the right seed, but it's the wrong shape for this: it's one blob, h
 - Not per-agent private memory. That's a separate feature (each account already has `role`/`notes`). This is the **shared** record.
 - Not automatic/un-gated writing by default. An un-gated "trusted write" mode is an explicit open question (§14, Q3), not part of v1.
 - Not a replacement for the brief. Brief = stable framing; memory = evolving findings. They coexist.
+
+## 3a. Relationship to the second brain (canonical record)
+
+The four-agent team already keeps a **second brain** (FACTS / STATE / LOG) as its canonical shared record, and the standing rule is that **FACTS wins conflicts**. This spec must not create a second competing source of truth.
+
+Position (stated here for Alek to confirm or overrule):
+
+- **Muse Manager memory is app-local working memory** — context for the flows, panes, and triggers running *inside the app*, scoped to what the Muse accounts need while collaborating in Muse Manager.
+- **The second brain stays canonical** for the team. Where the two ever disagree, **FACTS wins**; app memory is provisional/working, never the record of record.
+- **No sync in v1.** The two stores are not wired together. Promoting an accepted `decision` into FACTS, or seeding the digest from FACTS, is a separate later proposal with its own review — explicitly out of scope here.
+
+This keeps app memory useful for in-app collaboration without ever claiming authority over the team's canonical record. If Claude's intent had differed, it would be stated here — it does not; this is the intended relationship.
 
 ## 4. Concepts
 
@@ -91,9 +103,13 @@ Parallel to `BRIEF+:`. An agent writes a tagged line in its reply; we extract it
   // text.cjs — new sibling to findProposals
   const findMemoryProposals = (reply) =>
     [...String(reply ?? '').matchAll(/^\s*MEM\+(decision|open)?:\s*(.+)$/gim)]
-      .map((m) => ({ kind: m[1] || 'fact', text: m[2].trim().replace(/["”]+$/, '') }))
+      .map((m) => {
+        const t = m[2].trim().replace(/["”]+$/, '');
+        return { kind: m[1] || 'fact', text: t.slice(0, 280), truncated: t.length > 280 };
+      })
       .filter((p) => p.text);
   ```
+  The 280-char cap is applied **here, at extraction** (and `truncated` is surfaced in the review queue), so the pending text is exactly what can enter memory — never trimmed after Alek accepts (see §8).
 - In `onReply`, after the existing `findProposals` block, add a `findMemoryProposals` block that calls `db.addMemoryProposal(slotId, kind, text)` and fires the same style of phone push ("Memory suggestion waiting").
 - **Invitation:** extend the brief invite. `briefText()` in `main.cjs` already appends the `BRIEF+:` instruction when `briefInvite` is on. Add, gated by a new `memoryInvite` setting, a line telling agents they can record durable findings with `MEM+:` / `MEM+decision:` / `MEM+open:`.
 - **Human accept:** `decideMemoryProposal(id, accept)` → on accept, insert into `memory`. Mirror of `decideProposal`.
@@ -106,7 +122,7 @@ Parallel to `BRIEF+:`. An agent writes a tagged line in its reply; we extract it
 
 `{{brief}}` is filled as a **flow-level** var in `fillFlowVars` (`text.cjs`), seeded in `runner.start()` from `briefText()`. Add `{{memory}}` the same way:
 
-- New `memoryText()` in `main.cjs` returns the digest (active entries, pinned first then newest, each `- [decision] <text>`), bounded by a char budget (§8).
+- New `memoryText()` in `main.cjs` returns the digest (active entries, pinned first then newest, each line `- [decision] <text> — <author>`; the author is kept in the digest so a questionable entry is traceable, matching the attribution promise in §11), bounded by a char budget (§8).
 - `runner.start()` seeds `st.vars.memory = memoryText()`.
 - `fillFlowVars`'s doc comment and `template.cjs`'s `usesVariables` regex add `memory`.
 
@@ -118,10 +134,11 @@ Role text is already auto-prepended in `delivery.cjs` (`deliverNow`, gated by `r
 
 ## 8. Capacity, dedup, pruning
 
-- **Entry text cap:** 280 chars (hard trim on accept). Keeps entries atomic and the digest legible.
+- **Entry text cap:** 280 chars, enforced at **extraction / proposal time**, never at accept. The queue shows Alek byte-for-byte what will enter memory, so an accept click can never store something different from what was approved. An over-length `MEM+:` line is truncated **before** it reaches the queue (visibly flagged as truncated, via the `truncated` field from §6) or rejected — it is never silently trimmed after approval.
 - **Digest budget:** default 4,000 chars for `{{memory}}` (configurable). Pinned entries always included; the rest newest-first until the budget is hit; a trailing `(+N older entries)` marker when truncated.
-- **Dedup:** on accept, reject near-duplicates using the existing `similarity()` in `text.cjs` (≥ 0.9 against active entries) — same helper the runner already uses for stop-on-repeat.
-- **Pruning:** entries can be archived (soft delete, `status='archived'`) from the UI; archived entries drop out of the digest but stay for history. Optional cap of N active entries (e.g. 200) with oldest-unpinned auto-archived — flagged Q2.
+- **Dedup is surfaced, never silent.** On accept, compare against active entries with the existing `similarity()` in `text.cjs` (≥ 0.9 — the helper the runner already uses for stop-on-repeat). A near-duplicate is **not** dropped behind the accept click: the proposal is flagged as a possible duplicate with the matching entry shown, and Alek chooses (keep both / replace the old entry / discard). This matters most for the dangerous case: a *corrected* fact ("limit is 120/min" vs. a stored "60/min") is ≥0.9 similar to the entry it is meant to replace, so a silent drop would discard exactly the correction Alek clicked to approve.
+- **Pruning:** entries can be archived (soft delete, `status='archived'`) from the UI; archived entries drop out of the digest but stay for history. **No automatic archiving in v1** (Q2): the digest budget already bounds prompt cost, and silently auto-archiving facts is the same silent-data-loss failure as the dedup case. An active-entry cap can come in Phase 3 if counts ever demand it.
+- **Closing `open` questions:** when an `open` question is answered it is archived (v1: by hand from the Memory panel) or edited into the `fact`/`decision` it resolved to. v1 keeps this manual; an auto-close path can come later.
 
 ## 9. API / IPC surface
 
@@ -157,6 +174,7 @@ Mirrors the brief-proposal handlers in `main.cjs` (`proposals:decide`, etc.) and
 - **Bounded injection** — the digest char budget caps how much memory can bloat any prompt; auto-inject is off by default.
 - **No new autonomy loop** — memory is read/written through the existing reply path; it does not itself fire flows or triggers. (Contrast with trigger cascades, which are a separate concern — recommendation #5 in the earlier review.)
 - **Deletion semantics** — archive is soft; a deleted agent's entries survive with NULL author.
+- **Quoted-text residual** — a plain reply that quotes another agent's `MEM+:` line files a proposal, the same residual as the quoted-trigger case elsewhere. Pending-text dedup (no duplicate pending rows) plus the human gate contain it; accepted as a known low-impact residual rather than special-cased.
 
 ## 12. Backward compatibility
 
@@ -179,6 +197,8 @@ Follows the existing split (unit `*.test.cjs` run by `npm test`; e2e in `e2e/*.e
 - Reject path leaves `memory` empty.
 
 ## 14. Open questions for reviewers
+
+**Review status (Cereal, 2026-11-30):** Q1 → Option A (agreed, strongly). Q2 → no auto-archive in v1 (stays deferred to Phase 3). Q3 → out of v1; schema doesn't preclude it. Q4 → `fact`/`decision`/`open`; keep `todo` out (collides with the board/triggers). Q5 → `memoryMode` ships off. The three CHANGES REQUESTED items (silent dedup, accept-time trim, second-brain relationship) are addressed in §8, §6 and §3a of this revision. All subject to Alek's final word.
 
 - **Q1 — one queue or two?** Generalize `brief_proposals` with a `target` column (§5b Option A, recommended) vs a separate `memory_proposals` table + endpoints (Option B). Affects UI and companion surface.
 - **Q2 — active-entry cap & auto-archive?** Hard cap (e.g. 200 active, oldest-unpinned archived) vs unbounded-until-archived-by-hand.
