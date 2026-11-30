@@ -335,6 +335,43 @@ function companionHandlers() {
       emitChanged();
       return r;
     },
+    // ---- pull-model memory API (agents query/write over SSH; author = the authenticated device) ----
+    memorySearch: (q, kind, limit) => db.searchMemory(q, { kind, limit }),
+    memoryEntries: (kind, limit) => db.searchMemory('', { kind, limit }),
+    memoryGet: (id) => ({ entry: db.getMemory(id), history: db.memoryHistory(id) }),
+    // add: a trusted device writes active memory directly; anything else files a proposal. The author
+    // label is the device's own label — never taken from the request body.
+    memoryWrite: (device, { kind, text, keepBoth } = {}) => {
+      try {
+        if (db.isDeviceTrusted(device.id)) {
+          const r = db.addMemoryDirect(device.label, kind, text, { keepBoth: !!keepBoth });
+          emitChanged();
+          return r;
+        }
+        const p = db.addMemoryProposal(null, kind, text);
+        emitChanged();
+        return p && p.blocked ? { status: 'blocked', category: p.category } : { status: 'proposed' };
+      } catch (e) {
+        if (e.tier3) return { status: 'blocked', category: e.tier3 };
+        throw e;
+      }
+    },
+    memorySupersede: (device, { id, kind, text } = {}) => {
+      if (!db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
+      try {
+        const r = db.supersedeMemory(id, device.label, kind, text);
+        emitChanged();
+        return r;
+      } catch (e) {
+        if (e.tier3) return { status: 'blocked', category: e.tier3 };
+        throw e;
+      }
+    },
+    memoryProposeOnly: (_device, { kind, text } = {}) => {
+      const p = db.addMemoryProposal(null, kind, text);
+      emitChanged();
+      return p && p.blocked ? { status: 'blocked', category: p.category } : { status: 'proposed' };
+    },
     // ---- phone-side management (companion build-out: flow editor, brief editor, triggers, templates) ----
     saveFlow: (body) => {
       try {

@@ -899,6 +899,27 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         : "SELECT * FROM memory WHERE status = 'active' ORDER BY pinned DESC, id DESC";
       return db.prepare(sql).all().map(mapMem);
     },
+    // Keyword search over active entries (v1: substring match; pinned first, newest next).
+    searchMemory(q, { kind = null, limit = 20 } = {}) {
+      const lim = Math.max(1, Math.min(100, Number(limit) || 20));
+      let sql = "SELECT * FROM memory WHERE status = 'active'";
+      const args = [];
+      if (kind && MEMORY_KINDS.includes(kind)) {
+        sql += ' AND kind = ?';
+        args.push(kind);
+      }
+      const query = String(q ?? '').trim();
+      if (query) {
+        sql += ' AND lower(text) LIKE ?';
+        args.push(`%${query.toLowerCase()}%`);
+      }
+      sql += ' ORDER BY pinned DESC, id DESC LIMIT ?';
+      args.push(lim);
+      return db
+        .prepare(sql)
+        .all(...args)
+        .map(mapMem);
+    },
     // The supersede chain for one entry (oldest first), for the audit view.
     memoryHistory(id) {
       const cur = db.prepare('SELECT * FROM memory WHERE id = ?').get(id);

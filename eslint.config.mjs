@@ -36,6 +36,13 @@ export default [
     rules: { 'no-unused-vars': 'warn', 'no-empty': ['warn', { allowEmptyCatch: true }] },
   },
 
+  // Node CLI tools (muse-memory, etc.)
+  {
+    files: ['bin/**/*.js'],
+    languageOptions: { sourceType: 'commonjs', globals: { ...globals.node, fetch: 'readonly' } },
+    rules: { 'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }], 'no-empty': ['warn', { allowEmptyCatch: true }] },
+  },
+
   // React renderer
   {
     files: ['src/**/*.{js,jsx}'],
