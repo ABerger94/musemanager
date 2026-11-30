@@ -4,7 +4,7 @@ import { btn, inputCls } from './Modal.jsx';
 
 // The shared context every agent can work from: a project brief, suggestions agents made for it,
 // and a shelf of files (saved replies) you can send to any agent.
-export default function BriefView({ api, slots, settings, proposals, sharedFiles, onAttach }) {
+export default function BriefView({ api, slots, settings, proposals, sharedFiles, onAttach, children }) {
   const [brief, setBrief] = useState(settings.brief);
   const [saved, setSaved] = useState(true);
   const [msg, setMsg] = useState('');
@@ -97,6 +97,8 @@ export default function BriefView({ api, slots, settings, proposals, sharedFiles
             {!proposals.length && <li className="text-xs text-zinc-500">Nothing waiting.</li>}
           </ul>
         </div>
+
+        {children}
       </section>
 
       <section className="w-96 shrink-0 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4" data-testid="shelf">

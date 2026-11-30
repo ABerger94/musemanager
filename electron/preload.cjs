@@ -123,6 +123,15 @@ contextBridge.exposeInMainWorld('muse', {
   proposals: {
     decide: (id, accept) => invoke('proposals:decide', id, accept),
   },
+  memory: {
+    list: (opts) => invoke('memory:list', opts),
+    add: (entry) => invoke('memory:add', entry),
+    edit: (id, text) => invoke('memory:edit', id, text),
+    pin: (id, on) => invoke('memory:pin', id, on),
+    archive: (id) => invoke('memory:archive', id),
+    decide: (id, accept) => invoke('memory:decide', id, accept),
+    resolveDuplicate: (id, action, matchId) => invoke('memory:resolveDuplicate', id, action, matchId),
+  },
   companion: {
     state: () => invoke('companion:state'),
     setEnabled: (on) => invoke('companion:setEnabled', on),

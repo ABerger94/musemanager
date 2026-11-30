@@ -13,7 +13,7 @@ const { createLock } = require('./lock.cjs');
 const { createUpdater } = require('./updater.cjs');
 const { describe: describeFile } = require('./attach.cjs');
 const { createDelivery } = require('./delivery.cjs');
-const { fillFlowVars, findMentions, findProposals } = require('./text.cjs');
+const { fillFlowVars, findMentions, findProposals, findMemoryProposals, memoryDigest } = require('./text.cjs');
 const { createRunner } = require('./runner.cjs');
 const { replyMatches } = require('./trigger-match.cjs');
 const { createCompanionAuth } = require('./companion-auth.cjs');
@@ -131,7 +131,7 @@ function startBroadcast({ text: rawText, slotIds, filePaths = [] }) {
     const results = [];
     for (const id of ids) {
       const slot = db.getSlot(id);
-      const withBrief = fillFlowVars(text, { brief: briefText() });
+      const withBrief = fillFlowVars(text, { brief: briefText(), memory: memoryText() });
       const sentPrompt = renderPrompt(
         withBrief,
         slot,
@@ -556,6 +556,12 @@ function briefText() {
   return briefInvite ? `${brief.trim()}\n\n(If you learn something everyone on the project should know, add a line starting with "BRIEF+: ".)` : brief.trim();
 }
 
+// Shared project memory as it goes into a prompt ({{memory}}): the active entries as a bounded
+// digest, author kept per line. App-local working memory; the team's second brain stays canonical.
+function memoryText() {
+  return memoryDigest(db.listMemory(), { nameOf: (id) => db.getSlot(id)?.name ?? 'an agent' });
+}
+
 // Every finished reply passes through here.
 const triggerLastFired = new Map();
 function onReply(slotId, reply, broadcastId, meta) {
@@ -576,6 +582,18 @@ function onReply(slotId, reply, broadcastId, meta) {
       body: newProposals[0].replace(/\s+/g, ' ').slice(0, 140),
       tag: 'proposals',
       url: '/#tab=more',
+    }).catch(() => {});
+
+  // Agents record durable findings with "MEM+:" / "MEM+decision:" / "MEM+open:" lines; you approve
+  // them the same way. Shared-memory writes are always human-gated (see docs/specs/shared-memory.md).
+  const newMemory = findMemoryProposals(reply);
+  for (const m of newMemory) db.addMemoryProposal(slotId, m.kind, m.text);
+  if (newMemory.length)
+    phonePush('proposals', {
+      title: 'Memory suggestion waiting',
+      body: newMemory[0].text.replace(/\s+/g, ' ').slice(0, 140),
+      tag: 'memory',
+      url: '/#tab=brief',
     }).catch(() => {});
 
   // "@Boo: ..." hands a message to Boo and brings the answer back, up to a few hops.
@@ -710,6 +728,8 @@ function snapshot() {
     triggers: db.listTriggers(),
     activeRuns: runner.active(),
     proposals: db.listProposals(),
+    memory: db.listMemory(),
+    memoryProposals: db.listMemoryProposals(),
     sharedFiles: db.listSharedFiles(),
     teams: db.listTeams(),
     settings: db.getSettings(),
@@ -968,6 +988,38 @@ function registerIpc() {
     const brief = db.decideProposal(id, !!accept);
     emitChanged();
     return brief;
+  });
+
+  // Shared memory: entries, the human's own edits, and the agent-proposal review queue.
+  handle('memory:list', (opts) => db.listMemory(opts || {}));
+  handle('memory:add', ({ kind, text, pinned } = {}) => {
+    const id = db.addMemory(null, kind, text, { pinned: !!pinned });
+    emitChanged();
+    return id;
+  });
+  handle('memory:edit', (id, text) => {
+    db.editMemory(id, text);
+    emitChanged();
+  });
+  handle('memory:pin', (id, on) => {
+    db.setMemoryPinned(id, !!on);
+    emitChanged();
+  });
+  handle('memory:archive', (id) => {
+    db.archiveMemory(id);
+    emitChanged();
+  });
+  // Accept/reject a proposal. A near-duplicate comes back as { status: 'duplicate', match } and
+  // nothing changes until the human resolves it; it is never dropped behind the accept click.
+  handle('memory:decide', (id, accept) => {
+    const r = db.decideMemoryProposal(id, !!accept);
+    emitChanged();
+    return r;
+  });
+  handle('memory:resolveDuplicate', (id, action, matchId) => {
+    const r = db.resolveMemoryProposal(id, action, matchId);
+    emitChanged();
+    return r;
   });
 
   // Shared shelf: save text (e.g. a reply) as a file other agents can be sent
@@ -1242,6 +1294,7 @@ app.whenReady().then(async () => {
     waitForReply: monitor.waitForReply,
     isBusy: monitor.isWorking,
     briefText,
+    memoryText,
     onChange: emitChanged,
   });
   setInterval(() => checkRoutines(), 20_000);

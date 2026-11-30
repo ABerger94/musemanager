@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { similarity, findMentions, findProposals, labelled, fillFlowVars, splitParts } = require('./text.cjs');
+const { similarity, findMentions, findProposals, findMemoryProposals, memoryDigest, labelled, fillFlowVars, splitParts } = require('./text.cjs');
 
 test('similarity', () => {
   assert.equal(similarity('the launch is on Friday', 'the launch is on Friday'), 1);
@@ -16,6 +16,28 @@ test('mentions and brief proposals', () => {
   const reply = 'Here is the draft.\n@Boo: please check the numbers\n@milk: note to self\n@Nobody: hi\nBRIEF+: Launch is March 3\nbrief+: Audience: founders"';
   assert.deepEqual(findMentions(reply, slots, 'm'), [{ to: slots[1], text: 'please check the numbers' }]);
   assert.deepEqual(findProposals(reply), ['Launch is March 3', 'Audience: founders']);
+});
+
+test('memory proposals: kinds, trailing-quote trim, cap at extraction, ignores prose', () => {
+  const reply = 'answer\nMEM+: limit is 60/min\nMEM+decision: ship Firefox"\nMEM+open: which tz?\nnot a mem line';
+  assert.deepEqual(findMemoryProposals(reply), [
+    { kind: 'fact', text: 'limit is 60/min', truncated: false },
+    { kind: 'decision', text: 'ship Firefox', truncated: false },
+    { kind: 'open', text: 'which tz?', truncated: false },
+  ]);
+  const long = findMemoryProposals('MEM+: ' + 'x'.repeat(300))[0];
+  assert.equal(long.text.length, 280);
+  assert.equal(long.truncated, true);
+});
+
+test('memory digest: author per line, pinned bypasses the budget, (+N) marker', () => {
+  const entries = [
+    { kind: 'decision', text: 'ship it', slotId: 's1', pinned: true },
+    { kind: 'fact', text: 'limit 60', slotId: null, pinned: false },
+  ];
+  assert.equal(memoryDigest(entries, { nameOf: () => 'Milk' }), '- [decision] ship it — Milk\n- [fact] limit 60 — you');
+  assert.equal(memoryDigest(entries, { budget: 5, nameOf: () => 'Milk' }), '- [decision] ship it — Milk\n(+1 older entries)');
+  assert.equal(memoryDigest([]), '');
 });
 
 test('flow variables, labelled replies, splitting plans', () => {

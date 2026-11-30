@@ -12,6 +12,6 @@ function renderPrompt(text, slot, teamNames = []) {
   return String(text).replace(/\{\{\s*(\w+)\s*\}\}/g, (m, key) => (key.toLowerCase() in vars ? vars[key.toLowerCase()] : m));
 }
 
-const usesVariables = (text) => /\{\{\s*(name|login|notes|role|brief|teams?)\s*\}\}/i.test(String(text));
+const usesVariables = (text) => /\{\{\s*(name|login|notes|role|brief|memory|teams?)\s*\}\}/i.test(String(text));
 
 module.exports = { renderPrompt, usesVariables };
