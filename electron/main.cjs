@@ -1086,6 +1086,18 @@ function registerIpc() {
     emitChanged();
     return r;
   });
+  handle('memory:history', (id) => db.memoryHistory(id));
+  // Admin-only hard delete — the one way to truly remove a Tier 3 item that slipped in. Logged.
+  handle('memory:hardDelete', (id) => {
+    const e = db.hardDeleteMemory(id);
+    if (e) db.logActivity(null, 'memory_deleted', `#${id} ${(e.text || '').slice(0, 60)}`);
+    emitChanged();
+    return e;
+  });
+  handle('companion:setTrusted', (id, on) => {
+    db.setDeviceTrusted(id, !!on);
+    emitChanged();
+  });
 
   // Shared shelf: save text (e.g. a reply) as a file other agents can be sent
   handle('shared:saveText', ({ name, text, source = '' } = {}) => {

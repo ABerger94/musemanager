@@ -1062,7 +1062,15 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       return db
         .prepare('SELECT * FROM companion_devices ORDER BY created_at DESC')
         .all()
-        .map((d) => ({ id: d.id, label: d.label, createdAt: d.created_at, lastSeen: d.last_seen, revokedAt: d.revoked_at, push: !!d.push_sub }));
+        .map((d) => ({
+          id: d.id,
+          label: d.label,
+          createdAt: d.created_at,
+          lastSeen: d.last_seen,
+          revokedAt: d.revoked_at,
+          push: !!d.push_sub,
+          trusted: !!d.trusted,
+        }));
     },
     revokeDevice(id) {
       db.prepare('UPDATE companion_devices SET revoked_at = COALESCE(revoked_at, ?), push_sub = NULL WHERE id = ?').run(now(), id);
