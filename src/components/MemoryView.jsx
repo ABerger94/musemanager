@@ -52,15 +52,30 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
         <span className="text-xs text-zinc-500">Working facts, decisions and open questions. Agents read it with {'{{memory}}'}.</span>
       </div>
       {settings && (
-        <label className="mt-2 flex items-center gap-2 text-sm text-zinc-300">
-          <input
-            type="checkbox"
-            checked={settings.memoryInvite !== false}
-            onChange={(e) => api.settings.update({ memoryInvite: e.target.checked })}
-            className="accent-violet-500"
-          />
-          Invite agents to record findings (MEM+: lines)
-        </label>
+        <div className="mt-2 flex flex-col gap-2">
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <input
+              type="checkbox"
+              checked={settings.memoryInvite !== false}
+              onChange={(e) => api.settings.update({ memoryInvite: e.target.checked })}
+              className="accent-violet-500"
+            />
+            Invite agents to record findings (MEM+: lines)
+          </label>
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <span>Send memory to agents:</span>
+            <select
+              className={`${inputCls} w-auto`}
+              value={settings.memoryMode ?? 'always'}
+              onChange={(e) => api.settings.update({ memoryMode: e.target.value })}
+              aria-label="When to send memory to agents"
+            >
+              <option value="always">With every message</option>
+              <option value="new-chat">At the start of each new chat</option>
+              <option value="off">Only when a prompt uses {'{{memory}}'}</option>
+            </select>
+          </label>
+        </div>
       )}
 
       {/* Agent suggestions waiting for approval */}

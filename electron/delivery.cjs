@@ -3,10 +3,25 @@
 // which only one page can have, so deliveries queue behind each other.
 const { sendTo } = require('./broadcast.cjs');
 const { attachFiles } = require('./attach.cjs');
+const { memoryDigest } = require('./text.cjs');
 
 function createDelivery({ db, panes, monitor, profiles }) {
   let queue = Promise.resolve();
   const rolesSent = new Set(); // accounts given their role this session
+
+  // Auto-injected shared memory, per the memoryMode setting:
+  //   'off'       never
+  //   'new-chat'  only at the start of a new chat (like the role)
+  //   'always'    every message (the default)
+  // Skipped when the message already contains the digest (e.g. it used {{memory}}), so an agent
+  // never gets the same facts twice in one message.
+  function memoryPrefix(newChat, text) {
+    const mode = db.getSettings().memoryMode;
+    if (mode === 'off' || (mode === 'new-chat' && !newChat)) return '';
+    const digest = memoryDigest(db.listMemory(), { nameOf: (id) => db.getSlot(id)?.name ?? 'an agent' });
+    if (!digest || (text && text.includes(digest))) return '';
+    return `Shared memory (what the team has recorded so far):\n${digest}`;
+  }
 
   // Returns { status: 'sent' | 'unconfirmed' | 'failed', error?, sentText }
   function deliver(slotId, text, { files = [], broadcastId = null, meta = null, withRole = true } = {}) {
@@ -26,15 +41,22 @@ function createDelivery({ db, panes, monitor, profiles }) {
     const fileInputSelector = own.fileInput || g.fileInputSelector;
     const roleMode = g.roleMode;
     let sentText = text;
+    let roleApplied = false;
     let r;
     try {
       r = await panes.withInput(slotId, async (wc) => {
         const { newChat } = await monitor.beginTurn(slotId, { broadcastId, prompt: text, meta });
+        let body = text;
         // Standing role: re-introduced at the start of a new chat (and the first message each session)
         if (withRole && slot.role.trim() && roleMode !== 'off' && (newChat || !rolesSent.has(slotId))) {
-          sentText = `Your role: ${slot.role.trim()}\n\n${text}`;
-          await monitor.beginTurn(slotId, { broadcastId, prompt: sentText, meta });
+          body = `Your role: ${slot.role.trim()}\n\n${body}`;
+          roleApplied = true;
         }
+        // Shared memory, auto-injected per memoryMode (leading context block)
+        const mem = memoryPrefix(newChat, body);
+        if (mem) body = `${mem}\n\n${body}`;
+        sentText = body;
+        if (sentText !== text) await monitor.beginTurn(slotId, { broadcastId, prompt: sentText, meta });
         let note = '';
         if (files.length) {
           const a = await attachFiles(wc, files, { composerSelector, fileInputSelector });
@@ -50,7 +72,7 @@ function createDelivery({ db, panes, monitor, profiles }) {
     }
     if (broadcastId) db.setTarget(broadcastId, slotId, { sentPrompt: sentText, status: r.status, error: r.error || '' });
     if (r.status !== 'failed') {
-      if (sentText !== text) rolesSent.add(slotId);
+      if (roleApplied) rolesSent.add(slotId);
       db.logActivity(slotId, 'prompt_sent', `${files.length ? `📎${files.length} ` : ''}${sentText}`.slice(0, 200));
       profiles.touch(slotId);
       monitor.markSent(slotId);
