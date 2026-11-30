@@ -1,0 +1,54 @@
+'use strict';
+// Tier 3 — categories of sensitive data that must NEVER enter shared memory:
+// credentials, bank/card numbers, health/medication specifics, and home address.
+// This is a heuristic DENYLIST backstop that sits behind the author's attestation on propose;
+// it errs toward blocking the clearly-sensitive. It deliberately does NOT blanket-block currency
+// amounts (a project budget like "$5k" is legitimate) — personal-finance scope is a policy call
+// still being confirmed (see docs/specs/shared-memory-alignment.md, decision 4).
+//
+// scan(text) -> { category, sample } for the first match, or null.
+
+const RULES = [
+  [
+    'credentials',
+    [
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/,
+      /\b(?:sk|pk|rk)[-_](?:live|test|[A-Za-z0-9]){0,6}[-_]?[A-Za-z0-9]{16,}/, // stripe-style secret keys
+      /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/, // GitHub tokens
+      /\bAKIA[0-9A-Z]{16}\b/, // AWS access key id
+      /\bxox[baprs]-[A-Za-z0-9-]{10,}/, // Slack tokens
+      /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/, // JWT
+      /\b(?:password|passwd|pwd|api[ _-]?key|secret|auth[ _-]?token|access[ _-]?token|credentials?)\b\s*[:=]\s*\S+/i,
+    ],
+  ],
+  [
+    'bank',
+    [
+      /\b(?:\d[ -]?){13,19}\b/, // card-like number runs
+      /\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b/, // IBAN
+      /\b(?:routing|account|acct|sort[ -]?code)\s*(?:number|no\.?|#)?\s*[:=]?\s*\d{5,}/i,
+      /\b(?:cvv|cvc)\b\s*[:=]?\s*\d{3,4}\b/i,
+    ],
+  ],
+  [
+    'health',
+    [
+      /\b\d+(?:\.\d+)?\s?(?:mg|mcg|µg|ml|iu)\b/i, // dosages
+      /\b(?:diagnos(?:ed|is)|prescri(?:bed|ption)|medication|dosage|symptoms?|blood pressure|cholesterol|insulin|antidepressant|chemo(?:therapy)?)\b/i,
+    ],
+  ],
+  ['address', [/\b\d{1,5}\s+[A-Za-z0-9.'\s]{2,30}\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|lane|ln|drive|dr|court|ct|way|place|pl|terrace|ter)\.?\b/i]],
+];
+
+function scan(text) {
+  const s = String(text ?? '');
+  for (const [category, patterns] of RULES) {
+    for (const re of patterns) {
+      const m = re.exec(s);
+      if (m) return { category, sample: m[0].slice(0, 40) };
+    }
+  }
+  return null;
+}
+
+module.exports = { scan };

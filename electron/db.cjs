@@ -4,6 +4,7 @@
 const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
 const { similarity } = require('./text.cjs');
+const tier3 = require('./tier3.cjs');
 
 const PANE_COUNTS = [1, 2, 3, 4, 6, 9];
 const SELECTOR_KEYS = ['reply', 'busy', 'composer', 'send', 'fileInput'];
@@ -12,6 +13,7 @@ const MAX_PANES = 9;
 const COLORS = ['violet', 'sky', 'emerald', 'amber', 'rose', 'fuchsia', 'teal', 'orange', 'lime', 'indigo'];
 const MEMORY_KINDS = ['fact', 'decision', 'open'];
 const MEMORY_MAX = 280; // one entry stays short enough to read; enforced at every write
+const MEMORY_PROPOSALS_PER_HOUR = 20; // extraction cap: proposals one author may file per hour
 const memKind = (k) => (MEMORY_KINDS.includes(k) ? k : 'fact');
 
 const MIGRATIONS = [
@@ -793,6 +795,19 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     addMemoryProposal(slotId, kind, text) {
       const t = String(text).trim().slice(0, MEMORY_MAX);
       if (!t) return;
+      // Tier 3 never enters, not even the review inbox.
+      const t3 = tier3.scan(t);
+      if (t3) {
+        api.logActivity(slotId, 'memory_blocked', `tier3:${t3.category}`);
+        return { blocked: true, category: t3.category };
+      }
+      // Extraction cap: at most N proposals per author per hour (the accept step is never the throttle).
+      const cutoff = now() - 3_600_000;
+      const n = db.prepare("SELECT COUNT(*) c FROM brief_proposals WHERE target = 'memory' AND slot_id = ? AND at > ?").get(slotId, cutoff).c;
+      if (n >= MEMORY_PROPOSALS_PER_HOUR) {
+        api.logActivity(slotId, 'memory_capped', `${n} in last hour`);
+        return { capped: true };
+      }
       if (db.prepare("SELECT 1 FROM brief_proposals WHERE target = 'memory' AND text = ? AND status = 'pending'").get(t)) return;
       db.prepare("INSERT INTO brief_proposals (slot_id, text, at, target, kind) VALUES (?, ?, ?, 'memory', ?)").run(slotId, t, now(), memKind(kind));
     },
@@ -823,6 +838,11 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         db.prepare("UPDATE brief_proposals SET status = 'rejected' WHERE id = ?").run(id);
         return { status: 'rejected' };
       }
+      const t3 = tier3.scan(p.text);
+      if (t3) {
+        db.prepare("UPDATE brief_proposals SET status = 'rejected' WHERE id = ?").run(id);
+        return { status: 'blocked', category: t3.category };
+      }
       const match = api.similarMemory(p.text);
       if (match) return { status: 'duplicate', match, proposal: { id: p.id, slotId: p.slot_id, kind: p.kind || 'fact', text: p.text } };
       const entryId = api.addMemory(p.slot_id, p.kind || 'fact', p.text);
@@ -836,6 +856,11 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       if (action === 'discard') {
         db.prepare("UPDATE brief_proposals SET status = 'rejected' WHERE id = ?").run(id);
         return { status: 'rejected' };
+      }
+      const t3 = tier3.scan(p.text);
+      if (t3) {
+        db.prepare("UPDATE brief_proposals SET status = 'rejected' WHERE id = ?").run(id);
+        return { status: 'blocked', category: t3.category };
       }
       if (action === 'replace' && matchId != null) api.archiveMemory(matchId);
       const entryId = api.addMemory(p.slot_id, p.kind || 'fact', p.text);
@@ -858,6 +883,8 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     addMemory(slotId, kind, text, { pinned = false } = {}) {
       const t = String(text).trim().slice(0, MEMORY_MAX);
       if (!t) return null;
+      const t3 = tier3.scan(t);
+      if (t3) throw Object.assign(new Error(`That looks like sensitive (${t3.category}) data, which can't go in shared memory.`), { tier3: t3.category });
       return Number(
         db.prepare('INSERT INTO memory (slot_id, text, kind, pinned, at) VALUES (?, ?, ?, ?, ?)').run(slotId ?? null, t, memKind(kind), pinned ? 1 : 0, now())
           .lastInsertRowid,
@@ -866,6 +893,8 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     editMemory(id, text) {
       const t = String(text).trim().slice(0, MEMORY_MAX);
       if (!t) return;
+      const t3 = tier3.scan(t);
+      if (t3) throw Object.assign(new Error(`That looks like sensitive (${t3.category}) data, which can't go in shared memory.`), { tier3: t3.category });
       db.prepare('UPDATE memory SET text = ? WHERE id = ?').run(t, id);
     },
     setMemoryPinned(id, on) {

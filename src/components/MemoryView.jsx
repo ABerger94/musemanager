@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { DOT, timeAgo } from '../lib/ui.js';
+import { DOT, errMsg, timeAgo } from '../lib/ui.js';
 import { btn, inputCls } from './Modal.jsx';
 
 // Shared project memory: app-local working memory agents can read ({{memory}}) and propose writes
@@ -17,22 +17,34 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
   const [draft, setDraft] = useState({ kind: 'fact', text: '' });
   const [editing, setEditing] = useState(null); // { id, text }
   const [dups, setDups] = useState({}); // proposalId -> matching active entry (collision to resolve)
+  const [msg, setMsg] = useState('');
 
   const author = (slotId) => (slotId ? (byId[slotId]?.name ?? 'an agent') : 'you');
+
+  const blockMsg = (r) => (r?.status === 'blocked' ? `Blocked — that looks like sensitive (${r.category}) data and can't go in shared memory.` : '');
 
   const add = async () => {
     const text = draft.text.trim();
     if (!text) return;
-    await api.memory.add({ kind: draft.kind, text });
-    setDraft({ kind: draft.kind, text: '' });
+    setMsg('');
+    try {
+      await api.memory.add({ kind: draft.kind, text });
+      setDraft({ kind: draft.kind, text: '' });
+    } catch (e) {
+      setMsg(errMsg(e));
+    }
   };
 
   const decide = async (id, accept) => {
+    setMsg('');
     const r = await api.memory.decide(id, accept);
     if (r?.status === 'duplicate') setDups((d) => ({ ...d, [id]: r.match }));
+    else if (r?.status === 'blocked') setMsg(blockMsg(r));
   };
   const resolve = async (id, action, matchId) => {
-    await api.memory.resolveDuplicate(id, action, matchId);
+    setMsg('');
+    const r = await api.memory.resolveDuplicate(id, action, matchId);
+    if (r?.status === 'blocked') setMsg(blockMsg(r));
     setDups((d) => {
       const n = { ...d };
       delete n[id];
@@ -41,8 +53,13 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
   };
 
   const saveEdit = async () => {
-    if (editing?.text.trim()) await api.memory.edit(editing.id, editing.text.trim());
-    setEditing(null);
+    setMsg('');
+    try {
+      if (editing?.text.trim()) await api.memory.edit(editing.id, editing.text.trim());
+      setEditing(null);
+    } catch (e) {
+      setMsg(errMsg(e));
+    }
   };
 
   return (
@@ -232,6 +249,7 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
       <p className="mt-2 text-xs text-zinc-500">
         App-local working memory for flows and panes. The team’s second brain stays canonical — where they disagree, FACTS wins.
       </p>
+      {msg && <p className="mt-2 text-xs text-rose-300">{msg}</p>}
     </div>
   );
 }

@@ -361,3 +361,31 @@ test('memory entries survive their author being deleted (no FK)', () => {
   assert.equal(e.text, 'authored by milk');
   assert.equal(e.slotId, milk.id); // dangling id; the UI/digest resolve it to "an agent"
 });
+
+test('Tier 3 content never enters shared memory', () => {
+  const db = fresh();
+  const [milk] = db.listSlots();
+  // direct human add / edit are rejected
+  assert.throws(() => db.addMemory(null, 'fact', 'password: hunter2plztho'), /sensitive/);
+  const id = db.addMemory(null, 'fact', 'a safe fact');
+  assert.throws(() => db.editMemory(id, 'routing number: 021000021'), /sensitive/);
+  assert.equal(db.getMemory(id).text, 'a safe fact'); // unchanged
+  // a Tier 3 agent proposal is never even filed
+  db.addMemoryProposal(milk.id, 'fact', 'card 4111 1111 1111 1111');
+  assert.equal(db.listMemoryProposals().length, 0);
+  // and a clean proposal still accepts normally
+  db.addMemoryProposal(milk.id, 'fact', 'launch is on friday');
+  const p = db.listMemoryProposals()[0];
+  assert.equal(db.decideMemoryProposal(p.id, true).status, 'accepted');
+});
+
+test('extraction cap: at most 20 memory proposals per author per hour', () => {
+  const db = openDb(':memory:', { now: () => 5_000_000 });
+  const [milk] = db.listSlots();
+  for (let i = 0; i < 25; i++) db.addMemoryProposal(milk.id, 'fact', `distinct finding number ${i}`);
+  assert.equal(db.listMemoryProposals().length, 20);
+  // a different author has their own budget
+  const boo = db.listSlots()[1];
+  db.addMemoryProposal(boo.id, 'fact', 'boo has room');
+  assert.equal(db.listMemoryProposals().length, 21);
+});
