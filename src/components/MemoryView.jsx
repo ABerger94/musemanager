@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { DOT, errMsg, timeAgo } from '../lib/ui.js';
 import { btn, inputCls } from './Modal.jsx';
 
-// Shared project memory: app-local working memory agents can read ({{memory}}) and propose writes
-// to (MEM+: lines). Every write is human-gated here. The team's second brain stays canonical.
+// Shared project memory: app-local working memory agents read/write via the muse-memory CLI (pull
+// model). Trusted agents write directly; untrusted callers (and MEM+ lines, when enabled) propose
+// and are approved here. Tier 3 is blocked on every path. The team's second brain stays canonical.
 const KINDS = ['fact', 'decision', 'open'];
 const KIND_LABEL = { fact: 'fact', decision: 'decision', open: 'open' };
 const KIND_CLS = {
