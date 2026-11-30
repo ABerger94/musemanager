@@ -325,12 +325,18 @@ function companionHandlers() {
         invite: db.getSettings().memoryInvite,
       };
     },
-    decideMemory: (id, accept) => {
+    // Deciding a proposal IS the human gate, so over the API only a trusted device may do it
+    // (mirrors memorySupersede). The desktop UI never passes through here — it calls
+    // db.decideMemoryProposal / db.resolveMemoryProposal directly over IPC, where the human
+    // at the keyboard is the gate and no device exists.
+    decideMemory: (device, id, accept) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       const r = db.decideMemoryProposal(id, !!accept);
       emitChanged();
       return r;
     },
-    resolveMemory: (id, action, matchId) => {
+    resolveMemory: (device, id, action, matchId) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       const r = db.resolveMemoryProposal(id, action, matchId);
       emitChanged();
       return r;

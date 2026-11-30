@@ -267,13 +267,13 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     if (req.method === 'GET' && p === '/api/memory') return send(res, 200, await handlers.memory());
     if (req.method === 'POST' && (m = p.match(/^\/api\/memory\/(\d+)\/decide$/))) {
       const { accept } = await readJson(req);
-      const r = await handlers.decideMemory(Number(m[1]), !!accept);
+      const r = await handlers.decideMemory(device, Number(m[1]), !!accept);
       log(device, accept ? 'reviewed a memory suggestion' : 'dismissed a memory suggestion', `#${m[1]}`);
       return send(res, 200, r);
     }
     if (req.method === 'POST' && (m = p.match(/^\/api\/memory\/(\d+)\/resolve$/))) {
       const { action, matchId } = await readJson(req);
-      const r = await handlers.resolveMemory(Number(m[1]), String(action || ''), matchId != null ? Number(matchId) : null);
+      const r = await handlers.resolveMemory(device, Number(m[1]), String(action || ''), matchId != null ? Number(matchId) : null);
       log(device, 'resolved a memory duplicate', `#${m[1]} ${action}`);
       return send(res, 200, r);
     }
