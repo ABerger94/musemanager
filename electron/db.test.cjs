@@ -237,7 +237,7 @@ test('flows, runs, triggers, proposals, shared files and roles', () => {
   );
   const r2 = db.createRun({ name: 'Stuck' });
   db.closeStaleRuns();
-  assert.equal(db.getRun(r2).status, 'stopped');
+  assert.equal(db.getRun(r2).status, 'interrupted');
 
   const t = db.saveTrigger({ kind: 'schedule', time: '09:00', days: [1, 2, 3, 4, 5], flowId: f.id });
   db.markTriggerRun(t.id, 123);
@@ -505,4 +505,29 @@ test('extraction cap: at most 20 memory proposals per author per hour', () => {
   const boo = db.listSlots()[1];
   db.addMemoryProposal(boo.id, 'fact', 'boo has room');
   assert.equal(db.listMemoryProposals().length, 21);
+});
+
+test('closeStaleRuns interrupts running/waiting runs, spares live ones, and says why', () => {
+  const db = fresh();
+  const running = db.createRun({ name: 'Was running' });
+  const waiting = db.createRun({ name: 'Was waiting' });
+  db.updateRun(waiting, { status: 'waiting' });
+  const live = db.createRun({ name: 'Still live' });
+  const done = db.createRun({ name: 'Finished' });
+  db.updateRun(done, { status: 'done' });
+
+  const closed = db.closeStaleRuns([live]);
+  assert.deepEqual(new Set(closed), new Set([running, waiting]));
+
+  for (const id of [running, waiting]) {
+    const r = db.getRun(id);
+    assert.equal(r.status, 'interrupted');
+    assert.match(r.reason, /app closed/);
+    assert.ok(r.endedAt);
+    assert.equal(r.events.at(-1).kind, 'interrupted');
+  }
+  assert.equal(db.getRun(live).status, 'running');
+  assert.equal(db.getRun(done).status, 'done');
+  // A second pass finds nothing left to close.
+  assert.deepEqual(db.closeStaleRuns([live]), []);
 });

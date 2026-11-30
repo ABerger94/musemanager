@@ -24,3 +24,28 @@ test('a later real occurrence still fires after a negated one', () => {
 test('blank phrase matches everything (caller treats blank as no condition)', () => {
   assert.equal(replyMatches('anything at all', ''), true);
 });
+
+const { lastScheduledOccurrence } = require('./trigger-match.cjs');
+
+// Local-time helper: Nov 30 2026 is a Monday.
+const at = (day, hh, mm = 0) => new Date(2026, 10, day, hh, mm, 0, 0).getTime();
+
+test('lastScheduledOccurrence: daily routine due earlier today', () => {
+  assert.equal(lastScheduledOccurrence({ time: '09:00' }, at(30, 10, 30)), at(30, 9));
+});
+
+test('lastScheduledOccurrence: not yet due today falls back to yesterday', () => {
+  assert.equal(lastScheduledOccurrence({ time: '09:00' }, at(30, 8, 0)), at(29, 9));
+});
+
+test('lastScheduledOccurrence: weekday-only routine skips the weekend', () => {
+  // Monday 08:00, routine runs Mon–Fri at 09:00: last due was Friday Nov 27.
+  assert.equal(lastScheduledOccurrence({ time: '09:00', days: [1, 2, 3, 4, 5] }, at(30, 8, 0)), at(27, 9));
+  // Monday 10:00: due today.
+  assert.equal(lastScheduledOccurrence({ time: '09:00', days: [1, 2, 3, 4, 5] }, at(30, 10, 0)), at(30, 9));
+});
+
+test('lastScheduledOccurrence: unreadable time is null', () => {
+  assert.equal(lastScheduledOccurrence({ time: 'nine' }, at(30, 10, 0)), null);
+  assert.equal(lastScheduledOccurrence({}, at(30, 10, 0)), null);
+});

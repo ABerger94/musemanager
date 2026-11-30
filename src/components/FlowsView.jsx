@@ -187,11 +187,13 @@ function RunPanel({ api, runId, slots, active, version, onUseText, onSelectRun }
                   waiting: 'bg-amber-500/15 text-amber-300',
                   done: 'bg-emerald-500/15 text-emerald-300',
                   stopped: 'bg-zinc-800 text-zinc-300',
+                  interrupted: 'bg-amber-500/15 text-amber-300',
                   failed: 'bg-rose-500/15 text-rose-300',
                 }[run.status]
               }`}
             >
-              {{ running: 'Running', waiting: 'Needs your OK', done: 'Done', stopped: 'Stopped', failed: 'Failed' }[run.status] ?? run.status}
+              {{ running: 'Running', waiting: 'Needs your OK', done: 'Done', stopped: 'Stopped', interrupted: 'Interrupted', failed: 'Failed' }[run.status] ??
+                run.status}
             </span>
             {live && (
               <button className={`${btn.danger} py-0.5`} onClick={() => api.runs.stop(run.id)}>
@@ -258,12 +260,22 @@ function RunPanel({ api, runId, slots, active, version, onUseText, onSelectRun }
                   note: 'text-violet-300',
                   done: 'text-emerald-300',
                   stopped: 'text-zinc-300',
+                  interrupted: 'text-amber-300',
                   failed_run: 'text-rose-300',
                 }[e.kind] ?? 'text-zinc-400';
               const label =
-                { sent: '→', reply: '←', failed: 'failed:', no_reply: 'no reply', skipped: 'skipped', note: '', done: 'Done', stopped: 'Stopped', failed_: '' }[
-                  e.kind
-                ] ?? '';
+                {
+                  sent: '→',
+                  reply: '←',
+                  failed: 'failed:',
+                  no_reply: 'no reply',
+                  skipped: 'skipped',
+                  note: '',
+                  done: 'Done',
+                  stopped: 'Stopped',
+                  interrupted: 'Interrupted',
+                  failed_: '',
+                }[e.kind] ?? '';
               return (
                 <li key={e.id} className={`rounded-md px-2 py-1 ${e.kind === 'reply' ? 'bg-zinc-800/40' : ''} ${tone}`} data-kind={e.kind}>
                   <div className="flex items-center gap-1.5 text-xs">

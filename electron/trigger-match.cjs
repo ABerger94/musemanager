@@ -19,4 +19,22 @@ function replyMatches(reply, contains) {
   }
   return false;
 }
-module.exports = { replyMatches };
+
+// The most recent time a routine ("every <days> at HH:MM"; no days = every day)
+// was due at or before nowMs, or null if it wasn't due in the past week or the
+// time is unreadable. Used at launch to spot routines that fell due while the
+// app was closed: an occurrence after the previous launch that never ran.
+function lastScheduledOccurrence(trigger, nowMs) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(trigger?.time ?? ''));
+  if (!m) return null;
+  const days = Array.isArray(trigger.days) && trigger.days.length ? trigger.days : null;
+  const d = new Date(nowMs);
+  for (let back = 0; back < 8; back++) {
+    const cand = new Date(d.getFullYear(), d.getMonth(), d.getDate() - back, Number(m[1]), Number(m[2]), 0, 0);
+    if (cand.getTime() > nowMs) continue;
+    if (days && !days.includes(cand.getDay())) continue;
+    return cand.getTime();
+  }
+  return null;
+}
+module.exports = { replyMatches, lastScheduledOccurrence };

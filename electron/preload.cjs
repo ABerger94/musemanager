@@ -39,6 +39,16 @@ contextBridge.exposeInMainWorld('muse', {
       return () => ipcRenderer.removeListener('updates:changed', fn);
     },
   },
+  gitupdate: {
+    state: () => invoke('gitupdate:state'),
+    check: () => invoke('gitupdate:check'),
+    apply: () => invoke('gitupdate:apply'),
+    onChange: (cb) => {
+      const fn = (_e, st) => cb(st);
+      ipcRenderer.on('gitupdate:changed', fn);
+      return () => ipcRenderer.removeListener('gitupdate:changed', fn);
+    },
+  },
   backup: {
     exportFile: () => invoke('backup:export'),
     importFile: () => invoke('backup:import'),
