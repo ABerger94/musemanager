@@ -31,7 +31,7 @@ export default function App() {
   const [selectedBroadcast, setSelectedBroadcast] = useState(null);
   // The broadcast box's message and attachments (kept here so they survive switching tabs)
   const [composer, setComposer] = useState({ prompt: '', files: [], focus: 0 });
-  const usePrompt = (text) => setComposer((c) => ({ ...c, prompt: text, focus: c.focus + 1 }));
+  const applyPrompt = (text) => setComposer((c) => ({ ...c, prompt: text, focus: c.focus + 1 }));
   const attachToComposer = (files) =>
     setComposer((c) => {
       const have = new Set(c.files.map((f) => f.path));
@@ -288,7 +288,7 @@ export default function App() {
             version={version}
             initialRun={focusRun}
             onUseText={(text) => {
-              usePrompt(text);
+              applyPrompt(text);
               setTab('panes');
             }}
           />
@@ -317,7 +317,7 @@ export default function App() {
             selectedId={selectedBroadcast}
             onSelect={setSelectedBroadcast}
             onUsePrompt={(text) => {
-              usePrompt(text);
+              applyPrompt(text);
               setTab('panes');
             }}
             onOpenPane={openInPane}

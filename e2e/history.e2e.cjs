@@ -56,7 +56,7 @@ test('sign-out alert, activity search, chart data and CSV exports', async () => 
     await win.click('button:text-is("Export CSV")');
     await waitFor(() => fs.existsSync(path.join(out, 'export-1.csv')), { message: 'activity CSV' });
     const act = fs.readFileSync(path.join(out, 'export-1.csv'), 'utf8');
-    assert.match(act, /^﻿time,account,event,detail\r\n/);
+    assert.match(act, /^\uFEFFtime,account,event,detail\r\n/);
     assert.match(act, /Milk,prompt_sent,"?Quarterly plan, please/);
 
     const saved = await win.evaluate(() => window.muse.broadcasts.exportCsv({}));

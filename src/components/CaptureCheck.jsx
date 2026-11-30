@@ -25,7 +25,7 @@ export default function CaptureCheck({ api, slot, onClose }) {
     run();
   }, [slot.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const useSelector = async (selector) => {
+  const applySelector = async (selector) => {
     await api.slots.update(slot.id, { selectors: { ...(slot.selectors ?? {}), reply: selector } });
     setMsg(`Now reading ${slot.name}'s replies with ${selector}.`);
     await run();
@@ -101,7 +101,7 @@ export default function CaptureCheck({ api, slot, onClose }) {
                         “{c.sample}”
                       </span>
                     </span>
-                    <button className={btn.outline} onClick={() => useSelector(c.selector)}>
+                    <button className={btn.outline} onClick={() => applySelector(c.selector)}>
                       Use
                     </button>
                   </li>

@@ -43,7 +43,7 @@ function pageProbe(o) {
   // no lines that are only a timestamp like "just now" or "2 minutes ago".
   const clean = (t) =>
     String(t || '')
-      .replace(/[-​-‍﻿]|[\uDB80-\uDBFF][\uDC00-\uDFFF]/g, '')
+      .replace(/[\uE000-\uF8FF\u200B-\u200D\uFEFF]|[\uDB80-\uDBFF][\uDC00-\uDFFF]/g, '')
       .split('\n')
       .map((l) => l.replace(/\s+$/, ''))
       .filter((l) => l.trim() && !/^\s*(just now|now|\d+\s*(s|sec|secs|seconds?|m|min|mins|minutes?|h|hr|hrs|hours?)\s*ago|edited)\s*$/i.test(l))
@@ -56,7 +56,7 @@ function pageProbe(o) {
   // range = { after, before }: only convert what lies between your prompt and the chat box.
   const SKIP =
     'script,style,svg,button,textarea,input,select,label,time,nav,header,footer,noscript,[role="button"],[role="toolbar"],[role="menu"],[role="tooltip"],[role="status"],[aria-hidden="true"],[contenteditable="true"],[contenteditable=""]';
-  const PUA = /[-​-‍﻿]|[\uDB80-\uDBFF][\uDC00-\uDFFF]/g;
+  const PUA = /[\uE000-\uF8FF\u200B-\u200D\uFEFF]|[\uDB80-\uDBFF][\uDC00-\uDFFF]/g;
   function toMarkdown(root, range) {
     const A = range?.after;
     const C = range?.before;
