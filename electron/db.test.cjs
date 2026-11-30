@@ -422,6 +422,80 @@ test('pull memory: direct writes, collision surfacing, supersede invariant, trus
   assert.equal(db.isDeviceTrusted('dev1'), false);
 });
 
+test("resolve 'replace' archives only the duplicate decide surfaced — never a caller-supplied id", () => {
+  const db = fresh();
+  const [milk] = db.listSlots();
+  // one active entry, plus an unrelated active entry a malicious resolve might target
+  db.addMemoryProposal(milk.id, 'fact', 'Ship Firefox for Gemini');
+  const p0 = db.listMemoryProposals()[0];
+  assert.equal(db.decideMemoryProposal(p0.id, true).status, 'accepted');
+  const surfaced = db.listMemory()[0];
+  const bystander = db.getMemory(db.addMemory(null, 'fact', 'an unrelated entry'));
+  // a duplicate proposal surfaces the match on decide, changing nothing
+  db.addMemoryProposal(milk.id, 'fact', 'Ship Firefox for Gemini');
+  const dup = db.listMemoryProposals()[0];
+  const d = db.decideMemoryProposal(dup.id, true);
+  assert.equal(d.status, 'duplicate');
+  assert.equal(d.match.id, surfaced.id);
+  // replace pointing at the bystander is refused: nothing archived, nothing added, still pending
+  assert.equal(db.resolveMemoryProposal(dup.id, 'replace', bystander.id).status, 'mismatch');
+  assert.equal(db.getMemory(bystander.id).status, 'active');
+  assert.equal(db.getMemory(surfaced.id).status, 'active');
+  assert.equal(db.listMemory().length, 2);
+  assert.equal(db.listMemoryProposals().length, 1);
+  // replace pointing at a nonexistent entry is refused the same way
+  assert.equal(db.resolveMemoryProposal(dup.id, 'replace', 999999).status, 'mismatch');
+  assert.equal(db.listMemoryProposals().length, 1);
+  // replace with the surfaced id works: match archived, proposal text becomes the active entry
+  const r = db.resolveMemoryProposal(dup.id, 'replace', surfaced.id);
+  assert.equal(r.status, 'accepted');
+  assert.equal(db.getMemory(surfaced.id).status, 'archived');
+  assert.equal(db.getMemory(bystander.id).status, 'active');
+  assert.equal(db.listMemoryProposals().length, 0);
+  assert.equal(db.listMemory().filter((e) => e.text === 'Ship Firefox for Gemini').length, 1);
+});
+
+test('searchMemory: keyword terms (all must match, any order), escaped wildcards, ranking', () => {
+  const db = fresh();
+  const e1 = db.getMemory(db.addMemory(null, 'fact', 'the team memory lives in the app'));
+  const e2 = db.getMemory(db.addMemory(null, 'fact', 'memory for the team, searchable'));
+  db.addMemory(null, 'fact', 'team lunch is on friday'); // only one of the two terms
+  const pct = db.getMemory(db.addMemory(null, 'fact', 'coverage is at 100% this week'));
+  db.addMemory(null, 'decision', 'the release checklist is final');
+  // both terms required, word order irrelevant; equal scores rank newest first
+  assert.deepEqual(
+    db.searchMemory('team memory').map((e) => e.id),
+    [e2.id, e1.id],
+  );
+  assert.deepEqual(
+    db.searchMemory('memory team').map((e) => e.id),
+    [e2.id, e1.id],
+  );
+  // a single term matches every entry containing it
+  assert.equal(db.searchMemory('team').length, 3);
+  // LIKE wildcards in the query are literal: "%" finds only the percent entry, "_" nothing
+  assert.deepEqual(
+    db.searchMemory('%').map((e) => e.id),
+    [pct.id],
+  );
+  assert.deepEqual(
+    db.searchMemory('100%').map((e) => e.id),
+    [pct.id],
+  );
+  assert.equal(db.searchMemory('_').length, 0);
+  // kind filter and limit still apply; an empty query lists actives
+  assert.equal(db.searchMemory('checklist', { kind: 'decision' }).length, 1);
+  assert.equal(db.searchMemory('checklist', { kind: 'fact' }).length, 0);
+  assert.equal(db.searchMemory('team', { limit: 1 }).length, 1);
+  assert.equal(db.searchMemory('').length, 5);
+  // archived entries are not searched
+  db.archiveMemory(e1.id);
+  assert.deepEqual(
+    db.searchMemory('team memory').map((e) => e.id),
+    [e2.id],
+  );
+});
+
 test('extraction cap: at most 20 memory proposals per author per hour', () => {
   const db = openDb(':memory:', { now: () => 5_000_000 });
   const [milk] = db.listSlots();

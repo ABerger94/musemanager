@@ -886,7 +886,14 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         db.prepare("UPDATE brief_proposals SET status = 'rejected' WHERE id = ?").run(id);
         return { status: 'blocked', category: t3.category };
       }
-      if (action === 'replace' && matchId != null) api.archiveMemory(matchId);
+      if (action === 'replace') {
+        // Only ever archive the duplicate decideMemoryProposal surfaced for THIS proposal
+        // (recomputed the same way) — never an arbitrary entry id supplied by the caller.
+        // A mismatch changes nothing: the proposal stays pending for a fresh decision.
+        const match = api.similarMemory(p.text);
+        if (matchId != null && (!match || match.id !== Number(matchId))) return { status: 'mismatch', match };
+        if (match) api.archiveMemory(match.id);
+      }
       const entryId = api.addMemory(p.slot_id, p.kind || 'fact', p.text);
       db.prepare("UPDATE brief_proposals SET status = 'accepted' WHERE id = ?").run(id);
       return { status: 'accepted', entry: api.getMemory(entryId) };
@@ -900,7 +907,11 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         : "SELECT * FROM memory WHERE status = 'active' ORDER BY pinned DESC, id DESC";
       return db.prepare(sql).all().map(mapMem);
     },
-    // Keyword search over active entries (v1: substring match; pinned first, newest next).
+    // Keyword search over active entries: the query splits into terms and an entry must
+    // contain EVERY term (case-insensitive substring, any order) — so "team memory" finds
+    // "memory for the team". LIKE wildcards in a term are escaped, so searching "%" looks
+    // for a literal percent instead of matching everything. Results rank by how many terms
+    // matched, then newest first. An empty query just lists (pinned first, newest next).
     searchMemory(q, { kind = null, limit = 20 } = {}) {
       const lim = Math.max(1, Math.min(100, Number(limit) || 20));
       let sql = "SELECT * FROM memory WHERE status = 'active'";
@@ -909,13 +920,26 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         sql += ' AND kind = ?';
         args.push(kind);
       }
-      const query = String(q ?? '').trim();
-      if (query) {
-        sql += ' AND lower(text) LIKE ?';
-        args.push(`%${query.toLowerCase()}%`);
+      const terms = [
+        ...new Set(
+          String(q ?? '')
+            .toLowerCase()
+            .split(/\s+/)
+            .filter(Boolean),
+        ),
+      ];
+      if (!terms.length) {
+        sql += ' ORDER BY pinned DESC, id DESC LIMIT ?';
+        args.push(lim);
+      } else {
+        const esc = (t) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
+        const pats = terms.map((t) => `%${esc(t)}%`);
+        sql += terms.map(() => " AND lower(text) LIKE ? ESCAPE '\\'").join('');
+        args.push(...pats);
+        const score = terms.map(() => "(CASE WHEN lower(text) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END)").join(' + ');
+        sql += ` ORDER BY (${score}) DESC, id DESC LIMIT ?`;
+        args.push(...pats, lim);
       }
-      sql += ' ORDER BY pinned DESC, id DESC LIMIT ?';
-      args.push(lim);
       return db
         .prepare(sql)
         .all(...args)
