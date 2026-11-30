@@ -3,12 +3,14 @@
 // shared layer — no health or medication details, no money specifics, no credentials, no home
 // address or contact specifics, ever. Categories below: credentials, bank/card numbers,
 // health/medication, home address, and contact specifics (email / phone).
-// This is a heuristic DENYLIST backstop that sits behind the author's attestation on propose;
-// it errs toward blocking the clearly-sensitive. It deliberately does NOT blanket-block currency
-// amounts (a project budget like "$5k" is legitimate) — personal-finance scope is a policy call
-// still being confirmed (see docs/specs/shared-memory-alignment.md, decision 4).
+// This is a heuristic DENYLIST backstop that errs toward blocking the clearly-sensitive.
 //
-// scan(text) -> { category, sample } for the first match, or null.
+// Currency handling (settled): scan() — the human-gated proposal path — lets project money through
+// ("$5k" is a legitimate decision, judged by the human on accept). scanDirect() — the un-gated
+// direct-write path — additionally BLOCKS money figures, since no human is judging there.
+//
+// scan(text)       -> { category, sample } for the first match, or null (proposal/human path).
+// scanDirect(text) -> scan() plus a money block (direct/un-gated write path).
 
 const RULES = [
   [

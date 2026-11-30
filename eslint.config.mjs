@@ -38,7 +38,7 @@ export default [
 
   // Node CLI tools (muse-memory, etc.)
   {
-    files: ['bin/**/*.js'],
+    files: ['bin/**/*.js', 'scripts/**/*.js'],
     languageOptions: { sourceType: 'commonjs', globals: { ...globals.node, fetch: 'readonly' } },
     rules: { 'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }], 'no-empty': ['warn', { allowEmptyCatch: true }] },
   },
