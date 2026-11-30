@@ -9,6 +9,7 @@
 
 const ASSISTANT_GUESS = [
   '[data-message-author-role="assistant"]',
+  '[data-hatch-assistant-message-body]',
   '[data-role="assistant"]',
   '[data-author="assistant"]',
   '[data-testid*="assistant" i]',
@@ -21,6 +22,10 @@ const ASSISTANT_GUESS = [
 // or in Settings. Best effort: sites change their pages, and these can't be checked without
 // signing in, so any account can override them (Edit → This account's page).
 const SITE_PROFILES = [
+  // Muse's own site (Hatch UI). Without this, muse.ai accounts fall back to "after-prompt", which
+  // can't catch a reply an agent writes on its own — so spontaneous hand-offs (@mentions), triggers
+  // and reply history silently miss. The reply node carries data-hatch-assistant-message-body.
+  { host: '(^|\\.)muse\\.ai$', reply: '[data-hatch-assistant-message-body]', busy: '' },
   { host: '(^|\\.)claude\\.ai$', reply: '.font-claude-response, .font-claude-message, [data-testid="assistant-message"]', busy: '[data-is-streaming="true"]' },
   { host: '(^|\\.)(chatgpt\\.com|chat\\.openai\\.com)$', reply: '[data-message-author-role="assistant"]', busy: 'button[data-testid="stop-button"]' },
 ];
