@@ -315,6 +315,33 @@ function companionHandlers() {
       emitChanged();
       return { ok: true };
     },
+    saveTrigger: (body) => {
+      try {
+        const t = db.saveTrigger({ ...(body || {}), id: body?.id || undefined });
+        emitChanged();
+        return { ok: true, trigger: t };
+      } catch (e) {
+        throw Object.assign(new Error(e.message), { status: 400 });
+      }
+    },
+    deleteTrigger: (id) => {
+      db.deleteTrigger(id);
+      emitChanged();
+      return { ok: true };
+    },
+    runTrigger: (id) => {
+      const t = db.listTriggers().find((x) => x.id === id);
+      if (!t) throw Object.assign(new Error('That trigger no longer exists'), { status: 404 });
+      if (t.kind !== 'schedule') throw Object.assign(new Error('Only routines can be run now'), { status: 400 });
+      const runId = fireTrigger(t, t.input ?? '', 'manual');
+      return { ok: true, runId: runId ?? null };
+    },
+    activity: (limit) => db.listActivity({ limit: Math.max(1, Math.min(100, Number(limit) || 40)) }),
+    paneWake: (id) => {
+      if (!db.getSlot(id)) throw Object.assign(new Error('That account no longer exists'), { status: 404 });
+      if (panes) panes.ensure(id);
+      return { ok: true };
+    },
     saveTemplate: (body) => {
       try {
         const t = db.saveTemplate({ id: body.id || undefined, name: body.name, body: body.body });
@@ -500,7 +527,9 @@ function onReply(slotId, reply, broadcastId, meta) {
   if (!from) return;
 
   // Agents suggest additions to the shared brief with "BRIEF+:" lines; you approve them.
-  for (const text of findProposals(reply)) db.addProposal(slotId, text);
+  const newProposals = findProposals(reply);
+  for (const text of newProposals) db.addProposal(slotId, text);
+  if (newProposals.length) phonePush('proposals', { title: 'Brief suggestion waiting', body: newProposals[0].replace(/\s+/g, ' ').slice(0, 140), tag: 'proposals', url: '/#tab=more' }).catch(() => {});
 
   // "@Boo: ..." hands a message to Boo and brings the answer back, up to a few hops.
   // Only for replies outside a flow (or inside an earlier hand-off), so flows stay predictable.
@@ -543,17 +572,21 @@ function onReply(slotId, reply, broadcastId, meta) {
 function fireTrigger(t, input, origin) {
   db.markTriggerRun(t.id);
   try {
+    let runId;
     if (t.action === 'flow') {
       const flow = db.getFlow(t.flowId);
       if (!flow) throw new Error('Its flow was deleted');
-      return runner.start(flow, { input, origin });
+      runId = runner.start(flow, { input, origin });
+    } else {
+      const agents = [].concat(t.to ?? []).filter((id) => db.getSlot(id));
+      if (!agents.length) throw new Error('No agent to send to');
+      runId = runner.start(
+        { name: t.name || (origin === 'routine' ? 'Routine' : 'Trigger'), steps: [{ type: 'ask', agents, prompt: t.prompt || '{{input}}' }], options: { approval: t.approval ? 'each' : 'auto' } },
+        { input, origin },
+      );
     }
-    const agents = [].concat(t.to ?? []).filter((id) => db.getSlot(id));
-    if (!agents.length) throw new Error('No agent to send to');
-    return runner.start(
-      { name: t.name || (origin === 'routine' ? 'Routine' : 'Trigger'), steps: [{ type: 'ask', agents, prompt: t.prompt || '{{input}}' }], options: { approval: t.approval ? 'each' : 'auto' } },
-      { input, origin },
-    );
+    if (origin === 'trigger') phonePush('triggers', { title: `Trigger fired: ${t.name || 'Trigger'}`, body: 'A reply set off one of your automations.', tag: `trig-${t.id}`, url: '/#tab=flows' }).catch(() => {});
+    return runId;
   } catch (e) {
     db.logActivity(null, 'trigger_failed', `${t.name || 'Trigger'}: ${e.message}`);
   }

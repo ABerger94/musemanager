@@ -49,7 +49,14 @@ const S = {
   paneGone: {}, // slotId -> true when the laptop has no preview for it
   paneTimer: null,
   search: '', // replies/history search filter
+  outbox: [], // broadcasts composed offline, flushed on reconnect (persisted in localStorage)
+  trigDraft: null, // trigger being edited in the editor sheet
+  trigError: '',
+  activity: null, // recent team activity for the More tab
 };
+try {
+  S.outbox = JSON.parse(localStorage.getItem('mm.outbox') || '[]');
+} catch {}
 
 // Open a given tab / run from the address (used by notification taps): /#tab=flows&run=12
 function readRoute() {
@@ -127,6 +134,7 @@ function setConn(c, reason = '') {
   if (c === 'ok' && was !== 'ok') {
     connectEvents();
     refreshAll();
+    flushOutbox();
   }
   if (c !== 'ok') closeEvents();
   render();
@@ -205,6 +213,10 @@ async function loadMore(draw = true) {
   try {
     [S.push, S.brief] = await Promise.all([api('/api/push'), api('/api/brief')]);
   } catch {}
+  if (!S.flows) await loadFlows(false);
+  try {
+    S.activity = await api('/api/activity?limit=40');
+  } catch {}
   if (draw) render();
 }
 async function openAccount(id) {
@@ -275,8 +287,61 @@ async function uploadFiles(list) {
   render();
 }
 
+// ---------- offline outbox: compose anywhere, sends itself on reconnect ----------
+function saveOutbox() {
+  try {
+    localStorage.setItem('mm.outbox', JSON.stringify(S.outbox));
+  } catch {}
+}
+function queueBroadcast({ key, targets, text, attachmentIds }) {
+  const names = Object.fromEntries((S.state?.slots || []).map((x) => [x.id, x.name]));
+  S.outbox.push({ key: key || uuid(), targets, text, attachmentIds: attachmentIds || [], at: Date.now(), names: targets.map((id) => names[id] || 'an account'), error: '' });
+  saveOutbox();
+}
+let flushing = false;
+async function flushOutbox() {
+  if (flushing || S.conn !== 'ok') return;
+  flushing = true;
+  let sent = 0;
+  while (S.outbox.length && S.conn === 'ok') {
+    const item = S.outbox[0];
+    try {
+      await api('/api/broadcast', { method: 'POST', headers: { 'Idempotency-Key': item.key }, json: { targets: item.targets, text: item.text, attachmentIds: item.attachmentIds } });
+      S.outbox.shift();
+      sent++;
+      saveOutbox();
+    } catch (e) {
+      if (e.message === 'unreachable' || e.message === 'revoked') break;
+      item.error = e.message; // e.g. a staged attachment expired — keep it queued, say why
+      saveOutbox();
+      break;
+    }
+  }
+  flushing = false;
+  if (sent) showToast(sent === 1 ? 'Queued message sent' : `${sent} queued messages sent`);
+  render();
+}
+function discardQueued(item) {
+  S.outbox = S.outbox.filter((x) => x !== item);
+  saveOutbox();
+  render();
+}
+
 async function send() {
   if (S.sending) return;
+  const text = S.text;
+  const targets = [...S.targets];
+  const attachmentIds = S.files.map((f) => f.attachmentId);
+  if (!text.trim() && !attachmentIds.length) return;
+  if (S.conn !== 'ok') {
+    queueBroadcast({ key: uuid(), targets, text, attachmentIds });
+    S.text = '';
+    S.files = [];
+    S.sendKey = null;
+    showToast('Queued — sends when the laptop is back');
+    render();
+    return;
+  }
   S.sending = true;
   S.sendKey = S.sendKey || uuid(); // same key if this exact send is retried
   render();
@@ -284,7 +349,7 @@ async function send() {
     const r = await api('/api/broadcast', {
       method: 'POST',
       headers: { 'Idempotency-Key': S.sendKey },
-      json: { targets: [...S.targets], text: S.text, attachmentIds: S.files.map((f) => f.attachmentId) },
+      json: { targets, text, attachmentIds },
     });
     S.lastBroadcast = await api(`/api/broadcasts/${r.broadcastId}`);
     S.text = '';
@@ -292,7 +357,13 @@ async function send() {
     S.sendKey = null;
     showToast(`Sent to ${r.targets.length} account${r.targets.length === 1 ? '' : 's'}`);
   } catch (e) {
-    if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
+    if (e.message === 'unreachable') {
+      queueBroadcast({ key: S.sendKey, targets, text, attachmentIds });
+      S.text = '';
+      S.files = [];
+      S.sendKey = null;
+      showToast('Queued — sends when the laptop is back');
+    } else if (e.message !== 'revoked') showToast(e.message);
   }
   S.sending = false;
   render();
@@ -371,14 +442,15 @@ function panesView() {
     h(
       'div',
       { class: 'pane-grid' },
-      slots.map((slot) =>
-        h(
-          'button',
-          { class: 'card pane-card', onclick: () => ((S.paneId = slot.id), loadHistory(), render()) },
+      slots.map((slot) => {
+        const inner = [
           S.paneGone[slot.id] ? h('div', { class: 'pane-img pane-none' }, 'No preview — this pane isn’t open on the laptop') : paneImg(slot, 'pane-img'),
           h('div', { class: 'row', style: 'margin-top:8px' }, avatarEl(slot), h('b', { class: 'grow' }, slot.name), h('span', { class: `pill ${slot.status}` }, STATUS[slot.status] || slot.status)),
-        ),
-      ),
+        ];
+        if (slot.status === 'asleep')
+          return h('div', { class: 'card pane-card' }, inner, h('button', { class: 'btn', style: 'margin-top:8px;width:100%', onclick: () => wakePane(slot.id) }, 'Wake'));
+        return h('button', { class: 'card pane-card', onclick: () => ((S.paneId = slot.id), loadHistory(), render()) }, inner);
+      }),
     ),
   );
 }
@@ -394,6 +466,7 @@ function paneChatView(slot) {
       avatarEl(slot, 'avatar avatar-lg'),
       h('b', { class: 'grow' }, slot.name),
       h('span', { class: `pill ${slot.status}` }, STATUS[slot.status] || slot.status),
+      slot.status === 'asleep' ? h('button', { class: 'btn', onclick: () => wakePane(slot.id) }, 'Wake') : null,
     ),
     S.paneGone[slot.id] ? h('div', { class: 'pane-img-lg pane-none' }, 'No preview — this pane isn’t open on the laptop') : paneImg(slot, 'pane-img-lg'),
     h('h2', {}, 'Chat'),
@@ -421,13 +494,18 @@ async function sendToPane() {
   if (!id || !text || S.paneSending) return;
   S.paneSending = true;
   render();
+  const key = uuid();
   try {
-    await api('/api/broadcast', { method: 'POST', headers: { 'Idempotency-Key': uuid() }, json: { targets: [id], text, attachmentIds: [] } });
+    await api('/api/broadcast', { method: 'POST', headers: { 'Idempotency-Key': key }, json: { targets: [id], text, attachmentIds: [] } });
     S.paneText = '';
     showToast('Sent');
     await loadHistory(false);
   } catch (e) {
-    if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
+    if (e.message === 'unreachable') {
+      queueBroadcast({ key, targets: [id], text, attachmentIds: [] });
+      S.paneText = '';
+      showToast('Queued — sends when the laptop is back');
+    } else if (e.message !== 'revoked') showToast(e.message);
   }
   S.paneSending = false;
   render();
@@ -603,6 +681,210 @@ async function toggleTrigger(t) {
     if (e.message !== 'unreachable' && e.message !== 'revoked') showToast(e.message);
   }
 }
+async function runTriggerNow(t) {
+  try {
+    await api(`/api/triggers/${t.id}/run`, { method: 'POST' });
+    showToast(`Running ${t.name || 'routine'} now`);
+    await loadFlows(false);
+  } catch (e) {
+    showToast(e.message);
+  }
+  render();
+}
+
+function triggerSummary(t) {
+  if (t.kind === 'schedule') return `${daysText(t.days)}${t.time ? ` at ${t.time}` : ''}${t.lastRun ? ` · last ran ${ago(t.lastRun)}` : ''}`;
+  const from = t.from === 'any' || !t.from ? 'Any agent' : (S.state?.slots || []).find((x) => x.id === t.from)?.name || 'An agent';
+  return `${from} replies${t.contains ? ` containing "${t.contains}"` : ''}${t.lastRun ? ` · last fired ${ago(t.lastRun)}` : ''}`;
+}
+
+// ---------- trigger editor (phone parity with the desktop Automations editor) ----------
+function openTriggerEditor(t) {
+  S.trigDraft = t
+    ? { id: t.id, name: t.name || '', kind: t.kind || 'schedule', enabled: !!t.enabled, time: t.time || '09:00', days: [...(t.days || [])], from: t.from || 'any', contains: t.contains || '', action: t.action || 'flow', flowId: t.flowId || S.flows?.flows[0]?.id || '', to: [...(t.to || [])], prompt: t.prompt || '', input: t.input || '', approval: !!t.approval }
+    : { name: '', kind: 'schedule', enabled: true, time: '09:00', days: [], from: 'any', contains: '', action: 'flow', flowId: S.flows?.flows[0]?.id || '', to: [], prompt: '', input: '', approval: false };
+  S.trigError = '';
+  S.sheet = { kind: 'trigger' };
+  render();
+}
+async function saveTrigDraft() {
+  const d = S.trigDraft;
+  if (!d) return;
+  if (!d.name.trim()) {
+    S.trigError = 'Give it a name';
+    render();
+    return;
+  }
+  const body = { name: d.name.trim(), kind: d.kind, enabled: !!d.enabled, action: d.action, approval: !!d.approval };
+  if (d.kind === 'schedule') {
+    body.time = d.time;
+    body.days = [...d.days];
+    body.input = d.input;
+  } else {
+    body.from = d.from;
+    if (d.contains.trim()) body.contains = d.contains.trim();
+  }
+  if (d.action === 'flow') body.flowId = d.flowId;
+  else {
+    body.to = [...d.to];
+    body.prompt = d.prompt;
+  }
+  try {
+    if (d.id) await api(`/api/triggers/${d.id}`, { method: 'PUT', json: body });
+    else await api('/api/triggers', { method: 'POST', json: body });
+    S.sheet = null;
+    S.trigDraft = null;
+    showToast('Trigger saved');
+    await loadFlows(false);
+  } catch (e) {
+    S.trigError = e.message;
+  }
+  render();
+}
+async function deleteTrigDraft() {
+  const d = S.trigDraft;
+  if (!d?.id || !confirm(`Delete the trigger "${d.name}"?`)) return;
+  try {
+    await api(`/api/triggers/${d.id}`, { method: 'DELETE' });
+    S.sheet = null;
+    S.trigDraft = null;
+    showToast('Trigger deleted');
+    await loadFlows(false);
+  } catch (e) {
+    S.trigError = e.message;
+  }
+  render();
+}
+function triggerEditorBody() {
+  const d = S.trigDraft;
+  if (!d) return [h('p', { class: 'dim' }, 'Loading…')];
+  const R = () => render();
+  const dayChip = (n) =>
+    h('button', { class: `chip${d.days.includes(n) ? ' on' : ''}`, onclick: () => ((d.days = d.days.includes(n) ? d.days.filter((x) => x !== n) : [...d.days, n]), R()), 'aria-pressed': String(d.days.includes(n)) }, DAY_SHORT[n]);
+  return [
+    h('h1', {}, d.id ? 'Edit trigger' : 'New trigger'),
+    h('label', { class: 'fld' }, 'Name'),
+    h('input', { type: 'text', value: d.name, placeholder: 'e.g. Morning roll call', oninput: (e) => (d.name = e.target.value) }),
+    h('label', { class: 'fld' }, 'Kind'),
+    h(
+      'select',
+      { onchange: (e) => ((d.kind = e.target.value), R()) },
+      h('option', { value: 'schedule', selected: d.kind === 'schedule' }, 'Routine — runs at a set time'),
+      h('option', { value: 'on_reply', selected: d.kind === 'on_reply' }, 'Reply trigger — runs when an agent replies'),
+    ),
+    d.kind === 'schedule'
+      ? [
+          h('label', { class: 'fld' }, 'Time'),
+          h('input', { type: 'time', value: d.time, onchange: (e) => (d.time = e.target.value) }),
+          h('label', { class: 'fld' }, 'Days (none picked = every day)'),
+          h('div', { class: 'wrapline' }, [1, 2, 3, 4, 5, 6, 0].map(dayChip)),
+          h('label', { class: 'fld' }, 'Input for the flow / message'),
+          h('input', { type: 'text', value: d.input, placeholder: 'e.g. Morning roll call.', oninput: (e) => (d.input = e.target.value) }),
+        ]
+      : [
+          h('label', { class: 'fld' }, 'When this agent replies'),
+          h(
+            'select',
+            { onchange: (e) => ((d.from = e.target.value), R()) },
+            h('option', { value: 'any', selected: d.from === 'any' }, 'Any agent'),
+            agentSlots().map((x) => h('option', { value: x.id, selected: d.from === x.id }, x.name)),
+          ),
+          h('label', { class: 'fld' }, 'Only when the reply contains (blank = every reply)'),
+          h('input', { type: 'text', value: d.contains, placeholder: 'e.g. FOR REVIEW', oninput: (e) => (d.contains = e.target.value) }),
+        ],
+    h('label', { class: 'fld' }, 'Then'),
+    h(
+      'select',
+      { onchange: (e) => ((d.action = e.target.value), R()) },
+      h('option', { value: 'flow', selected: d.action === 'flow' }, 'Run a flow'),
+      h('option', { value: 'prompt', selected: d.action === 'prompt' }, 'Send a message'),
+    ),
+    d.action === 'flow'
+      ? h(
+          'select',
+          { 'aria-label': 'Flow', onchange: (e) => (d.flowId = e.target.value) },
+          (S.flows?.flows || []).map((f) => h('option', { value: f.id, selected: d.flowId === f.id }, f.name)),
+        )
+      : [
+          h('label', { class: 'fld' }, 'Send to'),
+          agentChips(d.to, (id) => ((d.to = d.to.includes(id) ? d.to.filter((x) => x !== id) : [...d.to, id]), R())),
+          h('label', { class: 'fld' }, 'Message ({{input}} = the reply or the routine input)'),
+          h('textarea', { style: 'min-height:70px', value: d.prompt, placeholder: '{{input}}', oninput: (e) => (d.prompt = e.target.value) }),
+        ],
+    h('label', { class: 'row toggle', style: 'margin-top:10px' }, h('input', { type: 'checkbox', checked: !!d.approval, onchange: (e) => ((d.approval = e.target.checked), R()) }), 'Ask me before it sends'),
+    h('label', { class: 'row toggle' }, h('input', { type: 'checkbox', checked: !!d.enabled, onchange: (e) => ((d.enabled = e.target.checked), R()) }), 'Enabled'),
+    S.trigError ? h('p', { class: 'dim', style: 'color:#f87171' }, S.trigError) : null,
+    h('button', { class: 'btn big', style: 'margin-top:12px', onclick: saveTrigDraft }, 'Save trigger'),
+    d.id ? h('button', { class: 'btn danger', style: 'margin-top:8px', onclick: deleteTrigDraft }, 'Delete trigger') : null,
+  ];
+}
+
+// ---------- automation clock helpers (same math as the server's routine check) ----------
+const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function daysText(days) {
+  if (!days?.length) return 'Daily';
+  const key = [...days].sort((a, b) => a - b).join(',');
+  if (key === '1,2,3,4,5') return 'Weekdays';
+  if (key === '0,6') return 'Weekends';
+  if (days.length === 1) return ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'][days[0]];
+  return [...days].sort((a, b) => a - b).map((d) => DAY_SHORT[d]).join(' ');
+}
+function nextFire(t, now = new Date()) {
+  if (!t.time) return null;
+  const [hh, mm] = t.time.split(':').map(Number);
+  for (let off = 0; off < 8; off++) {
+    const d = new Date(now);
+    d.setDate(d.getDate() + off);
+    d.setHours(hh, mm, 0, 0);
+    if (d <= now) continue;
+    if (t.days?.length && !t.days.includes(d.getDay())) continue;
+    return d;
+  }
+  return null;
+}
+function fmtClock(d, now = new Date()) {
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const day = d.toDateString() === now.toDateString() ? 'today' : d.toDateString() === tomorrow.toDateString() ? 'tomorrow' : `${DAY_SHORT[d.getDay()]} ${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}`;
+  const mins = Math.max(1, Math.round((d - now) / 60000));
+  const rel = mins < 60 ? `in ${mins} min` : mins < 1440 ? `in ${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ''}` : `in ${Math.floor(mins / 1440)} d`;
+  return `${day} ${time} · ${rel}`;
+}
+function clockCard() {
+  const triggers = S.flows?.triggers;
+  if (!triggers) return h('div', { class: 'card dim' }, 'Loading…');
+  if (!triggers.length) return h('div', { class: 'card dim' }, 'No automations yet — create one in Flows.');
+  const now = new Date();
+  const routines = triggers.filter((t) => t.kind === 'schedule');
+  const watchers = triggers.filter((t) => t.kind !== 'schedule');
+  const row = (inner) => h('button', { class: 'row', style: 'width:100%;text-align:left;background:none;border:none;padding:6px 0', onclick: () => ((S.tab = 'flows'), loadFlows()) }, inner);
+  return h(
+    'div',
+    { class: 'card', 'data-testid': 'clock' },
+    routines.map((t) => {
+      const nf = t.enabled ? nextFire(t, now) : null;
+      return row([h('span', { class: 'grow' }, h('b', {}, t.name || 'Routine'), h('div', { class: 'dim' }, `${daysText(t.days)}${t.time ? ` ${t.time}` : ''}`)), h('span', { class: 'dim' }, t.enabled ? (nf ? fmtClock(nf, now) : '') : 'Off')]);
+    }),
+    watchers.map((t) =>
+      row([h('span', { class: 'grow' }, h('b', {}, t.name || 'Reply trigger'), h('div', { class: 'dim' }, triggerSummary(t))), h('span', { class: 'dim' }, t.enabled ? h('span', {}, h('span', { style: 'color:#34d399' }, '● '), 'Always watching') : 'Off')]),
+    ),
+    h('p', { class: 'dim', style: 'margin:8px 0 0' }, 'Routines fire only while Muse Manager is running on the laptop.'),
+  );
+}
+
+async function wakePane(id) {
+  try {
+    await api(`/api/panes/${id}/wake`, { method: 'POST' });
+    S.paneGone[id] = false;
+    showToast('Waking that pane on the laptop…');
+    setTimeout(() => refreshAll(), 900);
+  } catch (e) {
+    showToast(e.message);
+  }
+  render();
+}
+
 async function saveBrief() {
   const B = S.brief;
   if (!B) return;
@@ -842,6 +1124,22 @@ function sendView() {
       h('span', { class: 'grow' }),
       h('button', { class: 'btn', id: 'sendBtn', onclick: send, disabled: true }, S.sending ? 'Sending…' : `Send to ${S.targets.size}`),
     ),
+    S.outbox.length
+      ? h(
+          'div',
+          { class: 'card', style: 'margin-top:14px', 'data-testid': 'outbox' },
+          h('div', { class: 'row' }, h('b', { class: 'grow' }, `Queued (${S.outbox.length})`), h('span', { class: 'dim' }, 'sends when the laptop is back')),
+          S.outbox.map((q) =>
+            h(
+              'div',
+              { class: 'proposal' },
+              h('div', { class: 'clamp2' }, q.text || '📎 attachment'),
+              q.error ? h('div', { class: 'dim', style: 'color:#f87171' }, q.error) : null,
+              h('div', { class: 'row dim' }, h('span', { class: 'grow' }, `to ${q.names.join(', ')} · ${ago(q.at)}`), h('button', { class: 'btn ghost', onclick: () => discardQueued(q) }, 'Discard')),
+            ),
+          ),
+        )
+      : null,
     b
       ? h(
           'div',
@@ -952,11 +1250,15 @@ function moreView() {
     ['approvals', 'A flow needs your OK'],
     ['flows', 'A flow finishes or stops'],
     ['signouts', 'An account gets signed out'],
+    ['triggers', 'A trigger fires a flow'],
+    ['proposals', 'An agent suggests a brief line'],
   ];
   const B = S.brief;
   return h(
     'div',
     { class: 'wrap', 'data-testid': 'more' },
+    h('h2', {}, 'Automation clock'),
+    clockCard(),
     h('h2', {}, 'Notifications'),
     h(
       'div',
@@ -1019,6 +1321,16 @@ function moreView() {
       { class: 'card' },
       h('p', { class: 'dim', style: 'margin:0 0 8px' }, `${(S.state?.templates || []).length} saved. Use one from the Send tab, or manage them here.`),
       h('button', { class: 'btn', onclick: () => ((S.sheet = { kind: 'templates' }), render()) }, 'Manage templates'),
+    ),
+    h('h2', {}, 'Activity'),
+    h(
+      'div',
+      { class: 'card', 'data-testid': 'activity' },
+      S.activity
+        ? S.activity.length
+          ? S.activity.map((a) => h('div', { class: 'row', style: 'align-items:flex-start;gap:8px' }, h('span', { class: 'dim', style: 'white-space:nowrap' }, ago(a.at)), h('span', {}, `${a.slotName ? `${a.slotName}: ` : ''}${a.detail || a.kind}`)))
+          : h('p', { class: 'dim', style: 'margin:0' }, 'Nothing yet.')
+        : h('span', { class: 'dim' }, 'Loading…'),
     ),
     h('h2', {}, 'This phone'),
     h(
@@ -1174,6 +1486,8 @@ function sheetView() {
     body = flowEditorBody();
   } else if (sh.kind === 'templates') {
     body = templatesBody();
+  } else if (sh.kind === 'trigger') {
+    body = triggerEditorBody();
   } else {
     const a = sh.data;
     body = a
@@ -1278,13 +1592,15 @@ function flowsView() {
     F.recentRuns.map((r) =>
       h('button', { class: 'card row', style: 'width:100%;text-align:left', onclick: () => ((S.runId = r.id), loadFlows()) }, h('span', { class: 'grow' }, r.name), h('span', { class: `pill ${r.status}` }, r.status), h('span', { class: 'dim' }, ago(r.startedAt))),
     ),
-    F.triggers?.length ? h('h2', {}, 'Triggers') : null,
+    h('div', { class: 'row', style: 'margin-top:18px' }, h('h2', { class: 'grow', style: 'margin:0' }, 'Triggers'), h('button', { class: 'btn', onclick: () => openTriggerEditor(null) }, '＋ New trigger')),
+    (F.triggers || []).length ? null : h('p', { class: 'dim' }, 'No triggers yet.'),
     (F.triggers || []).map((t) =>
       h(
         'div',
-        { class: 'card row' },
-        h('div', { class: 'grow' }, h('b', {}, t.name || (t.kind === 'schedule' ? 'Scheduled run' : 'Reply trigger')), h('div', { class: 'dim' }, `${t.kind === 'schedule' ? `Scheduled${t.time ? ` at ${t.time}` : ''}` : 'Runs when an agent replies'}${t.lastRun ? ` · last ran ${ago(t.lastRun)}` : ''}`)),
-        h('button', { class: `chip${t.enabled ? ' on' : ''}`, onclick: () => toggleTrigger(t), 'aria-pressed': String(!!t.enabled) }, t.enabled ? 'On' : 'Off'),
+        { class: 'card' },
+        h('div', { class: 'row' }, h('b', { class: 'grow' }, t.name || (t.kind === 'schedule' ? 'Scheduled run' : 'Reply trigger')), h('button', { class: `chip${t.enabled ? ' on' : ''}`, onclick: () => toggleTrigger(t), 'aria-pressed': String(!!t.enabled) }, t.enabled ? 'On' : 'Off')),
+        h('div', { class: 'dim' }, triggerSummary(t)),
+        h('div', { class: 'row', style: 'margin-top:6px' }, t.kind === 'schedule' ? h('button', { class: 'link', onclick: () => runTriggerNow(t) }, 'Run now') : null, h('button', { class: 'link', onclick: () => openTriggerEditor(t) }, 'Edit')),
       ),
     ),
   );
@@ -1342,6 +1658,7 @@ function render() {
             'button',
             { class: S.tab === k ? 'on' : '', onclick: () => ((S.tab = k), k === 'replies' ? (S.repliesMode === 'history' ? loadHistory() : loadReplies()) : k === 'flows' ? loadFlows() : k === 'more' ? loadMore() : render()) },
             l,
+            k === 'send' && S.outbox.length ? h('span', { class: 'badge', style: 'background:#f59e0b', 'aria-label': 'messages queued' }) : null,
             k === 'flows' && pending ? h('span', { class: 'badge', 'aria-label': 'needs your OK' }) : null,
             k === 'replies' && S.replies.some((r) => r.at > S.seenReplyAt) && S.tab !== 'replies' ? h('span', { class: 'badge', style: 'background:#a78bfa' }) : null,
             k === 'more' && S.state?.proposals ? h('span', { class: 'badge', style: 'background:#a78bfa', 'aria-label': 'brief suggestions waiting' }) : null,

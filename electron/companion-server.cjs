@@ -324,6 +324,34 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       log(device, 'edited the brief', '');
       return send(res, 200, r);
     }
+    if (req.method === 'POST' && p === '/api/triggers') {
+      const body = await readJson(req);
+      const r = await handlers.saveTrigger(body);
+      log(device, 'created trigger', String(body.name ?? ''));
+      return send(res, 200, r);
+    }
+    if (req.method === 'PUT' && (m = p.match(/^\/api\/triggers\/([\w-]+)$/))) {
+      const body = await readJson(req);
+      const r = await handlers.saveTrigger({ ...body, id: m[1] });
+      log(device, 'edited trigger', String(body.name ?? m[1]));
+      return send(res, 200, r);
+    }
+    if (req.method === 'DELETE' && (m = p.match(/^\/api\/triggers\/([\w-]+)$/))) {
+      const r = await handlers.deleteTrigger(m[1]);
+      log(device, 'deleted trigger', m[1]);
+      return send(res, 200, r);
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/triggers\/([\w-]+)\/run$/))) {
+      const r = await handlers.runTrigger(m[1]);
+      log(device, 'ran a routine now', m[1]);
+      return send(res, 200, r);
+    }
+    if (req.method === 'GET' && p === '/api/activity') return send(res, 200, await handlers.activity(Number(url.searchParams.get('limit')) || 40));
+    if (req.method === 'POST' && (m = p.match(/^\/api\/panes\/([\w-]+)\/wake$/))) {
+      const r = await handlers.paneWake(m[1]);
+      log(device, 'woke a pane', m[1]);
+      return send(res, 200, r);
+    }
     if (req.method === 'POST' && (m = p.match(/^\/api\/triggers\/([\w-]+)\/toggle$/))) {
       const body = await readJson(req);
       const r = await handlers.setTriggerEnabled(m[1], !!body.enabled);
