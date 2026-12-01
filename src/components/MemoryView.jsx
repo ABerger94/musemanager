@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react';
 import { DOT, errMsg, timeAgo } from '../lib/ui.js';
 import { btn, inputCls } from './Modal.jsx';
+import MemoryMap from './MemoryMap.jsx';
 
 // Shared project memory: app-local working memory agents read/write via the muse-memory CLI (pull
 // model). Trusted agents write directly; untrusted callers (and MEM+ lines, when enabled) propose
 // and are approved here. Tier 3 is blocked on every path. The team's second brain stays canonical.
 const KINDS = ['fact', 'decision', 'open'];
-const KIND_LABEL = { fact: 'fact', decision: 'decision', open: 'open' };
-const KIND_CLS = {
+export const KIND_LABEL = { fact: 'fact', decision: 'decision', open: 'open' };
+export const KIND_CLS = {
   fact: 'bg-sky-500/15 text-sky-300',
   decision: 'bg-emerald-500/15 text-emerald-300',
   open: 'bg-amber-500/15 text-amber-300',
@@ -20,6 +21,7 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
   const [dups, setDups] = useState({}); // proposalId -> matching active entry (collision to resolve)
   const [msg, setMsg] = useState('');
   const [history, setHistory] = useState(null); // { id, chain } — the supersede chain, expanded
+  const [view, setView] = useState('list'); // 'list' | 'map' — the constellation view of the same entries
 
   const author = (slotId) => (slotId ? (byId[slotId]?.name ?? 'an agent') : 'you');
   const authorOf = (e) => e.authorLabel || author(e.slotId);
@@ -81,6 +83,20 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
       <div className="flex items-center gap-2">
         <h2 className="text-sm font-semibold">Shared memory {memory.length > 0 && <span className="text-violet-300">({memory.length})</span>}</h2>
         <span className="text-xs text-zinc-500">Working facts, decisions and open questions. Agents read it with {'{{memory}}'}.</span>
+        <span className="ml-auto flex gap-1">
+          <button
+            className={`rounded px-2 py-1 text-xs ${view === 'list' ? 'bg-zinc-700 text-zinc-100' : 'bg-zinc-800/60 text-zinc-400 hover:text-zinc-200'}`}
+            onClick={() => setView('list')}
+          >
+            List
+          </button>
+          <button
+            className={`rounded px-2 py-1 text-xs ${view === 'map' ? 'bg-zinc-700 text-zinc-100' : 'bg-zinc-800/60 text-zinc-400 hover:text-zinc-200'}`}
+            onClick={() => setView('map')}
+          >
+            Map
+          </button>
+        </span>
       </div>
       {settings && (
         <div className="mt-2 flex flex-col gap-2">
@@ -170,107 +186,111 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
       )}
 
       {/* Active entries */}
-      <ul className="mt-3 space-y-1.5">
-        {memory.map((e) => {
-          const s = byId[e.slotId];
-          const isEditing = editing?.id === e.id;
-          return (
-            <li key={e.id} className="flex items-start gap-2 rounded-md border border-zinc-800 px-3 py-2 text-sm">
-              <span className={`mt-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium ${KIND_CLS[e.kind] ?? KIND_CLS.fact}`}>
-                {KIND_LABEL[e.kind] ?? e.kind}
-              </span>
-              <span className="min-w-0 flex-1">
-                {isEditing ? (
-                  <input
-                    className={inputCls}
-                    value={editing.text}
-                    autoFocus
-                    maxLength={2000}
-                    onChange={(ev) => setEditing({ id: e.id, text: ev.target.value })}
-                    onKeyDown={(ev) => ev.key === 'Enter' && saveEdit()}
-                    aria-label="Edit entry"
-                  />
-                ) : (
-                  <>
-                    {e.pinned && (
-                      <span className="mr-1 text-violet-300" title="Pinned">
-                        📌
-                      </span>
-                    )}
-                    {e.text}
-                    <span className="block text-xs text-zinc-500">
-                      <span className="inline-flex items-center gap-1">
-                        <span className={`h-1.5 w-1.5 rounded-full ${s ? DOT[s.color] : 'bg-zinc-600'}`} />
-                        {authorOf(e)}
-                      </span>{' '}
-                      · {timeAgo(e.at)}
-                    </span>
-                    {history?.id === e.id && (
-                      <ul className="mt-1 space-y-0.5 border-l border-zinc-800 pl-2 text-xs text-zinc-500" data-testid="memory-history">
-                        {history.chain.map((h) => (
-                          <li key={h.id} className={h.status === 'active' ? 'text-zinc-300' : ''}>
-                            {h.status === 'active' ? '• now: ' : h.status === 'superseded' ? '↳ was: ' : `(${h.status}) `}
-                            {h.text} — {authorOf(h)}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </>
-                )}
-              </span>
-              {isEditing ? (
-                <>
-                  <button className={btn.outline} onClick={saveEdit}>
-                    Save
-                  </button>
-                  <button className={btn.ghost} onClick={() => setEditing(null)}>
-                    Cancel
-                  </button>
-                </>
-              ) : (
-                <span className="flex gap-1">
-                  <button
-                    className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-zinc-200"
-                    onClick={() => api.memory.pin(e.id, !e.pinned)}
-                    title={e.pinned ? 'Unpin' : 'Pin'}
-                  >
-                    {e.pinned ? 'Unpin' : 'Pin'}
-                  </button>
-                  <button
-                    className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-zinc-200"
-                    onClick={() => setEditing({ id: e.id, text: e.text })}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-zinc-200"
-                    onClick={() => showHistory(e.id)}
-                    title="Show the supersede history"
-                  >
-                    History
-                  </button>
-                  <button
-                    className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-rose-300"
-                    onClick={() => api.memory.archive(e.id)}
-                    aria-label="Archive entry"
-                  >
-                    Archive
-                  </button>
-                  <button
-                    className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-rose-400"
-                    onClick={() => hardDelete(e)}
-                    aria-label="Delete entry"
-                    title="Permanently delete (for removing sensitive data that slipped in)"
-                  >
-                    🗑
-                  </button>
+      {view === 'map' ? (
+        <MemoryMap api={api} slots={slots} />
+      ) : (
+        <ul className="mt-3 space-y-1.5">
+          {memory.map((e) => {
+            const s = byId[e.slotId];
+            const isEditing = editing?.id === e.id;
+            return (
+              <li key={e.id} className="flex items-start gap-2 rounded-md border border-zinc-800 px-3 py-2 text-sm">
+                <span className={`mt-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium ${KIND_CLS[e.kind] ?? KIND_CLS.fact}`}>
+                  {KIND_LABEL[e.kind] ?? e.kind}
                 </span>
-              )}
-            </li>
-          );
-        })}
-        {!memory.length && <li className="text-xs text-zinc-500">Nothing yet. Agents add with a MEM+: line, or add one below.</li>}
-      </ul>
+                <span className="min-w-0 flex-1">
+                  {isEditing ? (
+                    <input
+                      className={inputCls}
+                      value={editing.text}
+                      autoFocus
+                      maxLength={2000}
+                      onChange={(ev) => setEditing({ id: e.id, text: ev.target.value })}
+                      onKeyDown={(ev) => ev.key === 'Enter' && saveEdit()}
+                      aria-label="Edit entry"
+                    />
+                  ) : (
+                    <>
+                      {e.pinned && (
+                        <span className="mr-1 text-violet-300" title="Pinned">
+                          📌
+                        </span>
+                      )}
+                      {e.text}
+                      <span className="block text-xs text-zinc-500">
+                        <span className="inline-flex items-center gap-1">
+                          <span className={`h-1.5 w-1.5 rounded-full ${s ? DOT[s.color] : 'bg-zinc-600'}`} />
+                          {authorOf(e)}
+                        </span>{' '}
+                        · {timeAgo(e.at)}
+                      </span>
+                      {history?.id === e.id && (
+                        <ul className="mt-1 space-y-0.5 border-l border-zinc-800 pl-2 text-xs text-zinc-500" data-testid="memory-history">
+                          {history.chain.map((h) => (
+                            <li key={h.id} className={h.status === 'active' ? 'text-zinc-300' : ''}>
+                              {h.status === 'active' ? '• now: ' : h.status === 'superseded' ? '↳ was: ' : `(${h.status}) `}
+                              {h.text} — {authorOf(h)}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  )}
+                </span>
+                {isEditing ? (
+                  <>
+                    <button className={btn.outline} onClick={saveEdit}>
+                      Save
+                    </button>
+                    <button className={btn.ghost} onClick={() => setEditing(null)}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <span className="flex gap-1">
+                    <button
+                      className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-zinc-200"
+                      onClick={() => api.memory.pin(e.id, !e.pinned)}
+                      title={e.pinned ? 'Unpin' : 'Pin'}
+                    >
+                      {e.pinned ? 'Unpin' : 'Pin'}
+                    </button>
+                    <button
+                      className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-zinc-200"
+                      onClick={() => setEditing({ id: e.id, text: e.text })}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-zinc-200"
+                      onClick={() => showHistory(e.id)}
+                      title="Show the supersede history"
+                    >
+                      History
+                    </button>
+                    <button
+                      className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-rose-300"
+                      onClick={() => api.memory.archive(e.id)}
+                      aria-label="Archive entry"
+                    >
+                      Archive
+                    </button>
+                    <button
+                      className="rounded px-1.5 py-0.5 text-xs hover:bg-zinc-800 hover:text-rose-400"
+                      onClick={() => hardDelete(e)}
+                      aria-label="Delete entry"
+                      title="Permanently delete (for removing sensitive data that slipped in)"
+                    >
+                      🗑
+                    </button>
+                  </span>
+                )}
+              </li>
+            );
+          })}
+          {!memory.length && <li className="text-xs text-zinc-500">Nothing yet. Agents add with a MEM+: line, or add one below.</li>}
+        </ul>
+      )}
 
       {/* Add your own entry */}
       <div className="mt-3 flex flex-wrap items-center gap-2">
