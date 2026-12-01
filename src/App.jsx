@@ -13,6 +13,7 @@ import LockScreen from './components/LockScreen.jsx';
 import FlowsView from './components/FlowsView.jsx';
 import BriefView from './components/BriefView.jsx';
 import MemoryView from './components/MemoryView.jsx';
+import BoardView from './components/BoardView.jsx';
 import CaptureCheck from './components/CaptureCheck.jsx';
 import { btn } from './components/Modal.jsx';
 import { DOT, errMsg } from './lib/ui.js';
@@ -234,6 +235,9 @@ export default function App() {
               <span className="ml-1.5 rounded-full bg-violet-500/30 px-1.5 text-[10px] text-violet-200">{state.memoryProposals.length}</span>
             )}
           </button>
+          <button className={tabCls(tab === 'board')} onClick={() => setTab('board')}>
+            Board
+          </button>
           <button className={tabCls(tab === 'replies')} onClick={() => setTab('replies')}>
             Replies
             {slots.some((s) => s.status?.state === 'ready') && (
@@ -318,6 +322,12 @@ export default function App() {
         <main className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             <MemoryView api={api} slots={slots} settings={state.settings} memory={state.memory} memoryProposals={state.memoryProposals} />
+          </div>
+        </main>
+      ) : tab === 'board' ? (
+        <main className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
+            <BoardView api={api} slots={slots} />
           </div>
         </main>
       ) : tab === 'replies' ? (

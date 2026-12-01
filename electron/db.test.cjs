@@ -541,3 +541,42 @@ test('closeStaleRuns interrupts running/waiting runs, spares live ones, and says
   // A second pass finds nothing left to close.
   assert.deepEqual(db.closeStaleRuns([live]), []);
 });
+
+test('task board: create, first claim wins, owner moves it, release reopens', () => {
+  const db = fresh();
+  const t = db.createTask({ title: 'Do the thing', detail: 'details', createdBy: 'Milk VM' });
+  assert.equal(t.status, 'open');
+  const c1 = db.claimTask(t.id, { label: 'Boo VM' });
+  assert.equal(c1.status, 'claimed');
+  assert.equal(c1.task.ownerLabel, 'Boo VM');
+  const c2 = db.claimTask(t.id, { label: 'Cereal VM' });
+  assert.equal(c2.status, 'taken'); // first claim wins
+  const notOwner = db.setTaskStatus(t.id, 'done', { label: 'Cereal VM' });
+  assert.equal(notOwner.status, 'not_owner');
+  const done = db.setTaskStatus(t.id, 'done', { label: 'Boo VM' });
+  assert.equal(done.status, 'ok');
+  assert.equal(done.task.status, 'done');
+  const t2 = db.createTask({ title: 'Second' });
+  db.claimTask(t2.id, { label: 'Aeva VM' });
+  const rel = db.setTaskStatus(t2.id, 'open', { label: 'Aeva VM' });
+  assert.equal(rel.task.status, 'open');
+  assert.equal(rel.task.ownerLabel, null);
+  assert.equal(db.claimTask(99999, { label: 'X VM' }).status, 'gone');
+});
+
+test('task board: stale claims are swept with the previous owner attached', () => {
+  const db = fresh();
+  const t = db.createTask({ title: 'Aging claim' });
+  db.claimTask(t.id, { label: 'Boo VM' });
+  const freshClaim = db.createTask({ title: 'Fresh claim' });
+  db.claimTask(freshClaim.id, { label: 'Cereal VM' });
+  // The fake clock advances 1000ms per now() call; a 1ms horizon sweeps only the older claim
+  // once enough calls have passed — sweep with a horizon between the two claims' ages.
+  const swept = db.sweepStaleTasks(2500);
+  assert.equal(swept.length, 1);
+  assert.equal(swept[0].id, t.id);
+  assert.equal(swept[0].ownerLabel, 'Boo VM'); // previous owner preserved for notification
+  assert.equal(db.getTask(t.id).status, 'open');
+  assert.equal(db.getTask(t.id).ownerLabel, null);
+  assert.equal(db.getTask(freshClaim.id).status, 'claimed');
+});
