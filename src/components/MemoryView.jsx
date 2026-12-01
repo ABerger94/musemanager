@@ -185,7 +185,7 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
                     className={inputCls}
                     value={editing.text}
                     autoFocus
-                    maxLength={280}
+                    maxLength={2000}
                     onChange={(ev) => setEditing({ id: e.id, text: ev.target.value })}
                     onKeyDown={(ev) => ev.key === 'Enter' && saveEdit()}
                     aria-label="Edit entry"
@@ -284,7 +284,7 @@ export default function MemoryView({ api, slots, settings, memory, memoryProposa
         <input
           className={`${inputCls} min-w-0 flex-1`}
           value={draft.text}
-          maxLength={280}
+          maxLength={2000}
           placeholder="Add a fact, decision or open question…"
           onChange={(e) => setDraft((d) => ({ ...d, text: e.target.value }))}
           onKeyDown={(e) => e.key === 'Enter' && add()}

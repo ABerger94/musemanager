@@ -343,12 +343,14 @@ test('shared memory: proposals, (target,text) dedup, surfaced duplicates, pin/ar
   const op = db.listMemoryProposals()[0];
   assert.equal(db.decideMemoryProposal(op.id, false).status, 'rejected');
   assert.equal(db.listMemoryProposals().length, 0);
-  // kinds are validated; unknown kind falls back to 'fact'; text capped at 280
+  // kinds are validated; unknown kind falls back to 'fact'; a long entry is stored in full
   const id = db.addMemory(null, 'bogus', 'x'.repeat(400));
   const e = db.getMemory(id);
   assert.equal(e.kind, 'fact');
-  assert.equal(e.text.length, 280);
+  assert.equal(e.text.length, 400);
   assert.equal(e.slotId, null);
+  // the human/accept path keeps a slice backstop at the 2000-char cap
+  assert.equal(db.getMemory(db.addMemory(null, 'fact', 'y'.repeat(2500))).text.length, 2000);
 });
 
 test('memory entries survive their author being deleted (no FK)', () => {
@@ -396,6 +398,14 @@ test('pull memory: direct writes, collision surfacing, supersede invariant, trus
   assert.equal(db.listMemory().length, 2);
   // money is blocked on the direct path
   assert.throws(() => db.addMemoryDirect('Milk', 'fact', 'we spent $5,000 on ads'), /sensitive/);
+  // a long direct write is stored in full; over the cap it is rejected (too_long), never silently cut
+  const longOk = db.addMemoryDirect('Milk', 'decision', 'q'.repeat(800), { keepBoth: true });
+  assert.equal(longOk.status, 'added');
+  assert.equal(longOk.entry.text.length, 800);
+  const over = db.addMemoryDirect('Milk', 'fact', 'z'.repeat(2500), { keepBoth: true });
+  assert.equal(over.status, 'too_long');
+  assert.equal(over.max, 2000);
+  assert.equal(db.listMemory().length, 3); // the rejected write added nothing
 
   // supersede: single active, old deactivated, chain linked
   const base = db.addMemoryDirect('Milk', 'fact', 'release is in March', { keepBoth: true }).entry;
