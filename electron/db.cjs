@@ -12,7 +12,7 @@ const MAX_PANES = 9;
 
 const COLORS = ['violet', 'sky', 'emerald', 'amber', 'rose', 'fuchsia', 'teal', 'orange', 'lime', 'indigo'];
 const MEMORY_KINDS = ['fact', 'decision', 'open'];
-const MEMORY_MAX = 280; // one entry stays short enough to read; enforced at every write
+const MEMORY_MAX = 2000; // generous upper bound so real entries are stored in full; over this is rejected, never silently cut
 const MEMORY_PROPOSALS_PER_HOUR = 20; // extraction cap: proposals one author may file per hour
 const memKind = (k) => (MEMORY_KINDS.includes(k) ? k : 'fact');
 const mapMem = (e) =>
@@ -989,8 +989,9 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     // Un-gated direct write by a trusted caller (author comes from the authenticated token, never the
     // caller). Uses the stricter scanDirect (money blocked); a near-duplicate is SURFACED, not written.
     addMemoryDirect(authorLabel, kind, text, { keepBoth = false } = {}) {
-      const t = String(text).trim().slice(0, MEMORY_MAX);
+      const t = String(text).trim();
       if (!t) return { status: 'empty' };
+      if (t.length > MEMORY_MAX) return { status: 'too_long', max: MEMORY_MAX, length: t.length };
       const t3 = tier3.scanDirect(t);
       if (t3) throw Object.assign(new Error(`That looks like sensitive (${t3.category}) data, which can't go in shared memory.`), { tier3: t3.category });
       if (!keepBoth) {
@@ -1008,8 +1009,9 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     // if it was already superseded (another writer won the race), returns the current active entry so
     // the caller can re-target — never last-writer-wins, never two active entries in one chain.
     supersedeMemory(targetId, authorLabel, kind, text) {
-      const t = String(text).trim().slice(0, MEMORY_MAX);
+      const t = String(text).trim();
       if (!t) return { status: 'empty' };
+      if (t.length > MEMORY_MAX) return { status: 'too_long', max: MEMORY_MAX, length: t.length };
       const t3 = tier3.scanDirect(t);
       if (t3) throw Object.assign(new Error(`That looks like sensitive (${t3.category}) data, which can't go in shared memory.`), { tier3: t3.category });
       db.exec('BEGIN');

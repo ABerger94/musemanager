@@ -56,6 +56,11 @@ function parse(argv) {
 }
 
 const out = (v) => process.stdout.write(`${typeof v === 'string' ? v : JSON.stringify(v, null, 2)}\n`);
+// A write result that the server rejected for length is never silently stored — fail loudly.
+const writeOut = (r) =>
+  r && r.status === 'too_long'
+    ? die(`entry too long (${r.length} chars, max ${r.max}). Nothing was recorded — shorten it or split it across entries.`)
+    : out(r);
 const query = (o) =>
   Object.entries(o)
     .filter(([, v]) => v != null && v !== '')
@@ -112,12 +117,14 @@ async function main() {
       return out(await api(`/api/memory/${Number(pos[0])}`));
     case 'add':
       if (!pos[0] && !flags.text) die('usage: muse-memory add --kind <k> "<text>" [--keep-both]');
-      return out(
+      return writeOut(
         await api('/api/memory/add', { method: 'POST', json: { kind: flags.kind || 'fact', text: flags.text || pos[0], keepBoth: !!flags.keepBoth } }),
       );
     case 'supersede':
       if (!pos[0]) die('usage: muse-memory supersede <id> --kind <k> "<text>"');
-      return out(await api('/api/memory/supersede', { method: 'POST', json: { id: Number(pos[0]), kind: flags.kind || 'fact', text: flags.text || pos[1] } }));
+      return writeOut(
+        await api('/api/memory/supersede', { method: 'POST', json: { id: Number(pos[0]), kind: flags.kind || 'fact', text: flags.text || pos[1] } }),
+      );
     case 'propose':
       if (!pos[0] && !flags.text) die('usage: muse-memory propose --kind <k> "<text>"');
       return out(await api('/api/memory/propose', { method: 'POST', json: { kind: flags.kind || 'fact', text: flags.text || pos[0] } }));

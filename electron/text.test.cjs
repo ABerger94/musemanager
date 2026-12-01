@@ -25,8 +25,13 @@ test('memory proposals: kinds, trailing-quote trim, cap at extraction, ignores p
     { kind: 'decision', text: 'ship Firefox', truncated: false },
     { kind: 'open', text: 'which tz?', truncated: false },
   ]);
-  const long = findMemoryProposals('MEM+: ' + 'x'.repeat(300))[0];
-  assert.equal(long.text.length, 280);
+  // a normal multi-sentence line is kept in full (no truncation under the 2000-char cap)
+  const full = findMemoryProposals('MEM+: ' + 'x'.repeat(300))[0];
+  assert.equal(full.text.length, 300);
+  assert.equal(full.truncated, false);
+  // only an entry over the cap is truncated, and it is flagged (never silently cut)
+  const long = findMemoryProposals('MEM+: ' + 'x'.repeat(2500))[0];
+  assert.equal(long.text.length, 2000);
   assert.equal(long.truncated, true);
 });
 

@@ -37,9 +37,10 @@ const findProposals = (reply) => [...String(reply ?? '').matchAll(/^\s*BRIEF\+:\
 
 // Shared-memory suggestions in a reply:
 //   "MEM+: <fact>"  "MEM+decision: <choice>"  "MEM+open: <question>"
-// -> [{ kind, text, truncated }]. The 280-char cap is applied HERE, at extraction, so what
+// -> [{ kind, text, truncated }]. The length cap is applied HERE, at extraction, so what
 // lands in the review queue is byte-for-byte what can enter memory (never trimmed after accept).
-const MEMORY_MAX = 280;
+// A `truncated` entry is flagged in the queue, never silently cut.
+const MEMORY_MAX = 2000;
 const findMemoryProposals = (reply) =>
   [...String(reply ?? '').matchAll(/^\s*MEM\+(decision|open)?:\s*(.+)$/gim)]
     .map((m) => {
