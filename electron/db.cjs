@@ -15,6 +15,23 @@ const MEMORY_KINDS = ['fact', 'decision', 'open'];
 const MEMORY_MAX = 2000; // generous upper bound so real entries are stored in full; over this is rejected, never silently cut
 const MEMORY_PROPOSALS_PER_HOUR = 20; // extraction cap: proposals one author may file per hour
 const memKind = (k) => (MEMORY_KINDS.includes(k) ? k : 'fact');
+const TASK_STATUSES = ['open', 'claimed', 'done', 'blocked'];
+const TASK_STALE_MS = 4 * 3_600_000; // a claim untouched for 4h goes stale (team rule)
+const mapTask = (t) =>
+  t
+    ? {
+        id: t.id,
+        title: t.title,
+        detail: t.detail ?? '',
+        status: t.status,
+        ownerLabel: t.owner_label ?? null,
+        ownerSlotId: t.owner_slot_id ?? null,
+        createdBy: t.created_by ?? null,
+        createdAt: t.created_at,
+        claimedAt: t.claimed_at ?? null,
+        updatedAt: t.updated_at,
+      }
+    : null;
 const mapMem = (e) =>
   e
     ? {
@@ -205,6 +222,25 @@ const MIGRATIONS = [
   ALTER TABLE memory ADD COLUMN updated_at INTEGER;
   ALTER TABLE companion_devices ADD COLUMN trusted INTEGER NOT NULL DEFAULT 1;
   `,
+  // v13: team task board — machine-readable claims/owners/status the agents query over the
+  //      companion API instead of prose in a doc. owner_label is the claiming device label
+  //      (author binding, same rule as memory); owner_slot_id is set when the claim comes
+  //      from a pane. A claim untouched for 4h goes stale and is released by the sweep.
+  `
+  CREATE TABLE tasks (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',
+    owner_label TEXT,
+    owner_slot_id TEXT,
+    created_by TEXT,
+    created_at INTEGER NOT NULL,
+    claimed_at INTEGER,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX tasks_status ON tasks(status, id DESC);
+  `,
 ];
 
 const DEFAULT_SLOTS = [
@@ -385,6 +421,8 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         companionHttps: api.getSetting('companionHttps', false),
         replyWaitMin: api.getSetting('replyWaitMin', 10), // how long to wait for a reply to start
         pushPreview: api.getSetting('pushPreview', false), // show reply text in phone notifications
+        folderWatch: api.getSetting('folderWatch', true), // wake an agent when a file lands in their shared-folder inbox
+        sharedFolderPath: api.getSetting('sharedFolderPath', 'E:\\agent-shared'), // the team's shared folder on this machine
       };
     },
     updateSettings(patch = {}) {
@@ -400,7 +438,14 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       if ('mentionMaxHops' in patch) api.setSetting('mentionMaxHops', Math.max(1, Math.min(10, Number(patch.mentionMaxHops) || 3)));
       if ('autoUpdate' in patch) api.setSetting('autoUpdate', !!patch.autoUpdate);
       if ('replyWaitMin' in patch) api.setSetting('replyWaitMin', Math.max(1, Math.min(60, Number(patch.replyWaitMin) || 10)));
-      for (const k of ['companionHttps', 'pushPreview']) if (k in patch) api.setSetting(k, !!patch[k]);
+      for (const k of ['companionHttps', 'pushPreview', 'folderWatch']) if (k in patch) api.setSetting(k, !!patch[k]);
+      if ('sharedFolderPath' in patch)
+        api.setSetting(
+          'sharedFolderPath',
+          String(patch.sharedFolderPath ?? '')
+            .trim()
+            .slice(0, 260),
+        );
       if ('notifyOnDone' in patch) api.setSetting('notifyOnDone', !!patch.notifyOnDone);
       for (const k of ['composerSelector', 'sendSelector', 'replySelector', 'busySelector', 'fileInputSelector']) {
         if (k in patch)
@@ -857,7 +902,7 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     similarMemory(text) {
       const t = String(text ?? '');
       for (const e of db.prepare("SELECT * FROM memory WHERE status = 'active'").all()) {
-        if (similarity(e.text, t) >= 0.9) return { id: e.id, slotId: e.slot_id, kind: e.kind, text: e.text, at: e.at };
+        if (similarity(e.text, t) >= 0.9) return { id: e.id, slotId: e.slot_id, authorLabel: e.author_label ?? null, kind: e.kind, text: e.text, at: e.at };
       }
       return null;
     },
@@ -1064,6 +1109,68 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     },
     setDeviceTrusted(deviceId, on) {
       db.prepare('UPDATE companion_devices SET trusted = ? WHERE id = ?').run(on ? 1 : 0, deviceId);
+    },
+
+    // ---- team task board (v13): claims and status as data, not doc prose.
+    // First claim wins, atomically; a claim untouched for TASK_STALE_MS is released by the sweep.
+    listTasks({ status = null } = {}) {
+      const rows = status
+        ? db.prepare('SELECT * FROM tasks WHERE status = ? ORDER BY id DESC').all(status)
+        : db.prepare('SELECT * FROM tasks ORDER BY id DESC').all();
+      return rows.map(mapTask);
+    },
+    getTask(id) {
+      const t = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
+      return t ? mapTask(t) : null;
+    },
+    createTask({ title, detail = '', createdBy = null } = {}) {
+      const t = String(title ?? '')
+        .trim()
+        .slice(0, 300);
+      if (!t) return null;
+      const id = Number(
+        db
+          .prepare('INSERT INTO tasks (title, detail, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(t, String(detail ?? '').slice(0, 4000), 'open', createdBy, now(), now()).lastInsertRowid,
+      );
+      return api.getTask(id);
+    },
+    // Atomic first-claim-wins: the UPDATE only lands while the task is still open, so two
+    // agents racing the same task can never both own it.
+    claimTask(id, { label = null, slotId = null } = {}) {
+      const r = db
+        .prepare("UPDATE tasks SET status = 'claimed', owner_label = ?, owner_slot_id = ?, claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'open'")
+        .run(label, slotId, now(), now(), id);
+      if (r.changes === 0) {
+        const t = api.getTask(id);
+        return t ? { status: 'taken', task: t } : { status: 'gone' };
+      }
+      return { status: 'claimed', task: api.getTask(id) };
+    },
+    setTaskStatus(id, status, { label = null } = {}) {
+      if (!TASK_STATUSES.includes(status)) return { status: 'bad_status' };
+      const t = api.getTask(id);
+      if (!t) return { status: 'gone' };
+      // Only the owner may move a claimed task; an open task may be blocked/reopened by anyone.
+      if (label && t.ownerLabel && t.ownerLabel !== label && t.status === 'claimed') return { status: 'not_owner', task: t };
+      if (status === 'open') {
+        db.prepare("UPDATE tasks SET status = 'open', owner_label = NULL, owner_slot_id = NULL, claimed_at = NULL, updated_at = ? WHERE id = ?").run(now(), id);
+      } else {
+        db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?').run(status, now(), id);
+      }
+      return { status: 'ok', task: api.getTask(id) };
+    },
+    // Release claims untouched for maxAgeMs (default 4h, the team's stale-claim rule).
+    // Returns the swept tasks with their previous owner still attached, for notification.
+    sweepStaleTasks(maxAgeMs = TASK_STALE_MS) {
+      const cutoff = now() - maxAgeMs;
+      const stale = db.prepare("SELECT * FROM tasks WHERE status = 'claimed' AND claimed_at IS NOT NULL AND claimed_at < ?").all(cutoff).map(mapTask);
+      for (const t of stale) {
+        db.prepare(
+          "UPDATE tasks SET status = 'open', owner_label = NULL, owner_slot_id = NULL, claimed_at = NULL, updated_at = ? WHERE id = ? AND status = 'claimed'",
+        ).run(now(), t.id);
+      }
+      return stale;
     },
 
     // ---- shared shelf of files (saved replies etc.)
@@ -1369,6 +1476,10 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     },
     countActivity(kind, since) {
       return db.prepare('SELECT COUNT(*) n FROM activity WHERE kind = ? AND at >= ?').get(kind, since).n;
+    },
+    lastActivityAt(slotId) {
+      const r = db.prepare('SELECT MAX(at) m FROM activity WHERE slot_id = ?').get(slotId);
+      return r?.m ?? null;
     },
     // Filters: one account, since a time, and free-text search over the event, its detail and the account name.
     listActivity({ slotId = null, limit = 50, since = 0, search = '' } = {}) {

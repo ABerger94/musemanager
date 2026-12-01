@@ -144,6 +144,15 @@ contextBridge.exposeInMainWorld('muse', {
     history: (id) => invoke('memory:history', id),
     hardDelete: (id) => invoke('memory:hardDelete', id),
   },
+  tasks: {
+    list: (status) => invoke('tasks:list', status),
+    create: (t) => invoke('tasks:create', t),
+    claim: (id, slotId) => invoke('tasks:claim', { id, slotId }),
+    status: (id, status) => invoke('tasks:status', { id, status }),
+  },
+  presence: {
+    get: () => invoke('presence:get'),
+  },
   companion: {
     state: () => invoke('companion:state'),
     setEnabled: (on) => invoke('companion:setEnabled', on),

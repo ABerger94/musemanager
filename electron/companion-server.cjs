@@ -312,6 +312,26 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       log(device, 'proposed memory', '');
       return send(res, 200, r);
     }
+    // Team task board + presence: claims are bound to the authenticated device, never the body.
+    if (req.method === 'GET' && p === '/api/tasks') return send(res, 200, await handlers.tasksList(url.searchParams.get('status') || null));
+    if (req.method === 'POST' && p === '/api/tasks') {
+      const b = await readJson(req);
+      const r = await handlers.tasksCreate(device, { title: String(b.title ?? ''), detail: String(b.detail ?? '') });
+      log(device, 'created a task', r.status);
+      return send(res, 200, r);
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/claim$/))) {
+      const r = await handlers.tasksClaim(device, Number(m[1]));
+      log(device, 'claimed a task', `#${m[1]} ${r.status}`);
+      return send(res, 200, r);
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/status$/))) {
+      const b = await readJson(req);
+      const r = await handlers.tasksStatus(device, Number(m[1]), String(b.status ?? ''));
+      log(device, 'moved a task', `#${m[1]} ${r.status}`);
+      return send(res, 200, r);
+    }
+    if (req.method === 'GET' && p === '/api/presence') return send(res, 200, await handlers.presence());
 
     // Push notifications for this phone
     if (req.method === 'GET' && p === '/api/push/key') return send(res, 200, { publicKey: await handlers.pushKey() });

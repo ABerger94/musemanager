@@ -21,6 +21,7 @@ const { createCompanionAuth } = require('./companion-auth.cjs');
 const { createCompanionServer, resolveTailscaleIPv4, PORT: COMPANION_PORT } = require('./companion-server.cjs');
 const webpush = require('./webpush.cjs');
 const { ensureCertificate } = require('./tailscale-tls.cjs');
+const { createFileWatcher, buildFileMessage } = require('./watcher.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -50,6 +51,7 @@ let delivery;
 let runner;
 let companion;
 let companionAuth;
+let folderWatcher;
 
 // Files you've added to the broadcast box. Only these can be attached to a Muse page:
 // ones you picked, dropped or pasted (pasted ones are saved to a temporary outbox first).
@@ -146,6 +148,51 @@ function startBroadcast({ text: rawText, slotIds, filePaths = [] }) {
     return results;
   })();
   return { broadcastId, ids, done };
+}
+
+// ---- team interconnection helpers (wake-ups, memory pings, presence) ----
+// Resolve who authored something to the slot that should hear about it. Memory entries carry
+// either a slot id (pane-era writes) or a device author label ("Milk VM"); the label's first
+// word is the agent's name.
+function slotForAuthor({ label = null, slotId = null } = {}) {
+  if (slotId && db.getSlot(slotId)) return db.getSlot(slotId);
+  if (!label) return null;
+  const first = String(label).trim().split(/\s+/)[0].toLowerCase();
+  return db.listSlots().find((s) => s.name.toLowerCase() === first) ?? null;
+}
+
+// One-off messages into agents' panes, outside any user-composed broadcast. Fire-and-forget:
+// a failed ping is logged, never thrown into the caller's request.
+function pingBroadcast(slotIds, text) {
+  const ids = (slotIds ?? []).filter(Boolean);
+  if (!ids.length) return;
+  try {
+    const { done } = startBroadcast({ text, slotIds: ids });
+    done.catch(() => {});
+  } catch (e) {
+    db.logActivity(null, 'ping_failed', e.message);
+  }
+}
+function pingAgent(slotId, text) {
+  if (slotId) pingBroadcast([slotId], text);
+}
+
+// Presence is derived, not reported: pane state + last activity + the task the agent
+// currently owns on the board. Nothing for an agent to remember to update.
+function buildPresence() {
+  const claimed = db.listTasks({ status: 'claimed' });
+  return db.listSlots().map((s) => {
+    const task = claimed.find((t) => t.ownerSlotId === s.id || (t.ownerLabel && slotForAuthor({ label: t.ownerLabel })?.id === s.id));
+    return {
+      slotId: s.id,
+      name: s.name,
+      color: s.color,
+      signedIn: !!s.signedIn,
+      state: monitor.statusOf(s.id).state,
+      lastActivityAt: db.lastActivityAt(s.id),
+      currentTask: task ? { id: task.id, title: task.title } : null,
+    };
+  });
 }
 
 async function rereadReply(broadcastId, slotId) {
@@ -354,6 +401,16 @@ function companionHandlers() {
         if (db.isDeviceTrusted(device.id)) {
           const r = db.addMemoryDirect(device.label, kind, text, { keepBoth: !!keepBoth });
           emitChanged();
+          // Collision routing: the author of the near-duplicate hears about it too, so the
+          // two versions get reconciled by the people who wrote them, not silently by one.
+          if (r.status === 'collision' && r.match) {
+            const author = slotForAuthor({ label: r.match.authorLabel, slotId: r.match.slotId });
+            if (author && r.match.authorLabel !== device.label)
+              pingAgent(
+                author.id,
+                `Team memory: ${device.label} just tried to add an entry that near-duplicates your entry #${r.match.id} ("${String(r.match.text).slice(0, 100)}"). It was surfaced to them as a collision and NOT written. No action needed unless the two should be reconciled.`,
+              );
+          }
           return r;
         }
         const p = db.addMemoryProposal(null, kind, text);
@@ -367,8 +424,18 @@ function companionHandlers() {
     memorySupersede: (device, { id, kind, text } = {}) => {
       if (!db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       try {
+        const before = db.getMemory(id);
         const r = db.supersedeMemory(id, device.label, kind, text);
         emitChanged();
+        // Memory-change ping: the original author learns their entry was replaced, and by whom.
+        if (r.status === 'superseded' && before) {
+          const author = slotForAuthor({ label: before.authorLabel, slotId: before.slotId });
+          if (author && before.authorLabel !== device.label)
+            pingAgent(
+              author.id,
+              `Team memory update: ${device.label} superseded your entry #${before.id} ("${String(before.text).slice(0, 100)}") — the new entry is #${r.entry.id}. Search the team memory for the current wording if it affects your work.`,
+            );
+        }
         return r;
       } catch (e) {
         if (e.tier3) return { status: 'blocked', category: e.tier3 };
@@ -380,6 +447,24 @@ function companionHandlers() {
       emitChanged();
       return p && p.blocked ? { status: 'blocked', category: p.category } : { status: 'proposed' };
     },
+    // ---- team task board + presence (agents over the API; author = the device label) ----
+    tasksList: (status) => db.listTasks({ status: status || null }),
+    tasksCreate: (device, { title, detail } = {}) => {
+      const t = db.createTask({ title, detail, createdBy: device?.label ?? null });
+      emitChanged();
+      return t ? { status: 'created', task: t } : { status: 'empty' };
+    },
+    tasksClaim: (device, id) => {
+      const r = db.claimTask(id, { label: device?.label ?? null });
+      emitChanged();
+      return r;
+    },
+    tasksStatus: (device, id, status) => {
+      const r = db.setTaskStatus(id, String(status ?? ''), { label: device?.label ?? null });
+      emitChanged();
+      return r;
+    },
+    presence: () => buildPresence(),
     // ---- phone-side management (companion build-out: flow editor, brief editor, triggers, templates) ----
     saveFlow: (body) => {
       try {
@@ -1121,6 +1206,25 @@ function registerIpc() {
     emitChanged();
     return e;
   });
+  // Team task board (desktop side): the human can post, claim for an agent, and move tasks;
+  // agents do the same over the companion API with their device label as the owner.
+  handle('tasks:list', (status) => db.listTasks({ status: status || null }));
+  handle('tasks:create', ({ title, detail } = {}) => {
+    const t = db.createTask({ title, detail, createdBy: 'desktop' });
+    emitChanged();
+    return t;
+  });
+  handle('tasks:claim', ({ id, slotId } = {}) => {
+    const r = db.claimTask(id, { slotId: slotId ?? null });
+    emitChanged();
+    return r;
+  });
+  handle('tasks:status', ({ id, status } = {}) => {
+    const r = db.setTaskStatus(id, String(status ?? ''), {});
+    emitChanged();
+    return r;
+  });
+  handle('presence:get', () => buildPresence());
   handle('companion:setTrusted', (id, on) => {
     db.setDeviceTrusted(id, !!on);
     emitChanged();
@@ -1487,6 +1591,63 @@ app.whenReady().then(async () => {
   profiles.refreshAll().catch(() => {});
   // Sign-in watchdog: re-check every few minutes so a dropped account shows up before you broadcast to it.
   setInterval(() => profiles.refreshAll().catch(() => {}), 5 * 60_000);
+  // Shared-folder wake-ups: a file landing in an agent's inbox (or in common\) pings them at
+  // once, instead of waiting for the next channel-doc check-in. Agents are the slots with a
+  // matching to-<name> folder; if none match, every non-backup slot counts as an agent.
+  try {
+    const st = db.getSettings();
+    if (st.folderWatch && st.sharedFolderPath && fs.existsSync(st.sharedFolderPath)) {
+      const dir = st.sharedFolderPath;
+      const agentIds = () => {
+        let suffixes = [];
+        try {
+          suffixes = fs
+            .readdirSync(dir)
+            .filter((n) => /^to-/i.test(n))
+            .map((n) => n.slice(3).toLowerCase());
+        } catch {}
+        const slots = db.listSlots().filter((x) => !x.isBackup);
+        const matched = slots.filter((x) => suffixes.includes(x.name.toLowerCase()));
+        return (matched.length ? matched : slots).map((x) => x.id);
+      };
+      folderWatcher = createFileWatcher({
+        dir,
+        onEvent: (ev) => {
+          try {
+            if (ev.kind === 'common') {
+              const ids = agentIds();
+              if (ids.length) pingBroadcast(ids, buildFileMessage(ev));
+            } else {
+              const slot = db.listSlots().find((x) => x.name.toLowerCase() === ev.agent);
+              if (slot) pingBroadcast([slot.id], buildFileMessage({ ...ev, agentName: slot.name }));
+            }
+            db.logActivity(null, 'folder_wake', ev.rel);
+          } catch (e) {
+            db.logActivity(null, 'folder_wake_failed', e.message);
+          }
+        },
+      });
+      if (!folderWatcher.ok) db.logActivity(null, 'folder_watch_off', dir);
+    }
+  } catch (e) {
+    db.logActivity(null, 'folder_watch_failed', e.message);
+  }
+  // Stale-claim sweep: a board claim untouched for 4h is released and the owner is told.
+  setInterval(() => {
+    try {
+      const swept = db.sweepStaleTasks();
+      for (const t of swept) {
+        const slot = slotForAuthor({ label: t.ownerLabel, slotId: t.ownerSlotId });
+        if (slot)
+          pingAgent(
+            slot.id,
+            `Task board: your claim on #${t.id} "${t.title}" went stale (untouched for 4 hours) and was released back to open. Claim it again if you are still on it.`,
+          );
+        db.logActivity(t.ownerSlotId ?? null, 'task_stale_released', `#${t.id} ${t.title}`);
+      }
+      if (swept.length) emitChanged();
+    } catch {}
+  }, 15 * 60_000);
   // Put idle background panes to sleep (Settings → "Sleep idle panes after").
   setInterval(
     () => {

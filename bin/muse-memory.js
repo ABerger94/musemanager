@@ -128,8 +128,30 @@ async function main() {
     case 'propose':
       if (!pos[0] && !flags.text) die('usage: muse-memory propose --kind <k> "<text>"');
       return out(await api('/api/memory/propose', { method: 'POST', json: { kind: flags.kind || 'fact', text: flags.text || pos[0] } }));
+    // Team task board: claim before work (first claim wins); a claim untouched 4h is released.
+    case 'tasks':
+      return out(await api(`/api/tasks?${query({ status: flags.status })}`));
+    case 'task-add':
+      if (!pos[0] && !flags.title) die('usage: muse-memory task-add "<title>" [--detail "<detail>"]');
+      return out(await api('/api/tasks', { method: 'POST', json: { title: flags.title || pos[0], detail: flags.detail || pos[1] || '' } }));
+    case 'task-claim':
+      if (!pos[0]) die('usage: muse-memory task-claim <id>');
+      return out(await api(`/api/tasks/${Number(pos[0])}/claim`, { method: 'POST', json: {} }));
+    case 'task-done':
+      if (!pos[0]) die('usage: muse-memory task-done <id>');
+      return out(await api(`/api/tasks/${Number(pos[0])}/status`, { method: 'POST', json: { status: 'done' } }));
+    case 'task-block':
+      if (!pos[0]) die('usage: muse-memory task-block <id>');
+      return out(await api(`/api/tasks/${Number(pos[0])}/status`, { method: 'POST', json: { status: 'blocked' } }));
+    case 'task-release':
+      if (!pos[0]) die('usage: muse-memory task-release <id>');
+      return out(await api(`/api/tasks/${Number(pos[0])}/status`, { method: 'POST', json: { status: 'open' } }));
+    case 'presence':
+      return out(await api('/api/presence'));
     default:
-      die('commands: pair | whoami | search | list | get | add | supersede | propose');
+      die(
+        'commands: pair | whoami | search | list | get | add | supersede | propose | tasks | task-add | task-claim | task-done | task-block | task-release | presence',
+      );
   }
 }
 
