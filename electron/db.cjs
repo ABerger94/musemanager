@@ -19,6 +19,9 @@ const TASK_STATUSES = ['open', 'claimed', 'done', 'blocked'];
 const TASK_STALE_MS = 4 * 3_600_000; // a claim untouched for 4h goes stale (team rule)
 const TASK_TITLE_MAX = 300; // a title longer than this is rejected, not silently cut (like memory)
 const TASK_DETAIL_MAX = 4000;
+const MESSAGE_MAX = 2000; // one direct message; over this is rejected, never silently cut (like memory)
+const MESSAGE_MAX_HOPS = 3; // the same hand-off cap as mentions, so relayed chains can't loop
+const MESSAGES_PER_HOUR = 30; // rate limit per sending device
 const mapTask = (t) =>
   t
     ? {
@@ -32,6 +35,19 @@ const mapTask = (t) =>
         createdAt: t.created_at,
         claimedAt: t.claimed_at ?? null,
         updatedAt: t.updated_at,
+      }
+    : null;
+const mapMessage = (m) =>
+  m
+    ? {
+        id: m.id,
+        fromLabel: m.from_label,
+        toSlot: m.to_slot,
+        text: m.text,
+        hop: m.hop,
+        status: m.status,
+        at: m.at,
+        deliveredAt: m.delivered_at ?? null,
       }
     : null;
 const mapMem = (e) =>
@@ -242,6 +258,23 @@ const MIGRATIONS = [
     updated_at INTEGER NOT NULL
   );
   CREATE INDEX tasks_status ON tasks(status, id DESC);
+  `,
+  // v14: direct agent-to-agent messages through the server (B1). from_label is the authenticated
+  //      device (author binding, same rule as memory/tasks); to_slot is the recipient account. A
+  //      message is 'queued' until it's typed into the recipient's pane ('delivered'), so one that
+  //      can't be delivered yet (pane down, app was closed) is kept and retried / read via inbox.
+  `
+  CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    from_label TEXT NOT NULL,
+    to_slot TEXT NOT NULL,
+    text TEXT NOT NULL,
+    hop INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'queued',
+    at INTEGER NOT NULL,
+    delivered_at INTEGER
+  );
+  CREATE INDEX messages_inbox ON messages(to_slot, status, id DESC);
   `,
 ];
 
@@ -1193,6 +1226,48 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       return stale;
     },
 
+    // ---- direct agent-to-agent messages (B1). Validation mirrors un-gated memory writes:
+    // empty / over-length rejected (never cut), Tier 3 blocked on the money-strict direct path.
+    // Returns { status: 'queued'|'empty'|'too_long'|'blocked', message?, ... }.
+    addMessage({ fromLabel, toSlot, text, hop = 1 } = {}) {
+      const t = String(text ?? '').trim();
+      if (!t) return { status: 'empty' };
+      if (t.length > MESSAGE_MAX) return { status: 'too_long', max: MESSAGE_MAX, length: t.length };
+      const t3 = tier3.scanDirect(t);
+      if (t3) return { status: 'blocked', category: t3.category };
+      const id = Number(
+        db
+          .prepare("INSERT INTO messages (from_label, to_slot, text, hop, status, at) VALUES (?, ?, ?, ?, 'queued', ?)")
+          .run(String(fromLabel ?? ''), String(toSlot), t, Math.max(1, Number(hop) || 1), now()).lastInsertRowid,
+      );
+      return { status: 'queued', message: mapMessage(db.prepare('SELECT * FROM messages WHERE id = ?').get(id)) };
+    },
+    getMessage(id) {
+      return mapMessage(db.prepare('SELECT * FROM messages WHERE id = ?').get(id));
+    },
+    // An agent's pending inbox (messages not yet delivered into its pane), newest first.
+    listInbox(toSlot, { status = 'queued', limit = 50 } = {}) {
+      const lim = Math.max(1, Math.min(500, Number(limit) || 50));
+      const rows = status
+        ? db.prepare('SELECT * FROM messages WHERE to_slot = ? AND status = ? ORDER BY id DESC LIMIT ?').all(String(toSlot), status, lim)
+        : db.prepare('SELECT * FROM messages WHERE to_slot = ? ORDER BY id DESC LIMIT ?').all(String(toSlot), lim);
+      return rows.map(mapMessage);
+    },
+    // All still-queued messages (any recipient), oldest first — the retry/flush worklist.
+    pendingMessages({ limit = 200 } = {}) {
+      const lim = Math.max(1, Math.min(1000, Number(limit) || 200));
+      return db.prepare("SELECT * FROM messages WHERE status = 'queued' ORDER BY id ASC LIMIT ?").all(lim).map(mapMessage);
+    },
+    setMessageStatus(id, status) {
+      const s = ['queued', 'delivered', 'failed'].includes(status) ? status : 'queued';
+      db.prepare('UPDATE messages SET status = ?, delivered_at = ? WHERE id = ?').run(s, s === 'delivered' ? now() : null, id);
+      return api.getMessage(id);
+    },
+    // How many messages a device has sent since `since` (for the per-device/hour rate limit).
+    countMessagesFrom(fromLabel, since = 0) {
+      return db.prepare('SELECT COUNT(*) c FROM messages WHERE from_label = ? AND at >= ?').get(String(fromLabel ?? ''), Number(since) || 0).c;
+    },
+
     // ---- shared shelf of files (saved replies etc.)
     addSharedFile({ name, path, source = '' }) {
       return Number(db.prepare('INSERT INTO shared_files (name, path, source, at) VALUES (?, ?, ?, ?)').run(name, path, source, now()).lastInsertRowid);
@@ -1535,4 +1610,4 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
   return api;
 }
 
-module.exports = { openDb, normalizeUrl, parseProxy, COLORS };
+module.exports = { openDb, normalizeUrl, parseProxy, COLORS, MESSAGE_MAX_HOPS, MESSAGES_PER_HOUR };
