@@ -18,6 +18,8 @@ test('muse-mcp: initialize, tools/list, and tool calls reach the companion API w
       res.setHeader('Content-Type', 'application/json');
       if (req.url.startsWith('/api/memory/search')) return res.end(JSON.stringify([{ id: 1, text: 'the API base is /v2', kind: 'fact' }]));
       if (req.url === '/api/send') return res.end(JSON.stringify({ status: 'ok', results: [{ to: 'Boo', status: 'delivered' }] }));
+      if (req.url === '/api/tasks/3/status') return res.end(JSON.stringify({ status: 'ok', task: { id: 3, status: 'done' } }));
+      if (req.url === '/api/tasks/3/update') return res.end(JSON.stringify({ status: 'ok', task: { id: 3, dueAt: 1800000000000, blockedBy: 2 } }));
       res.statusCode = 404;
       res.end(JSON.stringify({ error: 'nope' }));
     });
@@ -78,8 +80,18 @@ test('muse-mcp: initialize, tools/list, and tool calls reach the companion API w
     assert.match(sendCall.result.content[0].text, /delivered/);
     assert.equal(JSON.parse(calls.find((c) => c.url === '/api/send').body).to[0], 'Boo');
 
+    // task_update carries dueAt/blockedBy to the update endpoint, status to the status endpoint
+    const upd = await rpc(5, 'tools/call', { name: 'task_update', arguments: { id: 3, dueAt: 1800000000000, blockedBy: 2 } });
+    assert.equal(upd.result.isError, undefined);
+    const updCall = calls.find((c) => c.url === '/api/tasks/3/update');
+    assert.ok(updCall, 'the update endpoint was hit');
+    assert.deepEqual(JSON.parse(updCall.body), { dueAt: 1800000000000, blockedBy: 2 });
+    const st = await rpc(6, 'tools/call', { name: 'task_update', arguments: { id: 3, status: 'done' } });
+    assert.equal(st.result.isError, undefined);
+    assert.equal(JSON.parse(calls.find((c) => c.url === '/api/tasks/3/status').body).status, 'done');
+
     // an unknown tool is a protocol error, not a crash
-    const bad = await rpc(5, 'tools/call', { name: 'nope', arguments: {} });
+    const bad = await rpc(7, 'tools/call', { name: 'nope', arguments: {} });
     assert.ok(bad.error);
   } finally {
     child.stdin.end();

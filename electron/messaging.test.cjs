@@ -74,3 +74,45 @@ test('taskNotifications: created pings the team (or Milk), done the creator, blo
   );
   assert.match(blocked[0].text, /blocked by Boo VM\. Reason: waiting on the API/);
 });
+
+test('taskNotifications: done unblocks dependents; blocked_by_set pings the claimer', () => {
+  const db = fresh();
+  const [milk, boo] = db.listSlots();
+  const blocker = db.createTask({ title: 'blocker', createdBy: 'Milk VM' }).task;
+  const dep = db.createTask({ title: 'dependent', createdBy: 'Milk VM', blockedBy: blocker.id }).task;
+  db.claimTask(dep.id, { label: 'Boo VM' });
+  const doneDep = db.createTask({ title: 'already done dep', createdBy: 'Milk VM', blockedBy: blocker.id }).task;
+  db.claimTask(doneDep.id, { label: 'Boo VM' });
+  db.setTaskStatus(doneDep.id, 'done', { label: 'Boo VM' });
+
+  // Milk marks the blocker done: no creator ping (she is the creator), but Boo's dependent
+  // is unblocked and Boo hears about it. The already-done dependent stays silent.
+  const doneByMilk = taskNotifications(db, { kind: 'done', task: blocker, byLabel: 'Milk VM' });
+  assert.deepEqual(
+    doneByMilk.map((n) => n.toSlot),
+    [boo.id],
+  );
+  assert.match(doneByMilk[0].text, new RegExp(`task #${dep.id} "dependent" unblocked`));
+
+  // Boo marks it done instead: creator Milk hears, Boo does not ping himself about the unblock.
+  const doneByBoo = taskNotifications(db, { kind: 'done', task: blocker, byLabel: 'Boo VM' });
+  assert.deepEqual(
+    doneByBoo.map((n) => n.toSlot),
+    [milk.id],
+  );
+
+  // blocked_by set/changed on a claimed task -> its claimer, unless they set it themselves.
+  const set = taskNotifications(db, { kind: 'blocked_by_set', task: db.getTask(dep.id), byLabel: 'Milk VM' });
+  assert.deepEqual(
+    set.map((n) => n.toSlot),
+    [boo.id],
+  );
+  assert.match(set[0].text, new RegExp(`blocked by #${blocker.id}`));
+  assert.equal(taskNotifications(db, { kind: 'blocked_by_set', task: db.getTask(dep.id), byLabel: 'Boo VM' }).length, 0);
+  // clearing the blocker reads as a clear, and an unclaimed task has no claimer to ping
+  db.updateTask(dep.id, { blockedBy: null });
+  const cleared = taskNotifications(db, { kind: 'blocked_by_set', task: db.getTask(dep.id), byLabel: 'Milk VM' });
+  assert.match(cleared[0].text, /blocker on your task .* was cleared/);
+  const unclaimed = db.createTask({ title: 'unclaimed', createdBy: 'Milk VM', blockedBy: blocker.id }).task;
+  assert.equal(taskNotifications(db, { kind: 'blocked_by_set', task: unclaimed, byLabel: 'Milk VM' }).length, 0);
+});

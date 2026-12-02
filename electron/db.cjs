@@ -19,6 +19,7 @@ const TASK_STATUSES = ['open', 'claimed', 'done', 'blocked'];
 const TASK_STALE_MS = 4 * 3_600_000; // a claim untouched for 4h goes stale (team rule)
 const TASK_TITLE_MAX = 300; // a title longer than this is rejected, not silently cut (like memory)
 const TASK_DETAIL_MAX = 4000;
+const TASK_CHAIN_MAX = 32; // blocked_by chain walk cap; hitting it rejects the write, never silently allows
 const MESSAGE_MAX = 2000; // one direct message; over this is rejected, never silently cut (like memory)
 const MESSAGE_MAX_HOPS = 3; // the same hand-off cap as mentions, so relayed chains can't loop
 const MESSAGES_PER_HOUR = 30; // rate limit per sending device
@@ -32,6 +33,8 @@ const mapTask = (t) =>
         ownerLabel: t.owner_label ?? null,
         ownerSlotId: t.owner_slot_id ?? null,
         createdBy: t.created_by ?? null,
+        dueAt: t.due_at ?? null,
+        blockedBy: t.blocked_by ?? null,
         createdAt: t.created_at,
         claimedAt: t.claimed_at ?? null,
         updatedAt: t.updated_at,
@@ -276,6 +279,13 @@ const MIGRATIONS = [
   );
   CREATE INDEX messages_inbox ON messages(to_slot, status, id DESC);
   `,
+  // v15: board work surface (deps + due dates) — due_at is epoch ms (like created_at);
+  //      blocked_by is another task's id. Dependencies inform and notify; they never
+  //      auto-move a task. Cycle/depth validation lives in createTask/updateTask.
+  `
+  ALTER TABLE tasks ADD COLUMN due_at INTEGER;
+  ALTER TABLE tasks ADD COLUMN blocked_by INTEGER;
+  `,
 ];
 
 const DEFAULT_SLOTS = [
@@ -417,6 +427,36 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       throw e;
     }
   }
+
+  // due_at is epoch ms (like created_at/updated_at); null clears it. Anything that is not a
+  // positive finite number is rejected rather than stored as a guess.
+  const checkDueAt = (v) => {
+    if (v == null) return { ok: true, value: null };
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return { ok: false };
+    return { ok: true, value: Math.round(n) };
+  };
+  // Validate a proposed blocked_by for task `id` (null id = a task being created, which cannot
+  // be part of a cycle yet). Returns null when OK, else a rejection object. Rules: the target
+  // must exist, must not be self, and following the chain from the target must never reach this
+  // task (cycle) nor run past TASK_CHAIN_MAX links (too_deep) — the cap rejects the write, it
+  // never silently allows. A done target is fine (the dependent displays unblocked).
+  const checkBlockedBy = (id, blockedBy) => {
+    if (blockedBy == null) return null;
+    const target = Number(blockedBy);
+    if (!Number.isInteger(target) || target <= 0) return { status: 'bad_blocked_by', reason: 'missing' };
+    if (id != null && target === id) return { status: 'bad_blocked_by', reason: 'self' };
+    let cur = db.prepare('SELECT id, blocked_by FROM tasks WHERE id = ?').get(target);
+    if (!cur) return { status: 'bad_blocked_by', reason: 'missing' };
+    let depth = 0;
+    while (cur && cur.blocked_by != null) {
+      depth++;
+      if (depth > TASK_CHAIN_MAX) return { status: 'bad_blocked_by', reason: 'too_deep' };
+      if (id != null && cur.blocked_by === id) return { status: 'bad_blocked_by', reason: 'cycle' };
+      cur = db.prepare('SELECT id, blocked_by FROM tasks WHERE id = ?').get(cur.blocked_by);
+    }
+    return null;
+  };
 
   const api = {
     close: () => db.close(),
@@ -1160,21 +1200,54 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       const t = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
       return t ? mapTask(t) : null;
     },
-    // Returns { status: 'created'|'empty'|'too_long', task?, field?, max?, length? }. An over-length
-    // title/detail is rejected (not silently cut), so what lands is what the author wrote — the same
-    // rule as shared memory.
-    createTask({ title, detail = '', createdBy = null } = {}) {
+    // Returns { status: 'created'|'empty'|'too_long'|'bad_due_at'|'bad_blocked_by', task?, ... }.
+    // An over-length title/detail is rejected (not silently cut), so what lands is what the
+    // author wrote — the same rule as shared memory. dueAt (epoch ms) and blockedBy (a task id)
+    // are validated the same way: a bad value rejects the create, nothing is stored.
+    createTask({ title, detail = '', createdBy = null, dueAt = null, blockedBy = null } = {}) {
       const t = String(title ?? '').trim();
       if (!t) return { status: 'empty' };
       if (t.length > TASK_TITLE_MAX) return { status: 'too_long', field: 'title', max: TASK_TITLE_MAX, length: t.length };
       const d = String(detail ?? '');
       if (d.length > TASK_DETAIL_MAX) return { status: 'too_long', field: 'detail', max: TASK_DETAIL_MAX, length: d.length };
+      const due = checkDueAt(dueAt);
+      if (!due.ok) return { status: 'bad_due_at' };
+      const bb = checkBlockedBy(null, blockedBy);
+      if (bb) return bb;
       const id = Number(
         db
-          .prepare('INSERT INTO tasks (title, detail, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(t, d, 'open', createdBy, now(), now()).lastInsertRowid,
+          .prepare('INSERT INTO tasks (title, detail, status, created_by, due_at, blocked_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(t, d, 'open', createdBy, due.value, blockedBy == null ? null : Number(blockedBy), now(), now()).lastInsertRowid,
       );
       return { status: 'created', task: api.getTask(id) };
+    },
+    // Set due_at / blocked_by on an existing task. Only fields present in the argument are
+    // touched; an explicit null clears. Any trusted device may set these (trust is the
+    // caller's check, like create); when blockedByChanged comes back true the caller notifies
+    // the claimer. Validation failures return the unchanged task alongside the rejection.
+    updateTask(id, { dueAt, blockedBy } = {}) {
+      const t = api.getTask(id);
+      if (!t) return { status: 'gone' };
+      const sets = [];
+      const vals = [];
+      let blockedByChanged = false;
+      if (dueAt !== undefined) {
+        const due = checkDueAt(dueAt);
+        if (!due.ok) return { status: 'bad_due_at', task: t };
+        sets.push('due_at = ?');
+        vals.push(due.value);
+      }
+      if (blockedBy !== undefined) {
+        const bb = checkBlockedBy(id, blockedBy);
+        if (bb) return { ...bb, task: t };
+        const v = blockedBy == null ? null : Number(blockedBy);
+        blockedByChanged = v !== t.blockedBy;
+        sets.push('blocked_by = ?');
+        vals.push(v);
+      }
+      if (!sets.length) return { status: 'ok', task: t, blockedByChanged: false };
+      db.prepare(`UPDATE tasks SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...vals, now(), id);
+      return { status: 'ok', task: api.getTask(id), blockedByChanged };
     },
     // Atomic first-claim-wins: the UPDATE only lands while the task is still open, so two
     // agents racing the same task can never both own it.

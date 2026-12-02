@@ -31,10 +31,12 @@ async function flushQueued({ db, deliver }) {
 // Who the task board notifies, and with what text, for one board event — as [{ toSlot, text }].
 // Pure (db is read-only here), so the targeting is unit-testable; main.cjs enqueues each result
 // through the message queue (B1) so a ping reaches a closed pane and shows up in inbox.
-//   event: { kind: 'created' | 'done' | 'blocked', task, byLabel, team?, reason? }
+//   event: { kind: 'created' | 'done' | 'blocked' | 'blocked_by_set', task, byLabel, team?, reason? }
 //   - created: the named team (or Milk when none/unknown), minus the creator
-//   - done:    whoever created the task (unless they marked it done themselves)
+//   - done:    whoever created the task (unless they marked it done themselves), plus the
+//              owners of tasks that were blocked by it — they are unblocked now
 //   - blocked: Milk, with the reason
+//   - blocked_by_set: the task's claimer, when someone else set/changed its blocked_by
 function taskNotifications(db, event) {
   const firstWord = (label) =>
     String(label ?? '')
@@ -57,6 +59,28 @@ function taskNotifications(db, event) {
     const creator = slotByName(firstWord(t.createdBy));
     if (creator && firstWord(event.byLabel) !== creator.name.toLowerCase())
       out.push({ toSlot: creator.id, text: `Task board: your task #${t.id} "${t.title}" was marked done by ${event.byLabel}.` });
+    // Dependents waiting on this task are unblocked now — tell their owners (claimer, else
+    // creator), unless they are the one who just marked the blocker done.
+    for (const dep of db.listTasks()) {
+      if (dep.blockedBy !== t.id || dep.status === 'done') continue;
+      const owner = slotByName(firstWord(dep.ownerLabel ?? dep.createdBy));
+      if (owner && firstWord(event.byLabel) !== owner.name.toLowerCase())
+        out.push({
+          toSlot: owner.id,
+          text: `Task board: task #${dep.id} "${dep.title}" unblocked — #${t.id} "${t.title}" was marked done by ${event.byLabel}.`,
+        });
+    }
+  } else if (event.kind === 'blocked_by_set') {
+    // A claimer learns their task just got (re)blocked — only when someone else set it.
+    const claimer = slotByName(firstWord(t.ownerLabel));
+    if (claimer && firstWord(event.byLabel) !== claimer.name.toLowerCase())
+      out.push({
+        toSlot: claimer.id,
+        text:
+          t.blockedBy != null
+            ? `Task board: your task #${t.id} "${t.title}" is now blocked by #${t.blockedBy} (set by ${event.byLabel}).`
+            : `Task board: the blocker on your task #${t.id} "${t.title}" was cleared by ${event.byLabel}.`,
+      });
   } else if (event.kind === 'blocked') {
     const milk = slotByName('Milk');
     if (milk)

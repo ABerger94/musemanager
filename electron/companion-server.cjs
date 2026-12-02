@@ -320,8 +320,16 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
         title: String(b.title ?? ''),
         detail: String(b.detail ?? ''),
         team: b.team != null ? String(b.team) : undefined,
+        dueAt: b.dueAt,
+        blockedBy: b.blockedBy,
       });
       log(device, 'created a task', r.status);
+      return send(res, 200, r);
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/update$/))) {
+      const b = await readJson(req);
+      const r = await handlers.tasksUpdate(device, Number(m[1]), { dueAt: b.dueAt, blockedBy: b.blockedBy });
+      log(device, 'updated a task', `#${m[1]} ${r.status}`);
       return send(res, 200, r);
     }
     if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/claim$/))) {
