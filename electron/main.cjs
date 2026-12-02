@@ -21,7 +21,7 @@ const { createCompanionAuth } = require('./companion-auth.cjs');
 const { createCompanionServer, resolveTailscaleIPv4, PORT: COMPANION_PORT } = require('./companion-server.cjs');
 const webpush = require('./webpush.cjs');
 const { ensureCertificate } = require('./tailscale-tls.cjs');
-const { createFileWatcher, buildFileMessage } = require('./watcher.cjs');
+const { createFileWatcher, buildFileMessage, buildCatchupMessage } = require('./watcher.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -448,19 +448,32 @@ function companionHandlers() {
       return p && p.blocked ? { status: 'blocked', category: p.category } : { status: 'proposed' };
     },
     // ---- team task board + presence (agents over the API; author = the device label) ----
+    // Writing to the board (create/claim/status) is for trusted devices only — a claim is a
+    // commitment others rely on, so a phone or an untrusted device must not move the board.
+    // Reading the list and presence stays open to any paired device.
     tasksList: (status) => db.listTasks({ status: status || null }),
     tasksCreate: (device, { title, detail } = {}) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       const r = db.createTask({ title, detail, createdBy: device?.label ?? null });
       emitChanged();
       return r; // { status: 'created'|'empty'|'too_long', ... }
     },
     tasksClaim: (device, id) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       const r = db.claimTask(id, { label: device?.label ?? null });
       emitChanged();
       return r;
     },
     tasksStatus: (device, id, status) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       const r = db.setTaskStatus(id, String(status ?? ''), { label: device?.label ?? null });
+      emitChanged();
+      return r;
+    },
+    // Keep a live claim from going stale — owner only (trust is required to move the board).
+    tasksTouch: (device, id) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
+      const r = db.touchTask(id, { label: device?.label ?? null });
       emitChanged();
       return r;
     },
@@ -1629,6 +1642,21 @@ app.whenReady().then(async () => {
         },
       });
       if (!folderWatcher.ok) db.logActivity(null, 'folder_watch_off', dir);
+      // Catch-up: files that arrived while the app was closed were seeded as "seen" without a
+      // ping. Announce each agent's still-unread inbox once (archive is the ack). No catch-up for
+      // common\, to avoid flooding everyone at every startup.
+      const byAgent = new Map();
+      for (const f of folderWatcher.startup || []) {
+        const slot = db.listSlots().find((x) => x.name.toLowerCase() === f.agent);
+        if (!slot) continue;
+        const g = byAgent.get(slot.id) || { slot, files: [] };
+        g.files.push(f.fileName);
+        byAgent.set(slot.id, g);
+      }
+      for (const { slot, files } of byAgent.values()) {
+        pingBroadcast([slot.id], buildCatchupMessage({ agentName: slot.name, files, folder: dir }));
+        db.logActivity(null, 'folder_catchup', `${slot.name}: ${files.length}`);
+      }
     }
   } catch (e) {
     db.logActivity(null, 'folder_watch_failed', e.message);

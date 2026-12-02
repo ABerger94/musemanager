@@ -436,7 +436,9 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       if ('brief' in patch) api.setSetting('brief', String(patch.brief ?? '').slice(0, 100_000));
       for (const k of ['briefInvite', 'memoryInvite', 'memoryPointer', 'relayMentions', 'mentionApproval']) if (k in patch) api.setSetting(k, !!patch[k]);
       if ('roleMode' in patch) api.setSetting('roleMode', patch.roleMode === 'off' ? 'off' : 'new-chat');
-      if ('memoryMode' in patch) api.setSetting('memoryMode', ['off', 'new-chat', 'always'].includes(patch.memoryMode) ? patch.memoryMode : 'always');
+      // An unrecognized value falls back to 'off' (the pull-model default) — never 'always', which
+      // would silently re-enable the old digest-pasting behavior the pull model replaced.
+      if ('memoryMode' in patch) api.setSetting('memoryMode', ['off', 'new-chat', 'always'].includes(patch.memoryMode) ? patch.memoryMode : 'off');
       if ('mentionMaxHops' in patch) api.setSetting('mentionMaxHops', Math.max(1, Math.min(10, Number(patch.mentionMaxHops) || 3)));
       if ('autoUpdate' in patch) api.setSetting('autoUpdate', !!patch.autoUpdate);
       if ('replyWaitMin' in patch) api.setSetting('replyWaitMin', Math.max(1, Math.min(60, Number(patch.replyWaitMin) || 10)));
@@ -1161,9 +1163,21 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       if (label && t.ownerLabel && t.ownerLabel !== label && t.status === 'claimed') return { status: 'not_owner', task: t };
       if (status === 'open') {
         db.prepare("UPDATE tasks SET status = 'open', owner_label = NULL, owner_slot_id = NULL, claimed_at = NULL, updated_at = ? WHERE id = ?").run(now(), id);
+      } else if (status === 'claimed') {
+        // The owner re-affirming a claim is activity: reset the stale-claim clock too.
+        db.prepare('UPDATE tasks SET status = ?, claimed_at = ?, updated_at = ? WHERE id = ?').run(status, now(), now(), id);
       } else {
         db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?').run(status, now(), id);
       }
+      return { status: 'ok', task: api.getTask(id) };
+    },
+    // Keep a live claim from going stale: the owner resets the 4h clock without changing status.
+    touchTask(id, { label = null } = {}) {
+      const t = api.getTask(id);
+      if (!t) return { status: 'gone' };
+      if (t.status !== 'claimed') return { status: 'not_claimed', task: t };
+      if (label && t.ownerLabel && t.ownerLabel !== label) return { status: 'not_owner', task: t };
+      db.prepare("UPDATE tasks SET claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'claimed'").run(now(), now(), id);
       return { status: 'ok', task: api.getTask(id) };
     },
     // Release claims untouched for maxAgeMs (default 4h, the team's stale-claim rule).

@@ -6,6 +6,10 @@
 // The server derives the author from the token and enforces Tier 3, trust, collisions and the
 // supersede invariant; this CLI holds no policy of its own.
 //
+//   Install it as a command (so you type `muse-memory`, not `node bin/muse-memory.js`):
+//     cd musemanager && npm link        # symlinks the `muse-memory` bin onto your PATH
+//   (package.json's "bin" maps muse-memory -> this file; `npm link` or a global install exposes it.)
+//
 //   First time, on each agent's own machine — pair to get and store a token:
 //     muse-memory pair --code <PAIRING_CODE> --label "Boo VM" --url https://host.ts.net:3939
 //   (Generate the code in the app: Settings → Pair a phone. New devices are trusted by default.)
@@ -146,11 +150,14 @@ async function main() {
     case 'task-release':
       if (!pos[0]) die('usage: muse-memory task-release <id>');
       return out(await api(`/api/tasks/${Number(pos[0])}/status`, { method: 'POST', json: { status: 'open' } }));
+    case 'task-touch':
+      if (!pos[0]) die('usage: muse-memory task-touch <id>  (owner only; resets the 4h stale-claim clock)');
+      return out(await api(`/api/tasks/${Number(pos[0])}/touch`, { method: 'POST', json: {} }));
     case 'presence':
       return out(await api('/api/presence'));
     default:
       die(
-        'commands: pair | whoami | search | list | get | add | supersede | propose | tasks | task-add | task-claim | task-done | task-block | task-release | presence',
+        'commands: pair | whoami | search | list | get | add | supersede | propose | tasks | task-add | task-claim | task-touch | task-done | task-block | task-release | presence',
       );
   }
 }
