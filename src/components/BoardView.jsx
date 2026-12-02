@@ -13,11 +13,21 @@ const SECTIONS = [
   { key: 'done', label: 'Done', cls: 'bg-emerald-500/15 text-emerald-300' },
 ];
 
+// due_at is epoch ms; the editor works in local time (datetime-local input values).
+const toLocalInput = (ms) => {
+  if (ms == null) return '';
+  const d = new Date(ms);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+const fmtDue = (ms) => new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
 export default function BoardView({ api, slots }) {
   const [tasks, setTasks] = useState([]);
   const [presence, setPresence] = useState([]);
   const [draft, setDraft] = useState({ title: '', detail: '' });
   const [claimFor, setClaimFor] = useState(''); // slot id chosen in a task's claim picker
+  const [dueDraft, setDueDraft] = useState({}); // task id -> datetime-local value being edited
   const [msg, setMsg] = useState('');
 
   const load = useCallback(async () => {
@@ -72,6 +82,7 @@ export default function BoardView({ api, slots }) {
             {p.name}
             <span className="text-zinc-500">{p.signedIn ? p.state : 'signed out'}</span>
             {p.currentTask && <span className="text-violet-300">#{p.currentTask.id}</span>}
+            {p.overdueCount > 0 && <span className="text-rose-300">{p.overdueCount} overdue</span>}
             {p.lastActivityAt && <span className="text-zinc-500">{timeAgo(p.lastActivityAt)}</span>}
           </span>
         ))}
@@ -110,62 +121,131 @@ export default function BoardView({ api, slots }) {
               <span className={`rounded-full px-2 py-0.5 text-[11px] ${cls}`}>{label}</span>
               <span className="text-zinc-500">{rows.length}</span>
             </h3>
-            {rows.map((t) => (
-              <div key={t.id} className="flex flex-col gap-1 rounded-xl border border-zinc-800 p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-zinc-500">#{t.id}</span>
-                  <span className="text-sm font-medium text-zinc-100">{t.title}</span>
-                  {ownerName(t) && <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300">{ownerName(t)}</span>}
-                  <span className="text-[11px] text-zinc-500">
-                    {t.status === 'claimed' && t.claimedAt ? `claimed ${timeAgo(t.claimedAt)}` : `updated ${timeAgo(t.updatedAt)}`}
-                  </span>
-                  <span className="ml-auto flex gap-1.5">
-                    {t.status === 'open' && (
-                      <>
+            {rows.map((t) => {
+              const blocker = t.blockedBy != null ? tasks.find((x) => x.id === t.blockedBy) : null;
+              const isBlocked = blocker && blocker.status !== 'done';
+              const overdue = t.dueAt != null && t.dueAt < Date.now() && t.status !== 'done';
+              const depOptions = tasks.filter((x) => x.id !== t.id && (x.status !== 'done' || x.id === t.blockedBy));
+              return (
+                <div key={t.id} className="flex flex-col gap-1 rounded-xl border border-zinc-800 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-zinc-500">#{t.id}</span>
+                    <span className="text-sm font-medium text-zinc-100">{t.title}</span>
+                    {ownerName(t) && <span className="rounded-full bg-zinc-800 px-2 py-0.5 text-[11px] text-zinc-300">{ownerName(t)}</span>}
+                    <span className="text-[11px] text-zinc-500">
+                      {t.status === 'claimed' && t.claimedAt ? `claimed ${timeAgo(t.claimedAt)}` : `updated ${timeAgo(t.updatedAt)}`}
+                    </span>
+                    <span className="ml-auto flex gap-1.5">
+                      {t.status === 'open' && (
+                        <>
+                          <select
+                            className={inputCls}
+                            style={{ width: 'auto' }}
+                            value={claimFor || slots[0]?.id || ''}
+                            onChange={(e) => setClaimFor(e.target.value)}
+                          >
+                            {slots.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button className={btn.subtle} onClick={() => act(() => api.tasks.claim(t.id, claimFor || slots[0]?.id))}>
+                            Claim
+                          </button>
+                          <button className={btn.subtle} onClick={() => act(() => api.tasks.status(t.id, 'blocked'))}>
+                            Block
+                          </button>
+                        </>
+                      )}
+                      {t.status === 'claimed' && (
+                        <>
+                          <button className={btn.subtle} onClick={() => act(() => api.tasks.status(t.id, 'done'))}>
+                            Done
+                          </button>
+                          <button className={btn.subtle} onClick={() => act(() => api.tasks.status(t.id, 'blocked'))}>
+                            Block
+                          </button>
+                          <button className={btn.subtle} onClick={() => act(() => api.tasks.status(t.id, 'open'))}>
+                            Release
+                          </button>
+                        </>
+                      )}
+                      {t.status === 'blocked' && (
+                        <button className={btn.subtle} onClick={() => act(() => api.tasks.status(t.id, 'open'))}>
+                          Reopen
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                  {t.detail && <p className="whitespace-pre-wrap text-xs text-zinc-400">{t.detail}</p>}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    {isBlocked && (
+                      <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-rose-300" title={blocker.title}>
+                        Blocked by #{blocker.id}
+                      </span>
+                    )}
+                    {t.dueAt != null && (
+                      <span className={overdue ? 'font-medium text-rose-300' : 'text-zinc-400'}>
+                        due {fmtDue(t.dueAt)}
+                        {overdue ? ' — overdue' : ''}
+                      </span>
+                    )}
+                    {t.status !== 'done' && (
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          type="datetime-local"
+                          className={inputCls}
+                          style={{ width: 'auto' }}
+                          value={dueDraft[t.id] ?? toLocalInput(t.dueAt)}
+                          onChange={(e) => setDueDraft({ ...dueDraft, [t.id]: e.target.value })}
+                        />
+                        <button
+                          className={btn.subtle}
+                          onClick={() =>
+                            act(async () => {
+                              const v = dueDraft[t.id] ?? toLocalInput(t.dueAt);
+                              await api.tasks.update(t.id, { dueAt: v ? new Date(v).getTime() : null });
+                              setDueDraft((d) => ({ ...d, [t.id]: undefined }));
+                            })
+                          }
+                        >
+                          Set due
+                        </button>
+                        {t.dueAt != null && (
+                          <button
+                            className={btn.subtle}
+                            onClick={() =>
+                              act(async () => {
+                                await api.tasks.update(t.id, { dueAt: null });
+                                setDueDraft((d) => ({ ...d, [t.id]: undefined }));
+                              })
+                            }
+                          >
+                            Clear
+                          </button>
+                        )}
                         <select
                           className={inputCls}
                           style={{ width: 'auto' }}
-                          value={claimFor || slots[0]?.id || ''}
-                          onChange={(e) => setClaimFor(e.target.value)}
+                          value={t.blockedBy ?? ''}
+                          onChange={(e) => act(() => api.tasks.update(t.id, { blockedBy: e.target.value === '' ? null : Number(e.target.value) }))}
+                          title="Blocked by"
                         >
-                          {slots.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name}
+                          <option value="">Not blocked</option>
+                          {depOptions.map((x) => (
+                            <option key={x.id} value={x.id}>
+                              Blocked by #{x.id} — {x.title}
                             </option>
                           ))}
                         </select>
-                        <button className={btn.subtle} onClick={() => act(() => api.tasks.claim(t.id, claimFor || slots[0]?.id))}>
-                          Claim
-                        </button>
-                        <button className={btn.subtle} onClick={() => act(() => api.tasks.status(t.id, 'blocked'))}>
-                          Block
-                        </button>
-                      </>
+                      </span>
                     )}
-                    {t.status === 'claimed' && (
-                      <>
-                        <button className={btn.subtle} onClick={() => act(() => api.tasks.status(t.id, 'done'))}>
-                          Done
-                        </button>
-                        <button className={btn.subtle} onClick={() => act(() => api.tasks.status(t.id, 'blocked'))}>
-                          Block
-                        </button>
-                        <button className={btn.subtle} onClick={() => act(() => api.tasks.status(t.id, 'open'))}>
-                          Release
-                        </button>
-                      </>
-                    )}
-                    {t.status === 'blocked' && (
-                      <button className={btn.subtle} onClick={() => act(() => api.tasks.status(t.id, 'open'))}>
-                        Reopen
-                      </button>
-                    )}
-                  </span>
+                  </div>
+                  {t.createdBy && <p className="text-[11px] text-zinc-600">posted by {t.createdBy}</p>}
                 </div>
-                {t.detail && <p className="whitespace-pre-wrap text-xs text-zinc-400">{t.detail}</p>}
-                {t.createdBy && <p className="text-[11px] text-zinc-600">posted by {t.createdBy}</p>}
-              </div>
-            ))}
+              );
+            })}
           </section>
         );
       })}

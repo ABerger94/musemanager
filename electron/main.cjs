@@ -210,8 +210,13 @@ function notifyTask(event) {
 // currently owns on the board. Nothing for an agent to remember to update.
 function buildPresence() {
   const claimed = db.listTasks({ status: 'claimed' });
+  const nowMs = Date.now();
   return db.listSlots().map((s) => {
-    const task = claimed.find((t) => t.ownerSlotId === s.id || (t.ownerLabel && slotForAuthor({ label: t.ownerLabel })?.id === s.id));
+    const mine = claimed.filter((t) => t.ownerSlotId === s.id || (t.ownerLabel && slotForAuthor({ label: t.ownerLabel })?.id === s.id));
+    const task = mine[0];
+    // Deadlines surface here: the nearest due date across the agent's claimed tasks, and
+    // how many of them are already overdue. Tasks without a due date don't count.
+    const dues = mine.map((t) => t.dueAt).filter((d) => d != null);
     return {
       slotId: s.id,
       name: s.name,
@@ -220,6 +225,8 @@ function buildPresence() {
       state: monitor.statusOf(s.id).state,
       lastActivityAt: db.lastActivityAt(s.id),
       currentTask: task ? { id: task.id, title: task.title } : null,
+      nearestDue: dues.length ? Math.min(...dues) : null,
+      overdueCount: dues.filter((d) => d < nowMs).length,
     };
   });
 }
@@ -481,12 +488,21 @@ function companionHandlers() {
     // commitment others rely on, so a phone or an untrusted device must not move the board.
     // Reading the list and presence stays open to any paired device.
     tasksList: (status) => db.listTasks({ status: status || null }),
-    tasksCreate: (device, { title, detail, team } = {}) => {
+    tasksCreate: (device, { title, detail, team, dueAt, blockedBy } = {}) => {
       if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
-      const r = db.createTask({ title, detail, createdBy: device?.label ?? null });
+      const r = db.createTask({ title, detail, createdBy: device?.label ?? null, dueAt, blockedBy });
       if (r.status === 'created') notifyTask({ kind: 'created', task: r.task, byLabel: device.label, team });
       emitChanged();
-      return r; // { status: 'created'|'empty'|'too_long', ... }
+      return r; // { status: 'created'|'empty'|'too_long'|'bad_due_at'|'bad_blocked_by', ... }
+    },
+    // Due dates + dependencies: any trusted device may set them (same rule as status). When
+    // blocked_by actually changes on a claimed task, its claimer hears about it.
+    tasksUpdate: (device, id, { dueAt, blockedBy } = {}) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
+      const r = db.updateTask(id, { dueAt, blockedBy });
+      if (r.status === 'ok' && r.blockedByChanged) notifyTask({ kind: 'blocked_by_set', task: r.task, byLabel: device.label });
+      emitChanged();
+      return r;
     },
     tasksClaim: (device, id) => {
       if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
@@ -1291,12 +1307,22 @@ function registerIpc() {
   // Team task board (desktop side): the human can post, claim for an agent, and move tasks;
   // agents do the same over the companion API with their device label as the owner.
   handle('tasks:list', (status) => db.listTasks({ status: status || null }));
-  handle('tasks:create', ({ title, detail, team } = {}) => {
-    const r = db.createTask({ title, detail, createdBy: 'desktop' });
+  handle('tasks:create', ({ title, detail, team, dueAt, blockedBy } = {}) => {
+    const r = db.createTask({ title, detail, createdBy: 'desktop', dueAt, blockedBy });
     if (r.status === 'too_long') throw new Error(`The ${r.field} is too long (${r.length} chars, max ${r.max}).`);
+    if (r.status === 'bad_due_at') throw new Error('That due date is not valid.');
+    if (r.status === 'bad_blocked_by') throw new Error(`That dependency is not allowed (${r.reason}).`);
     if (r.status === 'created') notifyTask({ kind: 'created', task: r.task, byLabel: 'desktop', team });
     emitChanged();
     return r.task ?? null;
+  });
+  handle('tasks:update', ({ id, dueAt, blockedBy } = {}) => {
+    const r = db.updateTask(id, { dueAt, blockedBy });
+    if (r.status === 'bad_due_at') throw new Error('That due date is not valid.');
+    if (r.status === 'bad_blocked_by') throw new Error(`That dependency is not allowed (${r.reason}).`);
+    if (r.status === 'ok' && r.blockedByChanged) notifyTask({ kind: 'blocked_by_set', task: r.task, byLabel: 'desktop' });
+    emitChanged();
+    return r;
   });
   handle('tasks:claim', ({ id, slotId } = {}) => {
     const r = db.claimTask(id, { slotId: slotId ?? null });

@@ -72,6 +72,22 @@ const query = (o) =>
     .filter(([, v]) => v != null && v !== '')
     .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
     .join('&');
+// --due accepts epoch ms, an ISO date/time, or "none" (clear). Stored server-side as epoch ms.
+const parseDue = (v) => {
+  if (v == null) return undefined;
+  if (v === 'none') return null;
+  if (/^\d+$/.test(v)) return Number(v);
+  const ms = Date.parse(v);
+  if (Number.isNaN(ms)) die(`--due: cannot parse "${v}" (use epoch ms, an ISO date/time, or "none")`);
+  return ms;
+};
+const parseBlockedBy = (v) => {
+  if (v == null) return undefined;
+  if (v === 'none') return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n <= 0) die(`--blocked-by: "${v}" is not a task id (use a task id or "none")`);
+  return n;
+};
 
 async function request(base, token, pathname, { method = 'GET', json } = {}) {
   let r;
@@ -138,10 +154,30 @@ async function main() {
     case 'tasks':
       return out(await api(`/api/tasks?${query({ status: flags.status })}`));
     case 'task-add':
-      if (!pos[0] && !flags.title) die('usage: muse-memory task-add "<title>" [--detail "<detail>"] [--team "<team>"]');
+      if (!pos[0] && !flags.title)
+        die('usage: muse-memory task-add "<title>" [--detail "<detail>"] [--team "<team>"] [--due <epoch-ms|ISO>] [--blocked-by <id>]');
       return writeOut(
-        await api('/api/tasks', { method: 'POST', json: { title: flags.title || pos[0], detail: flags.detail || pos[1] || '', team: flags.team } }),
+        await api('/api/tasks', {
+          method: 'POST',
+          json: {
+            title: flags.title || pos[0],
+            detail: flags.detail || pos[1] || '',
+            team: flags.team,
+            dueAt: parseDue(flags.due),
+            blockedBy: parseBlockedBy(flags['blocked-by']),
+          },
+        }),
       );
+    case 'task-set': {
+      if (!pos[0]) die('usage: muse-memory task-set <id> [--due <epoch-ms|ISO|none>] [--blocked-by <id|none>]');
+      const json = {};
+      const dueAt = parseDue(flags.due);
+      if (dueAt !== undefined) json.dueAt = dueAt;
+      const blockedBy = parseBlockedBy(flags['blocked-by']);
+      if (blockedBy !== undefined) json.blockedBy = blockedBy;
+      if (!Object.keys(json).length) die('task-set: nothing to set — pass --due and/or --blocked-by');
+      return writeOut(await api(`/api/tasks/${Number(pos[0])}/update`, { method: 'POST', json }));
+    }
     case 'task-claim':
       if (!pos[0]) die('usage: muse-memory task-claim <id>');
       return out(await api(`/api/tasks/${Number(pos[0])}/claim`, { method: 'POST', json: {} }));
@@ -178,7 +214,7 @@ async function main() {
       return out(await api('/api/inbox'));
     default:
       die(
-        'commands: pair | whoami | search | list | get | add | supersede | propose | send | inbox | tasks | task-add | task-claim | task-touch | task-done | task-block | task-release | presence',
+        'commands: pair | whoami | search | list | get | add | supersede | propose | send | inbox | tasks | task-add | task-set | task-claim | task-touch | task-done | task-block | task-release | presence',
       );
   }
 }

@@ -149,6 +149,7 @@ contextBridge.exposeInMainWorld('muse', {
     create: (t) => invoke('tasks:create', t),
     claim: (id, slotId) => invoke('tasks:claim', { id, slotId }),
     status: (id, status) => invoke('tasks:status', { id, status }),
+    update: (id, fields) => invoke('tasks:update', { id, ...fields }),
   },
   presence: {
     get: () => invoke('presence:get'),

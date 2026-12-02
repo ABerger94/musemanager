@@ -115,9 +115,24 @@ const TOOLS = [
   },
   {
     name: 'task_update',
-    description: "Set a task's status: open (release), claimed, done or blocked.",
-    inputSchema: { type: 'object', properties: { id: { type: 'number' }, status: STATUS }, required: ['id', 'status'] },
-    run: (a) => apiCall(`/api/tasks/${Number(a.id)}/status`, { method: 'POST', json: { status: a.status } }),
+    description:
+      "Update a task: status (open = release, claimed, done, blocked), dueAt (epoch ms, null clears), and/or blockedBy (another task's id, null clears). Pass any combination.",
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'number' }, status: STATUS, dueAt: { type: ['number', 'null'] }, blockedBy: { type: ['number', 'null'] } },
+      required: ['id'],
+    },
+    run: async (a) => {
+      let r = null;
+      if (a.status != null) r = await apiCall(`/api/tasks/${Number(a.id)}/status`, { method: 'POST', json: { status: a.status } });
+      if ((a.dueAt !== undefined || a.blockedBy !== undefined) && (!r || r.ok)) {
+        const json = {};
+        if (a.dueAt !== undefined) json.dueAt = a.dueAt;
+        if (a.blockedBy !== undefined) json.blockedBy = a.blockedBy;
+        r = await apiCall(`/api/tasks/${Number(a.id)}/update`, { method: 'POST', json });
+      }
+      return r ?? { ok: false, error: 'nothing to update: pass status, dueAt and/or blockedBy' };
+    },
   },
   {
     name: 'presence',
