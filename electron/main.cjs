@@ -448,18 +448,24 @@ function companionHandlers() {
       return p && p.blocked ? { status: 'blocked', category: p.category } : { status: 'proposed' };
     },
     // ---- team task board + presence (agents over the API; author = the device label) ----
+    // Writing to the board (create/claim/status) is for trusted devices only — a claim is a
+    // commitment others rely on, so a phone or an untrusted device must not move the board.
+    // Reading the list and presence stays open to any paired device.
     tasksList: (status) => db.listTasks({ status: status || null }),
     tasksCreate: (device, { title, detail } = {}) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       const t = db.createTask({ title, detail, createdBy: device?.label ?? null });
       emitChanged();
       return t ? { status: 'created', task: t } : { status: 'empty' };
     },
     tasksClaim: (device, id) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       const r = db.claimTask(id, { label: device?.label ?? null });
       emitChanged();
       return r;
     },
     tasksStatus: (device, id, status) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       const r = db.setTaskStatus(id, String(status ?? ''), { label: device?.label ?? null });
       emitChanged();
       return r;
