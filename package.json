@@ -4,7 +4,8 @@
   "description": "Local dashboard that runs several Muse accounts side by side, each in its own isolated browser profile.",
   "main": "electron/main.cjs",
   "bin": {
-    "muse-memory": "bin/muse-memory.js"
+    "muse-memory": "bin/muse-memory.js",
+    "muse-mcp": "bin/muse-mcp.js"
   },
   "scripts": {
     "dev": "concurrently -k -n vite,electron \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",

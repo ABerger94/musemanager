@@ -16,7 +16,7 @@ const { describe: describeFile } = require('./attach.cjs');
 const tier3 = require('./tier3.cjs');
 const { sanitizeFilename, diskName, looksTextual } = require('./files.cjs');
 const { createDelivery } = require('./delivery.cjs');
-const { messageBody, flushQueued } = require('./messaging.cjs');
+const { messageBody, flushQueued, taskNotifications } = require('./messaging.cjs');
 const { fillFlowVars, findMentions, findProposals, findMemoryProposals, memoryDigest } = require('./text.cjs');
 const { createRunner } = require('./runner.cjs');
 const { replyMatches, lastScheduledOccurrence } = require('./trigger-match.cjs');
@@ -192,12 +192,34 @@ async function deliverMessage(slotId, fromLabel, text) {
   }
 }
 
+// Task board notifications (B4): create/done/blocked turn into durable messages (B1), so a ping
+// reaches a teammate even if their pane is closed and shows up in their inbox.
+function notifyTask(event) {
+  try {
+    for (const n of taskNotifications(db, event)) {
+      const r = db.addMessage({ fromLabel: event.byLabel, toSlot: n.toSlot, text: n.text });
+      if (r.status !== 'queued') continue; // e.g. a Tier 3 reason is dropped, not sent
+      db.logActivity(n.toSlot, 'task_notified', n.text.slice(0, 120));
+      deliverMessage(n.toSlot, event.byLabel, r.message.text)
+        .then((ok) => ok && db.setMessageStatus(r.message.id, 'delivered'))
+        .catch(() => {});
+    }
+  } catch (e) {
+    db.logActivity(null, 'task_notify_failed', e.message);
+  }
+}
+
 // Presence is derived, not reported: pane state + last activity + the task the agent
 // currently owns on the board. Nothing for an agent to remember to update.
 function buildPresence() {
   const claimed = db.listTasks({ status: 'claimed' });
+  const nowMs = Date.now();
   return db.listSlots().map((s) => {
-    const task = claimed.find((t) => t.ownerSlotId === s.id || (t.ownerLabel && slotForAuthor({ label: t.ownerLabel })?.id === s.id));
+    const mine = claimed.filter((t) => t.ownerSlotId === s.id || (t.ownerLabel && slotForAuthor({ label: t.ownerLabel })?.id === s.id));
+    const task = mine[0];
+    // Deadlines surface here: the nearest due date across the agent's claimed tasks, and
+    // how many of them are already overdue. Tasks without a due date don't count.
+    const dues = mine.map((t) => t.dueAt).filter((d) => d != null);
     return {
       slotId: s.id,
       name: s.name,
@@ -206,6 +228,8 @@ function buildPresence() {
       state: monitor.statusOf(s.id).state,
       lastActivityAt: db.lastActivityAt(s.id),
       currentTask: task ? { id: task.id, title: task.title } : null,
+      nearestDue: dues.length ? Math.min(...dues) : null,
+      overdueCount: dues.filter((d) => d < nowMs).length,
     };
   });
 }
@@ -467,11 +491,21 @@ function companionHandlers() {
     // commitment others rely on, so a phone or an untrusted device must not move the board.
     // Reading the list and presence stays open to any paired device.
     tasksList: (status) => db.listTasks({ status: status || null }),
-    tasksCreate: (device, { title, detail } = {}) => {
+    tasksCreate: (device, { title, detail, team, dueAt, blockedBy } = {}) => {
       if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
-      const r = db.createTask({ title, detail, createdBy: device?.label ?? null });
+      const r = db.createTask({ title, detail, createdBy: device?.label ?? null, dueAt, blockedBy });
+      if (r.status === 'created') notifyTask({ kind: 'created', task: r.task, byLabel: device.label, team });
       emitChanged();
-      return r; // { status: 'created'|'empty'|'too_long', ... }
+      return r; // { status: 'created'|'empty'|'too_long'|'bad_due_at'|'bad_blocked_by', ... }
+    },
+    // Due dates + dependencies: any trusted device may set them (same rule as status). When
+    // blocked_by actually changes on a claimed task, its claimer hears about it.
+    tasksUpdate: (device, id, { dueAt, blockedBy } = {}) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
+      const r = db.updateTask(id, { dueAt, blockedBy });
+      if (r.status === 'ok' && r.blockedByChanged) notifyTask({ kind: 'blocked_by_set', task: r.task, byLabel: device.label });
+      emitChanged();
+      return r;
     },
     tasksClaim: (device, id) => {
       if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
@@ -479,9 +513,13 @@ function companionHandlers() {
       emitChanged();
       return r;
     },
-    tasksStatus: (device, id, status) => {
+    tasksStatus: (device, id, status, reason) => {
       if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       const r = db.setTaskStatus(id, String(status ?? ''), { label: device?.label ?? null });
+      if (r.status === 'ok') {
+        if (r.task.status === 'done') notifyTask({ kind: 'done', task: r.task, byLabel: device.label });
+        else if (r.task.status === 'blocked') notifyTask({ kind: 'blocked', task: r.task, byLabel: device.label, reason });
+      }
       emitChanged();
       return r;
     },
@@ -491,6 +529,19 @@ function companionHandlers() {
       const r = db.touchTask(id, { label: device?.label ?? null });
       emitChanged();
       return r;
+    },
+    // Comment threads: reads stay open to paired devices (like the board list); posting is
+    // a board write, so trusted-only, with the author bound to the authenticated device.
+    taskCommentsList: (id) => {
+      const comments = db.listTaskComments(id);
+      return comments ? { status: 'ok', comments } : { status: 'gone' };
+    },
+    taskCommentAdd: (device, id, { text } = {}) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
+      const r = db.addTaskComment(id, { authorLabel: device?.label ?? null, text });
+      if (r.status === 'added') notifyTask({ kind: 'comment', task: r.task, comment: r.comment, byLabel: device.label });
+      emitChanged();
+      return r; // { status: 'added'|'empty'|'too_long'|'blocked'|'gone'|'forbidden', ... }
     },
     presence: () => buildPresence(),
     // ---- direct agent-to-agent messages (B1): deliver into the recipient's pane, queue if it
@@ -1346,19 +1397,44 @@ function registerIpc() {
   // Team task board (desktop side): the human can post, claim for an agent, and move tasks;
   // agents do the same over the companion API with their device label as the owner.
   handle('tasks:list', (status) => db.listTasks({ status: status || null }));
-  handle('tasks:create', ({ title, detail } = {}) => {
-    const r = db.createTask({ title, detail, createdBy: 'desktop' });
-    emitChanged();
+  handle('tasks:create', ({ title, detail, team, dueAt, blockedBy } = {}) => {
+    const r = db.createTask({ title, detail, createdBy: 'desktop', dueAt, blockedBy });
     if (r.status === 'too_long') throw new Error(`The ${r.field} is too long (${r.length} chars, max ${r.max}).`);
+    if (r.status === 'bad_due_at') throw new Error('That due date is not valid.');
+    if (r.status === 'bad_blocked_by') throw new Error(`That dependency is not allowed (${r.reason}).`);
+    if (r.status === 'created') notifyTask({ kind: 'created', task: r.task, byLabel: 'desktop', team });
+    emitChanged();
     return r.task ?? null;
+  });
+  handle('tasks:update', ({ id, dueAt, blockedBy } = {}) => {
+    const r = db.updateTask(id, { dueAt, blockedBy });
+    if (r.status === 'bad_due_at') throw new Error('That due date is not valid.');
+    if (r.status === 'bad_blocked_by') throw new Error(`That dependency is not allowed (${r.reason}).`);
+    if (r.status === 'ok' && r.blockedByChanged) notifyTask({ kind: 'blocked_by_set', task: r.task, byLabel: 'desktop' });
+    emitChanged();
+    return r;
   });
   handle('tasks:claim', ({ id, slotId } = {}) => {
     const r = db.claimTask(id, { slotId: slotId ?? null });
     emitChanged();
     return r;
   });
-  handle('tasks:status', ({ id, status } = {}) => {
+  handle('tasks:status', ({ id, status, reason } = {}) => {
     const r = db.setTaskStatus(id, String(status ?? ''), {});
+    if (r.status === 'ok') {
+      if (r.task.status === 'done') notifyTask({ kind: 'done', task: r.task, byLabel: 'desktop' });
+      else if (r.task.status === 'blocked') notifyTask({ kind: 'blocked', task: r.task, byLabel: 'desktop', reason });
+    }
+    emitChanged();
+    return r;
+  });
+  handle('tasks:comments', (id) => db.listTaskComments(id) ?? []);
+  handle('tasks:comment', ({ id, text } = {}) => {
+    const r = db.addTaskComment(id, { authorLabel: 'desktop', text });
+    if (r.status === 'too_long') throw new Error(`That comment is too long (${r.length} chars, max ${r.max}).`);
+    if (r.status === 'blocked') throw new Error(`That looks like sensitive (${r.category}) data, which can't go on the board.`);
+    if (r.status === 'gone') throw new Error('That task no longer exists.');
+    if (r.status === 'added') notifyTask({ kind: 'comment', task: r.task, comment: r.comment, byLabel: 'desktop' });
     emitChanged();
     return r;
   });

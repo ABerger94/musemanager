@@ -616,6 +616,118 @@ test('task board: touch resets the stale clock so a live claim survives the swee
   assert.equal(db.getTask(b.id).status, 'open'); // untouched claim released
 });
 
+test('task board: due dates and dependencies round-trip; bad values rejected', () => {
+  const db = fresh();
+  const blocker = db.createTask({ title: 'Blocker' }).task;
+  // create with due_at + blocked_by; both come back on the task
+  const created = db.createTask({ title: 'Dependent', dueAt: 1_800_000_000_000, blockedBy: blocker.id });
+  assert.equal(created.status, 'created');
+  assert.equal(created.task.dueAt, 1_800_000_000_000);
+  assert.equal(created.task.blockedBy, blocker.id);
+  const dep = created.task;
+  // defaults stay null
+  assert.equal(blocker.dueAt, null);
+  assert.equal(blocker.blockedBy, null);
+  // update: set, then clear with explicit null; untouched fields stay put
+  const upd = db.updateTask(dep.id, { dueAt: 1_900_000_000_000 });
+  assert.equal(upd.status, 'ok');
+  assert.equal(upd.task.dueAt, 1_900_000_000_000);
+  assert.equal(upd.task.blockedBy, blocker.id);
+  assert.equal(upd.blockedByChanged, false);
+  const cleared = db.updateTask(dep.id, { dueAt: null, blockedBy: null });
+  assert.equal(cleared.task.dueAt, null);
+  assert.equal(cleared.task.blockedBy, null);
+  assert.equal(cleared.blockedByChanged, true);
+  // no-op update reports no change
+  assert.equal(db.updateTask(dep.id, {}).blockedByChanged, false);
+  // bad due_at is rejected on create and update, storing nothing
+  assert.equal(db.createTask({ title: 'x', dueAt: 'tomorrow' }).status, 'bad_due_at');
+  assert.equal(db.createTask({ title: 'x', dueAt: -5 }).status, 'bad_due_at');
+  assert.equal(db.updateTask(dep.id, { dueAt: NaN }).status, 'bad_due_at');
+  assert.equal(db.getTask(dep.id).dueAt, null);
+  // blocked_by to a nonexistent task is rejected on create and update
+  const missing = db.createTask({ title: 'x', blockedBy: 99999 });
+  assert.equal(missing.status, 'bad_blocked_by');
+  assert.equal(missing.reason, 'missing');
+  assert.equal(db.updateTask(dep.id, { blockedBy: 99999 }).reason, 'missing');
+  assert.equal(db.getTask(dep.id).blockedBy, null);
+  // blocked_by to a done task is allowed (the dependent displays unblocked)
+  db.claimTask(blocker.id, { label: 'Boo VM' });
+  db.setTaskStatus(blocker.id, 'done', { label: 'Boo VM' });
+  const onDone = db.updateTask(dep.id, { blockedBy: blocker.id });
+  assert.equal(onDone.status, 'ok');
+  assert.equal(onDone.task.blockedBy, blocker.id);
+  // gone tasks stay gone
+  assert.equal(db.updateTask(99999, { dueAt: 1 }).status, 'gone');
+});
+
+test('task board: blocked_by cycles and over-deep chains are rejected', () => {
+  const db = fresh();
+  const a = db.createTask({ title: 'A' }).task;
+  const b = db.createTask({ title: 'B' }).task;
+  const c = db.createTask({ title: 'C' }).task;
+  // self-reference
+  const self = db.updateTask(a.id, { blockedBy: a.id });
+  assert.equal(self.status, 'bad_blocked_by');
+  assert.equal(self.reason, 'self');
+  // 2-cycle: A waits on B, then B may not wait on A
+  assert.equal(db.updateTask(a.id, { blockedBy: b.id }).status, 'ok');
+  const two = db.updateTask(b.id, { blockedBy: a.id });
+  assert.equal(two.status, 'bad_blocked_by');
+  assert.equal(two.reason, 'cycle');
+  assert.equal(db.getTask(b.id).blockedBy, null); // rejected write stored nothing
+  // long chain cycle: A -> B -> C, then C may not wait on A
+  assert.equal(db.updateTask(b.id, { blockedBy: c.id }).status, 'ok');
+  const loop = db.updateTask(c.id, { blockedBy: a.id });
+  assert.equal(loop.status, 'bad_blocked_by');
+  assert.equal(loop.reason, 'cycle');
+  // depth cap: a 34-task chain (33 links) is one link too deep to extend from the head
+  const chain = [];
+  for (let i = 0; i < 34; i++) chain.push(db.createTask({ title: `chain ${i}` }).task);
+  for (let i = 32; i >= 0; i--) assert.equal(db.updateTask(chain[i].id, { blockedBy: chain[i + 1].id }).status, 'ok');
+  const deep = db.createTask({ title: 'one too many', blockedBy: chain[0].id });
+  assert.equal(deep.status, 'bad_blocked_by');
+  assert.equal(deep.reason, 'too_deep');
+  // ...but a 32-link chain still accepts a new head
+  const ok = db.createTask({ title: 'fits', blockedBy: chain[1].id });
+  assert.equal(ok.status, 'created');
+});
+
+test('task comments: add/list, cap + Tier 3 + nonexistent-task rejection, author binding, done tasks allowed', () => {
+  const db = fresh(); // opening a fresh DB runs every migration, v16 included
+  const t = db.createTask({ title: 'Discuss me', createdBy: 'Milk VM' }).task;
+  assert.deepEqual(db.listTaskComments(t.id), []);
+  // author comes from the caller-bound label (the authenticated device at the API layer)
+  const r = db.addTaskComment(t.id, { authorLabel: 'Boo VM', text: 'first note' });
+  assert.equal(r.status, 'added');
+  assert.equal(r.comment.authorLabel, 'Boo VM');
+  assert.equal(r.comment.taskId, t.id);
+  assert.equal(r.task.id, t.id); // the task rides along for notification targeting
+  db.addTaskComment(t.id, { authorLabel: 'Cereal VM', text: 'second note' });
+  assert.deepEqual(
+    db.listTaskComments(t.id).map((c) => c.text),
+    ['first note', 'second note'], // oldest first
+  );
+  // empty and over-length are rejected, never silently cut; nothing is stored
+  assert.equal(db.addTaskComment(t.id, { authorLabel: 'Boo VM', text: '   ' }).status, 'empty');
+  const long = db.addTaskComment(t.id, { authorLabel: 'Boo VM', text: 'x'.repeat(2001) });
+  assert.equal(long.status, 'too_long');
+  assert.equal(long.max, 2000);
+  assert.equal(db.addTaskComment(t.id, { authorLabel: 'Boo VM', text: 'x'.repeat(2000) }).status, 'added'); // at the cap is fine
+  // Tier 3 (money, on the direct path) is blocked like memory add
+  const blocked = db.addTaskComment(t.id, { authorLabel: 'Boo VM', text: 'we spent $5,000 on ads' });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.category, 'money');
+  // a comment on a task that doesn't exist rejects too; listing one is null (the caller 404s)
+  assert.equal(db.addTaskComment(99999, { authorLabel: 'Boo VM', text: 'hello?' }).status, 'gone');
+  assert.equal(db.listTaskComments(99999), null);
+  // comments on done tasks are allowed (post-mortem notes belong on the task)
+  db.claimTask(t.id, { label: 'Boo VM' });
+  db.setTaskStatus(t.id, 'done', { label: 'Boo VM' });
+  assert.equal(db.addTaskComment(t.id, { authorLabel: 'Milk VM', text: 'verified on the clone' }).status, 'added');
+  assert.equal(db.listTaskComments(t.id).length, 4); // only the accepted writes landed
+});
+
 test('direct messages: validation, inbox, rate-limit count, delivery status', () => {
   const db = fresh();
   const [milk, boo] = db.listSlots();

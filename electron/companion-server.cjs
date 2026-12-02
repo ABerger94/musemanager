@@ -316,8 +316,20 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     if (req.method === 'GET' && p === '/api/tasks') return send(res, 200, await handlers.tasksList(url.searchParams.get('status') || null));
     if (req.method === 'POST' && p === '/api/tasks') {
       const b = await readJson(req);
-      const r = await handlers.tasksCreate(device, { title: String(b.title ?? ''), detail: String(b.detail ?? '') });
+      const r = await handlers.tasksCreate(device, {
+        title: String(b.title ?? ''),
+        detail: String(b.detail ?? ''),
+        team: b.team != null ? String(b.team) : undefined,
+        dueAt: b.dueAt,
+        blockedBy: b.blockedBy,
+      });
       log(device, 'created a task', r.status);
+      return send(res, 200, r);
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/update$/))) {
+      const b = await readJson(req);
+      const r = await handlers.tasksUpdate(device, Number(m[1]), { dueAt: b.dueAt, blockedBy: b.blockedBy });
+      log(device, 'updated a task', `#${m[1]} ${r.status}`);
       return send(res, 200, r);
     }
     if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/claim$/))) {
@@ -327,13 +339,26 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     }
     if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/status$/))) {
       const b = await readJson(req);
-      const r = await handlers.tasksStatus(device, Number(m[1]), String(b.status ?? ''));
+      const r = await handlers.tasksStatus(device, Number(m[1]), String(b.status ?? ''), b.reason != null ? String(b.reason) : undefined);
       log(device, 'moved a task', `#${m[1]} ${r.status}`);
       return send(res, 200, r);
     }
     if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/touch$/))) {
       const r = await handlers.tasksTouch(device, Number(m[1]));
       log(device, 'touched a task', `#${m[1]} ${r.status}`);
+      return send(res, 200, r);
+    }
+    // Per-task comment threads: reading is open to paired devices (like the board list);
+    // posting is a board write, so trusted-only, and the author is the device — a body
+    // author field is never read.
+    if (req.method === 'GET' && (m = p.match(/^\/api\/tasks\/(\d+)\/comments$/))) {
+      const r = await handlers.taskCommentsList(Number(m[1]));
+      return r.status === 'gone' ? send(res, 404, { error: 'Not found' }) : send(res, 200, r);
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/comments$/))) {
+      const b = await readJson(req);
+      const r = await handlers.taskCommentAdd(device, Number(m[1]), { text: String(b.text ?? '') });
+      log(device, 'commented on a task', `#${m[1]} ${r.status}`);
       return send(res, 200, r);
     }
     if (req.method === 'GET' && p === '/api/presence') return send(res, 200, await handlers.presence());
