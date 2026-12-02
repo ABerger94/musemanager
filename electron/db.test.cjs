@@ -693,6 +693,41 @@ test('task board: blocked_by cycles and over-deep chains are rejected', () => {
   assert.equal(ok.status, 'created');
 });
 
+test('task comments: add/list, cap + Tier 3 + nonexistent-task rejection, author binding, done tasks allowed', () => {
+  const db = fresh(); // opening a fresh DB runs every migration, v16 included
+  const t = db.createTask({ title: 'Discuss me', createdBy: 'Milk VM' }).task;
+  assert.deepEqual(db.listTaskComments(t.id), []);
+  // author comes from the caller-bound label (the authenticated device at the API layer)
+  const r = db.addTaskComment(t.id, { authorLabel: 'Boo VM', text: 'first note' });
+  assert.equal(r.status, 'added');
+  assert.equal(r.comment.authorLabel, 'Boo VM');
+  assert.equal(r.comment.taskId, t.id);
+  assert.equal(r.task.id, t.id); // the task rides along for notification targeting
+  db.addTaskComment(t.id, { authorLabel: 'Cereal VM', text: 'second note' });
+  assert.deepEqual(
+    db.listTaskComments(t.id).map((c) => c.text),
+    ['first note', 'second note'], // oldest first
+  );
+  // empty and over-length are rejected, never silently cut; nothing is stored
+  assert.equal(db.addTaskComment(t.id, { authorLabel: 'Boo VM', text: '   ' }).status, 'empty');
+  const long = db.addTaskComment(t.id, { authorLabel: 'Boo VM', text: 'x'.repeat(2001) });
+  assert.equal(long.status, 'too_long');
+  assert.equal(long.max, 2000);
+  assert.equal(db.addTaskComment(t.id, { authorLabel: 'Boo VM', text: 'x'.repeat(2000) }).status, 'added'); // at the cap is fine
+  // Tier 3 (money, on the direct path) is blocked like memory add
+  const blocked = db.addTaskComment(t.id, { authorLabel: 'Boo VM', text: 'we spent $5,000 on ads' });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.category, 'money');
+  // a comment on a task that doesn't exist rejects too; listing one is null (the caller 404s)
+  assert.equal(db.addTaskComment(99999, { authorLabel: 'Boo VM', text: 'hello?' }).status, 'gone');
+  assert.equal(db.listTaskComments(99999), null);
+  // comments on done tasks are allowed (post-mortem notes belong on the task)
+  db.claimTask(t.id, { label: 'Boo VM' });
+  db.setTaskStatus(t.id, 'done', { label: 'Boo VM' });
+  assert.equal(db.addTaskComment(t.id, { authorLabel: 'Milk VM', text: 'verified on the clone' }).status, 'added');
+  assert.equal(db.listTaskComments(t.id).length, 4); // only the accepted writes landed
+});
+
 test('direct messages: validation, inbox, rate-limit count, delivery status', () => {
   const db = fresh();
   const [milk, boo] = db.listSlots();

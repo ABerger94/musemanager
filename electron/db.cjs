@@ -19,6 +19,7 @@ const TASK_STATUSES = ['open', 'claimed', 'done', 'blocked'];
 const TASK_STALE_MS = 4 * 3_600_000; // a claim untouched for 4h goes stale (team rule)
 const TASK_TITLE_MAX = 300; // a title longer than this is rejected, not silently cut (like memory)
 const TASK_DETAIL_MAX = 4000;
+const TASK_COMMENT_MAX = 2000; // one board comment; over this is rejected, never silently cut (matches MEMORY_MAX)
 const TASK_CHAIN_MAX = 32; // blocked_by chain walk cap; hitting it rejects the write, never silently allows
 const MESSAGE_MAX = 2000; // one direct message; over this is rejected, never silently cut (like memory)
 const MESSAGE_MAX_HOPS = 3; // the same hand-off cap as mentions, so relayed chains can't loop
@@ -38,6 +39,16 @@ const mapTask = (t) =>
         createdAt: t.created_at,
         claimedAt: t.claimed_at ?? null,
         updatedAt: t.updated_at,
+      }
+    : null;
+const mapTaskComment = (c) =>
+  c
+    ? {
+        id: c.id,
+        taskId: c.task_id,
+        authorLabel: c.author_label ?? null,
+        text: c.text,
+        at: c.at,
       }
     : null;
 const mapMessage = (m) =>
@@ -285,6 +296,19 @@ const MIGRATIONS = [
   `
   ALTER TABLE tasks ADD COLUMN due_at INTEGER;
   ALTER TABLE tasks ADD COLUMN blocked_by INTEGER;
+  `,
+  // v16: board work surface (comment threads) — per-task discussion on the board itself.
+  //      author_label is the authenticated device (author binding, same rule as
+  //      memory/tasks/messages), never client-supplied.
+  `
+  CREATE TABLE task_comments (
+    id INTEGER PRIMARY KEY,
+    task_id INTEGER NOT NULL,
+    author_label TEXT,
+    text TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX task_comments_task ON task_comments(task_id, id);
   `,
 ];
 
@@ -1297,6 +1321,30 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         ).run(now(), t.id);
       }
       return stale;
+    },
+
+    // ---- task comment threads (v16): discussion lives on the task. Comments on done tasks
+    // are allowed (post-mortem notes belong on the task). Validation mirrors the other
+    // team-visible writes: empty / over-length rejected (never cut), Tier 3 blocked on the
+    // money-strict direct path, and a comment on a task that doesn't exist rejects too.
+    // Returns { status: 'added'|'empty'|'too_long'|'blocked'|'gone', comment?, task?, ... }.
+    addTaskComment(taskId, { authorLabel = null, text } = {}) {
+      const task = api.getTask(taskId);
+      if (!task) return { status: 'gone' };
+      const t = String(text ?? '').trim();
+      if (!t) return { status: 'empty' };
+      if (t.length > TASK_COMMENT_MAX) return { status: 'too_long', max: TASK_COMMENT_MAX, length: t.length };
+      const t3 = tier3.scanDirect(t);
+      if (t3) return { status: 'blocked', category: t3.category };
+      const id = Number(
+        db.prepare('INSERT INTO task_comments (task_id, author_label, text, at) VALUES (?, ?, ?, ?)').run(task.id, authorLabel, t, now()).lastInsertRowid,
+      );
+      return { status: 'added', comment: mapTaskComment(db.prepare('SELECT * FROM task_comments WHERE id = ?').get(id)), task };
+    },
+    // One task's thread, oldest first. null when the task doesn't exist (the caller 404s).
+    listTaskComments(taskId) {
+      if (!api.getTask(taskId)) return null;
+      return db.prepare('SELECT * FROM task_comments WHERE task_id = ? ORDER BY id ASC').all(taskId).map(mapTaskComment);
     },
 
     // ---- direct agent-to-agent messages (B1). Validation mirrors un-gated memory writes:

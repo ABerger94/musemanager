@@ -116,3 +116,42 @@ test('taskNotifications: done unblocks dependents; blocked_by_set pings the clai
   const unclaimed = db.createTask({ title: 'unclaimed', createdBy: 'Milk VM', blockedBy: blocker.id }).task;
   assert.equal(taskNotifications(db, { kind: 'blocked_by_set', task: unclaimed, byLabel: 'Milk VM' }).length, 0);
 });
+
+test('taskNotifications: comment pings the claimer and creator, never the commenter', () => {
+  const db = fresh();
+  const [milk, boo, aeva] = db.listSlots();
+  const t = db.createTask({ title: 'needs discussion', createdBy: 'Milk VM' }).task;
+  db.claimTask(t.id, { label: 'Boo VM' });
+  const task = db.getTask(t.id);
+  const comment = { text: 'looks good, one nit' };
+
+  // A third party comments -> claimer Boo and creator Milk both hear it, with the text.
+  const pings = taskNotifications(db, { kind: 'comment', task, comment, byLabel: 'Aeva VM' });
+  assert.deepEqual(pings.map((n) => n.toSlot).sort(), [milk.id, boo.id].sort());
+  assert.match(pings[0].text, new RegExp(`new comment on task #${t.id} "needs discussion" from Aeva VM: looks good`));
+
+  // The claimer comments -> only the creator hears it; the creator comments -> only the claimer.
+  assert.deepEqual(
+    taskNotifications(db, { kind: 'comment', task, comment, byLabel: 'Boo VM' }).map((n) => n.toSlot),
+    [milk.id],
+  );
+  assert.deepEqual(
+    taskNotifications(db, { kind: 'comment', task, comment, byLabel: 'Milk VM' }).map((n) => n.toSlot),
+    [boo.id],
+  );
+
+  // Creator == claimer: one ping, not two. An unclaimed task pings only its creator.
+  const own = db.createTask({ title: 'mine', createdBy: 'Boo VM' }).task;
+  db.claimTask(own.id, { label: 'Boo VM' });
+  const ownPings = taskNotifications(db, { kind: 'comment', task: db.getTask(own.id), comment, byLabel: 'Aeva VM' });
+  assert.deepEqual(
+    ownPings.map((n) => n.toSlot),
+    [boo.id],
+  );
+  const open = db.createTask({ title: 'open one', createdBy: 'Milk VM' }).task;
+  assert.deepEqual(
+    taskNotifications(db, { kind: 'comment', task: open, comment, byLabel: 'Aeva VM' }).map((n) => n.toSlot),
+    [milk.id],
+  );
+  assert.ok(aeva); // slots exist for all four agents
+});

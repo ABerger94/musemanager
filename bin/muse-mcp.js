@@ -135,6 +135,18 @@ const TOOLS = [
     },
   },
   {
+    name: 'task_comments',
+    description: 'Read the comment thread on a task.',
+    inputSchema: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] },
+    run: (a) => apiCall(`/api/tasks/${Number(a.id)}/comments`),
+  },
+  {
+    name: 'task_comment',
+    description: 'Add a comment to a task thread (max 2000 chars; comments on done tasks are allowed).',
+    inputSchema: { type: 'object', properties: { id: { type: 'number' }, text: { type: 'string' } }, required: ['id', 'text'] },
+    run: (a) => apiCall(`/api/tasks/${Number(a.id)}/comments`, { method: 'POST', json: { text: a.text } }),
+  },
+  {
     name: 'presence',
     description: 'Who is signed in and what each agent is working on.',
     inputSchema: { type: 'object', properties: {} },

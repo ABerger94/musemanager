@@ -527,6 +527,19 @@ function companionHandlers() {
       emitChanged();
       return r;
     },
+    // Comment threads: reads stay open to paired devices (like the board list); posting is
+    // a board write, so trusted-only, with the author bound to the authenticated device.
+    taskCommentsList: (id) => {
+      const comments = db.listTaskComments(id);
+      return comments ? { status: 'ok', comments } : { status: 'gone' };
+    },
+    taskCommentAdd: (device, id, { text } = {}) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
+      const r = db.addTaskComment(id, { authorLabel: device?.label ?? null, text });
+      if (r.status === 'added') notifyTask({ kind: 'comment', task: r.task, comment: r.comment, byLabel: device.label });
+      emitChanged();
+      return r; // { status: 'added'|'empty'|'too_long'|'blocked'|'gone'|'forbidden', ... }
+    },
     presence: () => buildPresence(),
     // ---- direct agent-to-agent messages (B1): deliver into the recipient's pane, queue if it
     // can't be reached yet (read later with inbox). Trusted devices only; Tier 3 + rate limited.
@@ -1335,6 +1348,16 @@ function registerIpc() {
       if (r.task.status === 'done') notifyTask({ kind: 'done', task: r.task, byLabel: 'desktop' });
       else if (r.task.status === 'blocked') notifyTask({ kind: 'blocked', task: r.task, byLabel: 'desktop', reason });
     }
+    emitChanged();
+    return r;
+  });
+  handle('tasks:comments', (id) => db.listTaskComments(id) ?? []);
+  handle('tasks:comment', ({ id, text } = {}) => {
+    const r = db.addTaskComment(id, { authorLabel: 'desktop', text });
+    if (r.status === 'too_long') throw new Error(`That comment is too long (${r.length} chars, max ${r.max}).`);
+    if (r.status === 'blocked') throw new Error(`That looks like sensitive (${r.category}) data, which can't go on the board.`);
+    if (r.status === 'gone') throw new Error('That task no longer exists.');
+    if (r.status === 'added') notifyTask({ kind: 'comment', task: r.task, comment: r.comment, byLabel: 'desktop' });
     emitChanged();
     return r;
   });

@@ -28,6 +28,9 @@ export default function BoardView({ api, slots }) {
   const [draft, setDraft] = useState({ title: '', detail: '' });
   const [claimFor, setClaimFor] = useState(''); // slot id chosen in a task's claim picker
   const [dueDraft, setDueDraft] = useState({}); // task id -> datetime-local value being edited
+  const [openThreads, setOpenThreads] = useState({}); // task id -> comment thread expanded?
+  const [threads, setThreads] = useState({}); // task id -> loaded comments
+  const [commentDraft, setCommentDraft] = useState({}); // task id -> comment being typed
   const [msg, setMsg] = useState('');
 
   const load = useCallback(async () => {
@@ -60,6 +63,25 @@ export default function BoardView({ api, slots }) {
       if (!draft.title.trim()) return;
       await api.tasks.create({ title: draft.title, detail: draft.detail });
       setDraft({ title: '', detail: '' });
+    });
+
+  const loadThread = async (id) => {
+    const comments = await api.tasks.comments(id);
+    setThreads((th) => ({ ...th, [id]: comments ?? [] }));
+  };
+  const toggleThread = (id) =>
+    act(async () => {
+      const opening = !openThreads[id];
+      setOpenThreads((o) => ({ ...o, [id]: opening }));
+      if (opening) await loadThread(id);
+    });
+  const postComment = (id) =>
+    act(async () => {
+      const text = (commentDraft[id] ?? '').trim();
+      if (!text) return;
+      await api.tasks.comment(id, text);
+      setCommentDraft((d) => ({ ...d, [id]: '' }));
+      await loadThread(id);
     });
 
   const ownerName = (t) => {
@@ -241,7 +263,35 @@ export default function BoardView({ api, slots }) {
                         </select>
                       </span>
                     )}
+                    <button className={btn.subtle} onClick={() => toggleThread(t.id)}>
+                      {openThreads[t.id] ? 'Hide comments' : 'Comments'}
+                    </button>
                   </div>
+                  {openThreads[t.id] && (
+                    <div className="flex flex-col gap-1.5 rounded-lg bg-zinc-900/60 p-2">
+                      {(threads[t.id] ?? []).map((c) => (
+                        <p key={c.id} className="text-xs text-zinc-300">
+                          <span className="font-medium text-zinc-100">{(c.authorLabel ?? 'someone').replace(/ VM$/, '')}</span>{' '}
+                          <span className="text-zinc-500">{timeAgo(c.at)}</span>
+                          <span className="block whitespace-pre-wrap">{c.text}</span>
+                        </p>
+                      ))}
+                      {threads[t.id] && !threads[t.id].length && <p className="text-xs text-zinc-500">No comments yet.</p>}
+                      <div className="flex gap-1.5">
+                        <input
+                          className={inputCls}
+                          placeholder="Add a comment"
+                          maxLength={2000}
+                          value={commentDraft[t.id] ?? ''}
+                          onChange={(e) => setCommentDraft((d) => ({ ...d, [t.id]: e.target.value }))}
+                          onKeyDown={(e) => e.key === 'Enter' && postComment(t.id)}
+                        />
+                        <button className={btn.subtle} onClick={() => postComment(t.id)} disabled={!(commentDraft[t.id] ?? '').trim()}>
+                          Post
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {t.createdBy && <p className="text-[11px] text-zinc-600">posted by {t.createdBy}</p>}
                 </div>
               );
