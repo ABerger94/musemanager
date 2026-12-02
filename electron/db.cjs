@@ -1285,6 +1285,10 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
     deleteSharedFile(id) {
       db.prepare('DELETE FROM shared_files WHERE id = ?').run(id);
     },
+    // Set the on-disk path after an upload has the row's id (so the file is named by its id).
+    setSharedFilePath(id, p) {
+      db.prepare('UPDATE shared_files SET path = ? WHERE id = ?').run(String(p), id);
+    },
 
     // ---- phone companion devices (token hashes only; never the tokens)
     addDevice({ id, label, tokenHash }) {

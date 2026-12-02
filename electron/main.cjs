@@ -13,6 +13,8 @@ const { createLock } = require('./lock.cjs');
 const { createUpdater } = require('./updater.cjs');
 const { createGitUpdate } = require('./git-update.cjs');
 const { describe: describeFile } = require('./attach.cjs');
+const tier3 = require('./tier3.cjs');
+const { sanitizeFilename, diskName, looksTextual } = require('./files.cjs');
 const { createDelivery } = require('./delivery.cjs');
 const { messageBody, flushQueued } = require('./messaging.cjs');
 const { fillFlowVars, findMentions, findProposals, findMemoryProposals, memoryDigest } = require('./text.cjs');
@@ -61,6 +63,7 @@ const MAX_TOTAL_BYTES = 500 * 1024 * 1024;
 const MAX_PASTE_BYTES = 50 * 1024 * 1024;
 const granted = new Map(); // path -> { path, name, size, type }
 const outboxDir = () => path.join(app.getPath('userData'), 'outbox');
+const sharedDir = () => path.join(app.getPath('userData'), 'shared');
 function grant(p) {
   const info = describeFile(p);
   granted.set(info.path, info);
@@ -524,6 +527,80 @@ function companionHandlers() {
       for (const m of msgs) db.setMessageStatus(m.id, 'delivered');
       if (msgs.length) emitChanged();
       return { status: 'ok', messages: msgs.map((m) => ({ id: m.id, from: m.fromLabel, text: m.text, at: m.at })) };
+    },
+    // ---- shared files shelf (B2): any paired device may list and upload; download and send into a
+    // pane need a trusted device. Uploads get Tier 3-scanned (filename always; contents when text).
+    filesList: () =>
+      db.listSharedFiles().map((f) => {
+        const d = fs.existsSync(f.path) ? describeFile(f.path) : { size: 0, type: '' };
+        return { id: f.id, name: f.name, size: d.size, type: d.type, source: f.source, at: f.at };
+      }),
+    filesGet: (device, id, metaOnly) => {
+      const f = db.getSharedFile(id);
+      if (!f) return { status: 'not_found' };
+      const d = fs.existsSync(f.path) ? describeFile(f.path) : null;
+      const meta = { id: f.id, name: f.name, size: d?.size ?? 0, type: d?.type ?? '', source: f.source, at: f.at };
+      if (metaOnly) return { status: 'ok', meta }; // metadata is open to any paired device
+      if (!db.isDeviceTrusted(device.id)) return { status: 'forbidden' }; // bytes need trust
+      if (!d) return { status: 'gone' };
+      return { status: 'ok', meta, path: f.path };
+    },
+    filesUpload: (device, rawName, bytes) => {
+      const name = sanitizeFilename(rawName);
+      // Tier 3: scan the filename always, and the contents when they decode as text (binaries can't
+      // be scanned — the attestation + filename scan cover them).
+      const t3n = tier3.scanDirect(name);
+      if (t3n) return { status: 'blocked', where: 'filename', category: t3n.category };
+      if (looksTextual(name, bytes)) {
+        const t3 = tier3.scanDirect(bytes.toString('utf8'));
+        if (t3) return { status: 'blocked', where: 'contents', category: t3.category };
+      }
+      const dir = sharedDir();
+      fs.mkdirSync(dir, { recursive: true });
+      const id = db.addSharedFile({ name, path: '', source: device.label }); // id first, so the disk name is id-prefixed
+      const disk = path.join(dir, diskName(id, name));
+      fs.writeFileSync(disk, bytes);
+      db.setSharedFilePath(id, disk);
+      grant(disk);
+      db.logActivity(null, 'file_uploaded', `#${id} ${name} (${bytes.length} bytes) by ${device.label}`);
+      emitChanged();
+      return { status: 'ok', id, name };
+    },
+    filesSend: async (device, id, to) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
+      const f = db.getSharedFile(id);
+      if (!f || !fs.existsSync(f.path)) return { status: 'not_found' };
+      const targets = (Array.isArray(to) ? to : [to]).map((x) => String(x ?? '').trim()).filter(Boolean);
+      if (!targets.length) return { status: 'no_target' };
+      grant(f.path);
+      const file = describeFile(f.path);
+      const results = [];
+      for (const name of targets) {
+        const slot = db.listSlots().find((s) => s.name.toLowerCase() === name.toLowerCase());
+        if (!slot) {
+          results.push({ to: name, status: 'unknown' });
+          continue;
+        }
+        // Files aren't queued for a closed pane (a document dropped in hours later is out of context).
+        // Point the sender at the text path, which carries the file id.
+        if (!panes.liveIds().includes(slot.id)) {
+          results.push({
+            to: slot.name,
+            status: 'no-pane',
+            hint: `pane closed — tell them with: muse-memory send "${slot.name}" "shelf file #${id} (${f.name}) is waiting"`,
+          });
+          continue;
+        }
+        try {
+          const r = await delivery.deliver(slot.id, `From ${device.label}: sharing a file — ${f.name}`, { files: [file] });
+          results.push({ to: slot.name, status: r.status === 'failed' ? 'failed' : 'sent', error: r.error || undefined });
+        } catch (e) {
+          results.push({ to: slot.name, status: 'failed', error: e.message });
+        }
+        db.logActivity(slot.id, 'file_sent', `#${id} ${f.name} from ${device.label}`);
+      }
+      emitChanged();
+      return { status: 'ok', results };
     },
     // ---- phone-side management (companion build-out: flow editor, brief editor, triggers, templates) ----
     saveFlow: (body) => {

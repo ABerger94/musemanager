@@ -348,6 +348,51 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     }
     if (req.method === 'GET' && p === '/api/inbox') return send(res, 200, await handlers.messageInbox(device));
 
+    // Shared files shelf (B2): list/upload open to any paired device; download and send need trust.
+    if (req.method === 'GET' && p === '/api/files') return send(res, 200, await handlers.filesList());
+    if (req.method === 'GET' && (m = p.match(/^\/api\/files\/(\d+)$/))) {
+      const r = await handlers.filesGet(device, Number(m[1]), url.searchParams.get('meta') === '1');
+      if (r.status === 'forbidden') return send(res, 403, { error: 'Downloading a shared file needs a trusted device' });
+      if (r.status !== 'ok') return send(res, 404, { error: r.status });
+      if (r.meta && !r.path) return send(res, 200, r.meta); // ?meta=1
+      const buf = fs.readFileSync(r.path);
+      res.writeHead(200, {
+        'Content-Type': r.meta.type || 'application/octet-stream',
+        'Content-Disposition': `attachment; filename="${r.meta.name.replace(/"/g, '')}"`,
+        'Content-Length': buf.length,
+        ...SECURITY_HEADERS,
+      });
+      return res.end(buf);
+    }
+    if (req.method === 'POST' && p === '/api/files') {
+      // The attestation that the file carries no Tier 3 data (filenames + text contents are also
+      // scanned server-side; binary contents can't be, so the attestation is required).
+      if (!req.headers['x-tier3-attest'])
+        return send(res, 400, { error: 'Missing X-Tier3-Attest: confirm the file carries no health, money, credential, address or contact data' });
+      const name =
+        decodeURIComponent(String(req.headers['x-filename'] || 'file'))
+          .replace(/[\\/:*?"<>|\x00-\x1f]/g, '_')
+          .slice(0, 120) || 'file';
+      const type = String(req.headers['content-type'] || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      if (!UPLOAD_TYPES.test(type) && !UPLOAD_EXT.test(name)) return send(res, 415, { error: 'That file type isn’t allowed' });
+      if (Number(req.headers['content-length'] || 0) > MAX_UPLOAD) return send(res, 413, { error: 'Shared files can be up to 25 MB' });
+      const bytes = await readBody(req, MAX_UPLOAD);
+      if (!bytes.length) return send(res, 400, { error: 'Empty file' });
+      const r = await handlers.filesUpload(device, name, bytes);
+      log(device, 'uploaded a shared file', r.status);
+      return send(res, r.status === 'ok' ? 200 : 422, r);
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/files\/(\d+)\/send$/))) {
+      if (!req.headers['x-tier3-attest']) return send(res, 400, { error: 'Missing X-Tier3-Attest: confirm the file carries no Tier 3 data' });
+      const b = await readJson(req);
+      const r = await handlers.filesSend(device, Number(m[1]), b.to);
+      log(device, 'sent a shared file', `#${m[1]} ${r.status}`);
+      return send(res, 200, r);
+    }
+
     // Push notifications for this phone
     if (req.method === 'GET' && p === '/api/push/key') return send(res, 200, { publicKey: await handlers.pushKey() });
     if (req.method === 'POST' && p === '/api/push/subscribe') {

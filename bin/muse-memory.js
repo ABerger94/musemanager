@@ -23,6 +23,7 @@
 //     muse-memory propose --kind <k> "<text>"
 //     muse-memory send "<Name>[,Name2]" "<text>"   # hand a message to another agent's chat
 //     muse-memory inbox                             # read (and clear) messages waiting for you
+//     muse-memory files put <file> | list | get <id> [--out <path>] | send <id|file> --to "Boo"
 //     muse-memory whoami            # show the configured url + which config file
 //
 //   Config file: $MUSE_MEMORY_CONFIG, else ~/.muse-memory.json (chmod 600; holds the raw token).
@@ -73,12 +74,12 @@ const query = (o) =>
     .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
     .join('&');
 
-async function request(base, token, pathname, { method = 'GET', json } = {}) {
+async function request(base, token, pathname, { method = 'GET', json, headers = {} } = {}) {
   let r;
   try {
     r = await fetch(base + pathname, {
       method,
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(json ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(json ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: json ? JSON.stringify(json) : undefined,
     });
   } catch (e) {
@@ -88,6 +89,59 @@ async function request(base, token, pathname, { method = 'GET', json } = {}) {
   if (r.status === 401) die('unauthorized — the token is missing, wrong or revoked. Re-pair with: muse-memory pair …');
   if (!r.ok) die(`${r.status} ${(body && body.error) || ''}`.trim());
   return body;
+}
+
+// Upload a local file to the shared shelf (raw bytes + X-Filename, like /api/attachments). The
+// X-Tier3-Attest header is the agent's attestation that the file carries no Tier 3 data.
+async function uploadFile(base, token, filePath) {
+  let bytes;
+  try {
+    bytes = fs.readFileSync(filePath);
+  } catch (e) {
+    die(`cannot read ${filePath}: ${e.message}`);
+  }
+  let r;
+  try {
+    r = await fetch(`${base}/api/files`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/octet-stream',
+        'X-Filename': encodeURIComponent(path.basename(filePath)),
+        'X-Tier3-Attest': '1',
+      },
+      body: bytes,
+    });
+  } catch (e) {
+    die(`cannot reach ${base} (${e.message})`);
+  }
+  const body = await r.json().catch(() => null);
+  if (r.status === 401) die('unauthorized — re-pair with: muse-memory pair …');
+  if (!r.ok) die(`${r.status} ${(body && body.error) || ''}`.trim());
+  if (body && body.status === 'blocked') die(`refused — the ${body.where} looks like sensitive (${body.category}) data and can't be shared.`);
+  return body; // { status:'ok', id, name }
+}
+
+// Download a shelf file's bytes to --out (or stdout). Requires a trusted device.
+async function downloadFile(base, token, id, outPath) {
+  let r;
+  try {
+    r = await fetch(`${base}/api/files/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+  } catch (e) {
+    die(`cannot reach ${base} (${e.message})`);
+  }
+  if (r.status === 401) die('unauthorized — re-pair with: muse-memory pair …');
+  if (r.status === 403) die('downloading a shared file needs a trusted device.');
+  if (!r.ok) {
+    const b = await r.json().catch(() => null);
+    die(`${r.status} ${(b && b.error) || ''}`.trim());
+  }
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (outPath) {
+    fs.writeFileSync(outPath, buf);
+    return out(`Saved ${buf.length} bytes to ${outPath}`);
+  }
+  process.stdout.write(buf);
 }
 
 async function main() {
@@ -174,9 +228,40 @@ async function main() {
       );
     case 'inbox':
       return out(await api('/api/inbox'));
+    // Shared files shelf: put (upload), list, get (download, trusted), send (into a live pane, trusted).
+    case 'files': {
+      const sub = pos[0];
+      if (sub === 'list') return out(await api('/api/files'));
+      if (sub === 'put') {
+        if (!pos[1]) die('usage: muse-memory files put <file>');
+        return out(await uploadFile(base, token, pos[1]));
+      }
+      if (sub === 'get') {
+        if (!pos[1]) die('usage: muse-memory files get <id> [--out <path>]');
+        return downloadFile(base, token, Number(pos[1]), flags.out);
+      }
+      if (sub === 'send') {
+        if (!pos[1] || !flags.to) die('usage: muse-memory files send <id|file> --to "<Name>[,Name2]"');
+        let id = Number(pos[1]);
+        if (!Number.isInteger(id) || id <= 0) id = (await uploadFile(base, token, pos[1])).id; // a path → upload first
+        return out(
+          await api(`/api/files/${id}/send`, {
+            method: 'POST',
+            json: {
+              to: String(flags.to)
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean),
+            },
+            headers: { 'X-Tier3-Attest': '1' },
+          }),
+        );
+      }
+      return die('usage: muse-memory files <put <file> | list | get <id> [--out <path>] | send <id|file> --to "<Name>">');
+    }
     default:
       die(
-        'commands: pair | whoami | search | list | get | add | supersede | propose | send | inbox | tasks | task-add | task-claim | task-touch | task-done | task-block | task-release | presence',
+        'commands: pair | whoami | search | list | get | add | supersede | propose | send | inbox | files | tasks | task-add | task-claim | task-touch | task-done | task-block | task-release | presence',
       );
   }
 }
