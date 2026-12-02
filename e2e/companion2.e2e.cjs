@@ -222,9 +222,17 @@ test('phone companion, round 2: HTTPS via Tailscale cert, push notifications, of
     await page.click('[data-testid="strip"] button:has-text("Boo")');
     await page.waitForSelector('.sheet >> text=Send only to Boo');
     await page.click('text=Send only to Boo');
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-testid="targets"] [aria-pressed="true"]')].map((b) => b.textContent)), [
-      'Boo',
-    ]);
+    assert.deepEqual(
+      await page.evaluate(() =>
+        [...document.querySelectorAll('[data-testid="targets"] [aria-pressed="true"]')].map((b) => {
+          // Read the account name only — the chip also contains a decorative avatar initial.
+          const c = b.cloneNode(true);
+          c.querySelectorAll('.avatar, .avatar-initial').forEach((a) => a.remove());
+          return c.textContent.trim();
+        }),
+      ),
+      ['Boo'],
+    );
 
     // History + comparison, then forward Milk's reply to Boo, and use it as a prompt
     await page.click('nav.tabs >> text=Replies');
