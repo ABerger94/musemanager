@@ -67,6 +67,9 @@ test('pane layout and broadcast settings are validated', () => {
   assert.equal(db.updateSettings({ panes: { count: 5, slotIds: [] } }).panes.count, 2);
   assert.equal(db.updateSettings({ sleepAfterMin: -3 }).sleepAfterMin, 20);
   assert.equal(db.updateSettings({ sleepAfterMin: 0 }).sleepAfterMin, 0);
+  // memoryMode: valid values stick; an invalid value falls back to 'off' (never 'always')
+  assert.equal(db.updateSettings({ memoryMode: 'new-chat' }).memoryMode, 'new-chat');
+  assert.equal(db.updateSettings({ memoryMode: 'bogus' }).memoryMode, 'off');
   assert.equal(s.composerSelector, 'textarea#msg');
   db.logActivity(a, 'prompt_sent', 'hi');
   assert.equal(db.countActivity('prompt_sent', 0), 1);
