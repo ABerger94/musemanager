@@ -93,14 +93,14 @@ function taskNotifications(db, event) {
     // The people with a stake in the task hear about new discussion: the claimer (working
     // it) and the creator (asked for it) — deduped, and never the commenter themselves.
     const seen = new Set();
-    const excerpt = String(event.comment?.text ?? '').slice(0, 500);
+    const body = String(event.comment?.text ?? ''); // the full comment — never truncated
     for (const label of [t.ownerLabel, t.createdBy]) {
       const slot = slotByName(firstWord(label));
       if (!slot || seen.has(slot.id) || firstWord(event.byLabel) === slot.name.toLowerCase()) continue;
       seen.add(slot.id);
       out.push({
         toSlot: slot.id,
-        text: `Task board: new comment on task #${t.id} "${t.title}" from ${event.byLabel}: ${excerpt}`,
+        text: `Task board: new comment on task #${t.id} "${t.title}" from ${event.byLabel}: ${body}`,
       });
     }
   }

@@ -216,7 +216,9 @@ async function deliverMessage(slotId, fromLabel, text) {
 function notifyTask(event) {
   try {
     for (const n of taskNotifications(db, event)) {
-      const r = db.addMessage({ fromLabel: event.byLabel, toSlot: n.toSlot, text: n.text });
+      // system: board notifications carry already-capped content (e.g. the full task comment), so
+      // they bypass the direct-message length cap and are never truncated or dropped for length.
+      const r = db.addMessage({ fromLabel: event.byLabel, toSlot: n.toSlot, text: n.text, system: true });
       if (r.status !== 'queued') continue; // e.g. a Tier 3 reason is dropped, not sent
       db.logActivity(n.toSlot, 'task_notified', n.text.slice(0, 120));
       deliverMessage(n.toSlot, event.byLabel, r.message.text)

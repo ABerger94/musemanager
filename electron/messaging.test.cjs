@@ -130,6 +130,12 @@ test('taskNotifications: comment pings the claimer and creator, never the commen
   assert.deepEqual(pings.map((n) => n.toSlot).sort(), [milk.id, boo.id].sort());
   assert.match(pings[0].text, new RegExp(`new comment on task #${t.id} "needs discussion" from Aeva VM: looks good`));
 
+  // A long comment is carried in FULL — never truncated in the notification.
+  const long = 'x'.repeat(1800) + '_END';
+  const longPings = taskNotifications(db, { kind: 'comment', task, comment: { text: long }, byLabel: 'Aeva VM' });
+  assert.ok(longPings[0].text.includes(long), 'the whole comment is in the notification');
+  assert.ok(longPings[0].text.endsWith('_END'), 'nothing after the comment is cut');
+
   // The claimer comments -> only the creator hears it; the creator comments -> only the claimer.
   assert.deepEqual(
     taskNotifications(db, { kind: 'comment', task, comment, byLabel: 'Boo VM' }).map((n) => n.toSlot),
