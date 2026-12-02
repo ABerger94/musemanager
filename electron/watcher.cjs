@@ -46,10 +46,13 @@ function scanNewFiles(dir, known) {
   return found;
 }
 
-function buildFileMessage({ fileName, kind, agentName }) {
+// `folder` is the shared root from the sharedFolderPath setting (default E:\agent-shared), so the
+// pickup hints point at the real path rather than a written-in one.
+function buildFileMessage({ fileName, kind, agentName, folder = 'E:\\agent-shared' }) {
+  const root = String(folder || 'E:\\agent-shared').replace(/[\\/]+$/, '');
   if (kind === 'common')
-    return `New file in the shared common folder: ${fileName} (E:\\agent-shared\\common\\). Open it if it concerns you; files meant for one agent land in their own to- folder instead.`;
-  return `New file in your shared inbox: ${fileName} (E:\\agent-shared\\to-${String(agentName ?? '').toLowerCase()}\\). Pick it up and move it to archive\\ when you have it, per the README in E:\\agent-shared\\.`;
+    return `New file in the shared common folder: ${fileName} (${root}\\common\\). Open it if it concerns you; files meant for one agent land in their own to- folder instead.`;
+  return `New file in your shared inbox: ${fileName} (${root}\\to-${String(agentName ?? '').toLowerCase()}\\). Pick it up and move it to archive\\ when you have it, per the README in ${root}\\.`;
 }
 
 // Watch `dir` and call onEvent for each genuinely new inbox/common file. Seeds the known set

@@ -41,3 +41,9 @@ test('buildFileMessage names the file and the pickup rule', () => {
   assert.match(common, /y\.txt/);
   assert.match(common, /common/);
 });
+
+test('buildFileMessage uses the configured shared folder, not a hardcoded path', () => {
+  const m = buildFileMessage({ fileName: 'z.txt', kind: 'inbox', agentName: 'Boo', folder: 'D:\\team\\shared\\' });
+  assert.match(m, /D:\\team\\shared\\to-boo\\/);
+  assert.doesNotMatch(m, /E:\\agent-shared/); // no written-in default when a folder is given
+});

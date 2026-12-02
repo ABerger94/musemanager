@@ -450,9 +450,9 @@ function companionHandlers() {
     // ---- team task board + presence (agents over the API; author = the device label) ----
     tasksList: (status) => db.listTasks({ status: status || null }),
     tasksCreate: (device, { title, detail } = {}) => {
-      const t = db.createTask({ title, detail, createdBy: device?.label ?? null });
+      const r = db.createTask({ title, detail, createdBy: device?.label ?? null });
       emitChanged();
-      return t ? { status: 'created', task: t } : { status: 'empty' };
+      return r; // { status: 'created'|'empty'|'too_long', ... }
     },
     tasksClaim: (device, id) => {
       const r = db.claimTask(id, { label: device?.label ?? null });
@@ -1210,9 +1210,10 @@ function registerIpc() {
   // agents do the same over the companion API with their device label as the owner.
   handle('tasks:list', (status) => db.listTasks({ status: status || null }));
   handle('tasks:create', ({ title, detail } = {}) => {
-    const t = db.createTask({ title, detail, createdBy: 'desktop' });
+    const r = db.createTask({ title, detail, createdBy: 'desktop' });
     emitChanged();
-    return t;
+    if (r.status === 'too_long') throw new Error(`The ${r.field} is too long (${r.length} chars, max ${r.max}).`);
+    return r.task ?? null;
   });
   handle('tasks:claim', ({ id, slotId } = {}) => {
     const r = db.claimTask(id, { slotId: slotId ?? null });
@@ -1616,10 +1617,10 @@ app.whenReady().then(async () => {
           try {
             if (ev.kind === 'common') {
               const ids = agentIds();
-              if (ids.length) pingBroadcast(ids, buildFileMessage(ev));
+              if (ids.length) pingBroadcast(ids, buildFileMessage({ ...ev, folder: dir }));
             } else {
               const slot = db.listSlots().find((x) => x.name.toLowerCase() === ev.agent);
-              if (slot) pingBroadcast([slot.id], buildFileMessage({ ...ev, agentName: slot.name }));
+              if (slot) pingBroadcast([slot.id], buildFileMessage({ ...ev, agentName: slot.name, folder: dir }));
             }
             db.logActivity(null, 'folder_wake', ev.rel);
           } catch (e) {

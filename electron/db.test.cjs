@@ -544,8 +544,14 @@ test('closeStaleRuns interrupts running/waiting runs, spares live ones, and says
 
 test('task board: create, first claim wins, owner moves it, release reopens', () => {
   const db = fresh();
-  const t = db.createTask({ title: 'Do the thing', detail: 'details', createdBy: 'Milk VM' });
+  const created = db.createTask({ title: 'Do the thing', detail: 'details', createdBy: 'Milk VM' });
+  assert.equal(created.status, 'created');
+  const t = created.task;
   assert.equal(t.status, 'open');
+  // over-length title/detail are rejected, not silently cut
+  assert.equal(db.createTask({ title: 'x'.repeat(301) }).status, 'too_long');
+  assert.equal(db.createTask({ title: 'ok', detail: 'y'.repeat(4001) }).status, 'too_long');
+  assert.equal(db.createTask({ title: '   ' }).status, 'empty');
   const c1 = db.claimTask(t.id, { label: 'Boo VM' });
   assert.equal(c1.status, 'claimed');
   assert.equal(c1.task.ownerLabel, 'Boo VM');
@@ -556,7 +562,7 @@ test('task board: create, first claim wins, owner moves it, release reopens', ()
   const done = db.setTaskStatus(t.id, 'done', { label: 'Boo VM' });
   assert.equal(done.status, 'ok');
   assert.equal(done.task.status, 'done');
-  const t2 = db.createTask({ title: 'Second' });
+  const t2 = db.createTask({ title: 'Second' }).task;
   db.claimTask(t2.id, { label: 'Aeva VM' });
   const rel = db.setTaskStatus(t2.id, 'open', { label: 'Aeva VM' });
   assert.equal(rel.task.status, 'open');
@@ -566,9 +572,9 @@ test('task board: create, first claim wins, owner moves it, release reopens', ()
 
 test('task board: stale claims are swept with the previous owner attached', () => {
   const db = fresh();
-  const t = db.createTask({ title: 'Aging claim' });
+  const t = db.createTask({ title: 'Aging claim' }).task;
   db.claimTask(t.id, { label: 'Boo VM' });
-  const freshClaim = db.createTask({ title: 'Fresh claim' });
+  const freshClaim = db.createTask({ title: 'Fresh claim' }).task;
   db.claimTask(freshClaim.id, { label: 'Cereal VM' });
   // The fake clock advances 1000ms per now() call; a 1ms horizon sweeps only the older claim
   // once enough calls have passed — sweep with a horizon between the two claims' ages.
