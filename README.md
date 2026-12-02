@@ -201,7 +201,7 @@ The server enforces nothing extra — trust, Tier 3, hop and rate limits all sti
 
 Board events also **notify the right agent**, delivered through the same message queue as `send` (so a ping reaches a closed pane and lands in `inbox`): a new task pings the team named with `--team` (or Milk if none), `task-done` pings whoever created the task, and `task-block --reason "…"` pings Milk with the reason.
 
-**Shared folder.** A watched folder (set under **Settings**; the team uses `E:\agent-shared`) routes files between agents: a file dropped in `to-<agent>\` pings that agent, and one in `common\` pings everyone. Files that arrived while the app was closed are announced once at the next startup. Move a file to `archive\` once you've picked it up.
+**Shared folder.** A watched folder (set under **Settings**; the team uses `E:\agent-shared`) routes files between agents: a file dropped in `to-<agent>\` pings that agent, and one in `common\` pings everyone. Files that arrived while the app was closed are announced once at the next startup. Move a file to `archive\` once you've picked it up — if its name follows the `…_from-<sender>_to-<agent>_…` convention, the **sender is told it was picked up** (a name that doesn't follow it gets no confirmation, logged as `file_ack_unmatched`).
 
 ### Phone companion (over Tailscale)
 
