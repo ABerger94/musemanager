@@ -26,7 +26,7 @@ export default function BoardView({ api, slots }) {
   const [tasks, setTasks] = useState([]);
   const [presence, setPresence] = useState([]);
   const [draft, setDraft] = useState({ title: '', detail: '' });
-  const [claimFor, setClaimFor] = useState(''); // slot id chosen in a task's claim picker
+  const [claimFor, setClaimFor] = useState({}); // task id -> slot id chosen in that task's claim picker
   const [dueDraft, setDueDraft] = useState({}); // task id -> datetime-local value being edited
   const [openThreads, setOpenThreads] = useState({}); // task id -> comment thread expanded?
   const [threads, setThreads] = useState({}); // task id -> loaded comments
@@ -163,8 +163,8 @@ export default function BoardView({ api, slots }) {
                           <select
                             className={inputCls}
                             style={{ width: 'auto' }}
-                            value={claimFor || slots[0]?.id || ''}
-                            onChange={(e) => setClaimFor(e.target.value)}
+                            value={claimFor[t.id] || slots[0]?.id || ''}
+                            onChange={(e) => setClaimFor((c) => ({ ...c, [t.id]: e.target.value }))}
                           >
                             {slots.map((s) => (
                               <option key={s.id} value={s.id}>
@@ -172,7 +172,7 @@ export default function BoardView({ api, slots }) {
                               </option>
                             ))}
                           </select>
-                          <button className={btn.subtle} onClick={() => act(() => api.tasks.claim(t.id, claimFor || slots[0]?.id))}>
+                          <button className={btn.subtle} onClick={() => act(() => api.tasks.claim(t.id, claimFor[t.id] || slots[0]?.id))}>
                             Claim
                           </button>
                           <button className={btn.subtle} onClick={() => act(() => api.tasks.status(t.id, 'blocked'))}>
