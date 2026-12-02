@@ -137,7 +137,7 @@ async function main() {
       return out(await api(`/api/tasks?${query({ status: flags.status })}`));
     case 'task-add':
       if (!pos[0] && !flags.title) die('usage: muse-memory task-add "<title>" [--detail "<detail>"]');
-      return out(await api('/api/tasks', { method: 'POST', json: { title: flags.title || pos[0], detail: flags.detail || pos[1] || '' } }));
+      return writeOut(await api('/api/tasks', { method: 'POST', json: { title: flags.title || pos[0], detail: flags.detail || pos[1] || '' } }));
     case 'task-claim':
       if (!pos[0]) die('usage: muse-memory task-claim <id>');
       return out(await api(`/api/tasks/${Number(pos[0])}/claim`, { method: 'POST', json: {} }));

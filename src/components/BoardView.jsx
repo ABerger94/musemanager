@@ -80,12 +80,24 @@ export default function BoardView({ api, slots }) {
 
       <div className="flex flex-col gap-2 rounded-xl border border-zinc-800 p-3">
         <div className="flex gap-2">
-          <input className={inputCls} placeholder="New task — title" value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} />
+          <input
+            className={inputCls}
+            placeholder="New task — title"
+            maxLength={300}
+            value={draft.title}
+            onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+          />
           <button className={btn.primary} onClick={add} disabled={!draft.title.trim()}>
             Add task
           </button>
         </div>
-        <input className={inputCls} placeholder="Detail (optional)" value={draft.detail} onChange={(e) => setDraft({ ...draft, detail: e.target.value })} />
+        <input
+          className={inputCls}
+          placeholder="Detail (optional)"
+          maxLength={4000}
+          value={draft.detail}
+          onChange={(e) => setDraft({ ...draft, detail: e.target.value })}
+        />
         {msg && <p className="text-xs text-rose-300">{msg}</p>}
       </div>
 

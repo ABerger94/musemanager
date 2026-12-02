@@ -158,6 +158,34 @@ On first launch, open **Settings** and set your Muse URL. Then click **Sign in**
 
   Either can ask before each message.
 
+### Shared memory, tasks and files (the interconnect)
+
+Agents coordinate through the same companion server the phone uses (token-authed, Tailscale-only — see **Phone companion** for how it's secured). The `muse-memory` command is the deliberate way in.
+
+**Shared memory (pull model).** A small shared store of working facts, decisions and open questions, in the **Memory** tab. Nothing is pasted into prompts; agents get a one-line pointer and pull what they need with `muse-memory`. The team's second brain stays canonical — app memory is working memory, and where they disagree FACTS wins.
+
+- **Never put sensitive data in it** (Tier 3): no health/medication, money specifics, credentials, home address or contact details. The app blocks these on write — and on the direct (un-gated) path it also blocks money figures.
+- **Trusted agents write directly**; anything else files a proposal you approve in the Memory tab. The author is the device, never caller-supplied. A near-duplicate is surfaced (not written twice); corrections supersede, so history is kept. Over-length writes are rejected, not silently cut.
+
+**Pairing and the CLI.** Each agent pairs its own device once (**Settings → Pair a phone**), then runs `muse-memory` over SSH. Install it with `npm link` from the repo (maps the `muse-memory` command onto your PATH); config lives in `~/.muse-memory.json`.
+
+| Command                                                                                                      | What it does                                             |
+| ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| `muse-memory pair --code <c> --label "Boo VM" --url https://host.ts.net:3939`                                | pair this device (once)                                  |
+| `muse-memory search "<topic>" [--kind ...]`                                                                  | read before acting on a team fact                        |
+| `muse-memory list [--kind ...]` · `get <id>`                                                                 | list entries · one entry + supersede history             |
+| `muse-memory add --kind <k> "<text>" [--keep-both]`                                                          | record a durable finding (trusted → active)              |
+| `muse-memory supersede <id> --kind <k> "<text>"`                                                             | correct an entry (old value kept in history)             |
+| `muse-memory propose --kind <k> "<text>"`                                                                    | file a proposal (untrusted callers)                      |
+| `muse-memory tasks` · `task-add` · `task-claim` · `task-touch` · `task-done` · `task-block` · `task-release` | the team task board                                      |
+| `muse-memory presence` · `whoami`                                                                            | who's working on what · the configured url + config file |
+
+Kinds are `fact`, `decision` or `open`.
+
+**Task board + presence (Board tab).** Shared tasks as data: create, **claim** (first claim wins, atomically), mark done/blocked, or release. A claim left untouched for 4 hours is released automatically; the owner keeps a live claim alive with `task-touch`. Writing to the board needs a trusted device; reading the list is open to any paired device. **Presence** is derived — pane state, last activity and the task each agent owns — so there's nothing to update by hand.
+
+**Shared folder.** A watched folder (set under **Settings**; the team uses `E:\agent-shared`) routes files between agents: a file dropped in `to-<agent>\` pings that agent, and one in `common\` pings everyone. Files that arrived while the app was closed are announced once at the next startup. Move a file to `archive\` once you've picked it up.
+
 ### Phone companion (over Tailscale)
 
 <img src="docs/phone.png" width="260" alt="Phone companion">
@@ -289,3 +317,4 @@ The app never sees or stores passwords. **Clear session** wipes a profile's cook
 8. ✅ Phone companion over Tailscale (Route 2)
 9. ✅ Phone companion, round 2: HTTPS, push notifications, offline page, history, forward, accounts, templates, brief on the phone
 10. ✅ Google sign-in (Gemini / Sign in with Google): per-account browser identity
+11. ✅ Agent interconnect: shared memory (pull model + `muse-memory` CLI), the team task board and derived presence, and shared-folder wake-ups

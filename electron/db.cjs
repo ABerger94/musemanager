@@ -17,6 +17,8 @@ const MEMORY_PROPOSALS_PER_HOUR = 20; // extraction cap: proposals one author ma
 const memKind = (k) => (MEMORY_KINDS.includes(k) ? k : 'fact');
 const TASK_STATUSES = ['open', 'claimed', 'done', 'blocked'];
 const TASK_STALE_MS = 4 * 3_600_000; // a claim untouched for 4h goes stale (team rule)
+const TASK_TITLE_MAX = 300; // a title longer than this is rejected, not silently cut (like memory)
+const TASK_DETAIL_MAX = 4000;
 const mapTask = (t) =>
   t
     ? {
@@ -1125,17 +1127,21 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       const t = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
       return t ? mapTask(t) : null;
     },
+    // Returns { status: 'created'|'empty'|'too_long', task?, field?, max?, length? }. An over-length
+    // title/detail is rejected (not silently cut), so what lands is what the author wrote — the same
+    // rule as shared memory.
     createTask({ title, detail = '', createdBy = null } = {}) {
-      const t = String(title ?? '')
-        .trim()
-        .slice(0, 300);
-      if (!t) return null;
+      const t = String(title ?? '').trim();
+      if (!t) return { status: 'empty' };
+      if (t.length > TASK_TITLE_MAX) return { status: 'too_long', field: 'title', max: TASK_TITLE_MAX, length: t.length };
+      const d = String(detail ?? '');
+      if (d.length > TASK_DETAIL_MAX) return { status: 'too_long', field: 'detail', max: TASK_DETAIL_MAX, length: d.length };
       const id = Number(
         db
           .prepare('INSERT INTO tasks (title, detail, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-          .run(t, String(detail ?? '').slice(0, 4000), 'open', createdBy, now(), now()).lastInsertRowid,
+          .run(t, d, 'open', createdBy, now(), now()).lastInsertRowid,
       );
-      return api.getTask(id);
+      return { status: 'created', task: api.getTask(id) };
     },
     // Atomic first-claim-wins: the UPDATE only lands while the task is still open, so two
     // agents racing the same task can never both own it.

@@ -55,6 +55,10 @@ test('buildCatchupMessage summarizes the unread inbox', () => {
   const one = buildCatchupMessage({ agentName: 'Boo', files: ['solo.md'] });
   assert.match(one, /1 file arrived/);
   assert.match(one, /Pick it up/);
+  // honors the configured shared folder, like buildFileMessage
+  const custom = buildCatchupMessage({ agentName: 'Boo', files: ['x.md'], folder: 'D:\\team\\shared\\' });
+  assert.match(custom, /D:\\team\\shared\\to-boo\\/);
+  assert.doesNotMatch(custom, /E:\\agent-shared/);
 });
 
 test('buildFileMessage names the file and the pickup rule', () => {
@@ -64,4 +68,10 @@ test('buildFileMessage names the file and the pickup rule', () => {
   const common = buildFileMessage({ fileName: 'y.txt', kind: 'common' });
   assert.match(common, /y\.txt/);
   assert.match(common, /common/);
+});
+
+test('buildFileMessage uses the configured shared folder, not a hardcoded path', () => {
+  const m = buildFileMessage({ fileName: 'z.txt', kind: 'inbox', agentName: 'Boo', folder: 'D:\\team\\shared\\' });
+  assert.match(m, /D:\\team\\shared\\to-boo\\/);
+  assert.doesNotMatch(m, /E:\\agent-shared/); // no written-in default when a folder is given
 });
