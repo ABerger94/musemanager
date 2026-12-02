@@ -138,8 +138,10 @@ async function main() {
     case 'tasks':
       return out(await api(`/api/tasks?${query({ status: flags.status })}`));
     case 'task-add':
-      if (!pos[0] && !flags.title) die('usage: muse-memory task-add "<title>" [--detail "<detail>"]');
-      return writeOut(await api('/api/tasks', { method: 'POST', json: { title: flags.title || pos[0], detail: flags.detail || pos[1] || '' } }));
+      if (!pos[0] && !flags.title) die('usage: muse-memory task-add "<title>" [--detail "<detail>"] [--team "<team>"]');
+      return writeOut(
+        await api('/api/tasks', { method: 'POST', json: { title: flags.title || pos[0], detail: flags.detail || pos[1] || '', team: flags.team } }),
+      );
     case 'task-claim':
       if (!pos[0]) die('usage: muse-memory task-claim <id>');
       return out(await api(`/api/tasks/${Number(pos[0])}/claim`, { method: 'POST', json: {} }));
@@ -147,8 +149,8 @@ async function main() {
       if (!pos[0]) die('usage: muse-memory task-done <id>');
       return out(await api(`/api/tasks/${Number(pos[0])}/status`, { method: 'POST', json: { status: 'done' } }));
     case 'task-block':
-      if (!pos[0]) die('usage: muse-memory task-block <id>');
-      return out(await api(`/api/tasks/${Number(pos[0])}/status`, { method: 'POST', json: { status: 'blocked' } }));
+      if (!pos[0]) die('usage: muse-memory task-block <id> [--reason "<why>"]');
+      return out(await api(`/api/tasks/${Number(pos[0])}/status`, { method: 'POST', json: { status: 'blocked', reason: flags.reason } }));
     case 'task-release':
       if (!pos[0]) die('usage: muse-memory task-release <id>');
       return out(await api(`/api/tasks/${Number(pos[0])}/status`, { method: 'POST', json: { status: 'open' } }));

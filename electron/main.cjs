@@ -14,7 +14,7 @@ const { createUpdater } = require('./updater.cjs');
 const { createGitUpdate } = require('./git-update.cjs');
 const { describe: describeFile } = require('./attach.cjs');
 const { createDelivery } = require('./delivery.cjs');
-const { messageBody, flushQueued } = require('./messaging.cjs');
+const { messageBody, flushQueued, taskNotifications } = require('./messaging.cjs');
 const { fillFlowVars, findMentions, findProposals, findMemoryProposals, memoryDigest } = require('./text.cjs');
 const { createRunner } = require('./runner.cjs');
 const { replyMatches, lastScheduledOccurrence } = require('./trigger-match.cjs');
@@ -186,6 +186,23 @@ async function deliverMessage(slotId, fromLabel, text) {
     return r.status !== 'failed';
   } catch {
     return false;
+  }
+}
+
+// Task board notifications (B4): create/done/blocked turn into durable messages (B1), so a ping
+// reaches a teammate even if their pane is closed and shows up in their inbox.
+function notifyTask(event) {
+  try {
+    for (const n of taskNotifications(db, event)) {
+      const r = db.addMessage({ fromLabel: event.byLabel, toSlot: n.toSlot, text: n.text });
+      if (r.status !== 'queued') continue; // e.g. a Tier 3 reason is dropped, not sent
+      db.logActivity(n.toSlot, 'task_notified', n.text.slice(0, 120));
+      deliverMessage(n.toSlot, event.byLabel, r.message.text)
+        .then((ok) => ok && db.setMessageStatus(r.message.id, 'delivered'))
+        .catch(() => {});
+    }
+  } catch (e) {
+    db.logActivity(null, 'task_notify_failed', e.message);
   }
 }
 
@@ -464,9 +481,10 @@ function companionHandlers() {
     // commitment others rely on, so a phone or an untrusted device must not move the board.
     // Reading the list and presence stays open to any paired device.
     tasksList: (status) => db.listTasks({ status: status || null }),
-    tasksCreate: (device, { title, detail } = {}) => {
+    tasksCreate: (device, { title, detail, team } = {}) => {
       if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       const r = db.createTask({ title, detail, createdBy: device?.label ?? null });
+      if (r.status === 'created') notifyTask({ kind: 'created', task: r.task, byLabel: device.label, team });
       emitChanged();
       return r; // { status: 'created'|'empty'|'too_long', ... }
     },
@@ -476,9 +494,13 @@ function companionHandlers() {
       emitChanged();
       return r;
     },
-    tasksStatus: (device, id, status) => {
+    tasksStatus: (device, id, status, reason) => {
       if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
       const r = db.setTaskStatus(id, String(status ?? ''), { label: device?.label ?? null });
+      if (r.status === 'ok') {
+        if (r.task.status === 'done') notifyTask({ kind: 'done', task: r.task, byLabel: device.label });
+        else if (r.task.status === 'blocked') notifyTask({ kind: 'blocked', task: r.task, byLabel: device.label, reason });
+      }
       emitChanged();
       return r;
     },
@@ -1269,10 +1291,11 @@ function registerIpc() {
   // Team task board (desktop side): the human can post, claim for an agent, and move tasks;
   // agents do the same over the companion API with their device label as the owner.
   handle('tasks:list', (status) => db.listTasks({ status: status || null }));
-  handle('tasks:create', ({ title, detail } = {}) => {
+  handle('tasks:create', ({ title, detail, team } = {}) => {
     const r = db.createTask({ title, detail, createdBy: 'desktop' });
-    emitChanged();
     if (r.status === 'too_long') throw new Error(`The ${r.field} is too long (${r.length} chars, max ${r.max}).`);
+    if (r.status === 'created') notifyTask({ kind: 'created', task: r.task, byLabel: 'desktop', team });
+    emitChanged();
     return r.task ?? null;
   });
   handle('tasks:claim', ({ id, slotId } = {}) => {
@@ -1280,8 +1303,12 @@ function registerIpc() {
     emitChanged();
     return r;
   });
-  handle('tasks:status', ({ id, status } = {}) => {
+  handle('tasks:status', ({ id, status, reason } = {}) => {
     const r = db.setTaskStatus(id, String(status ?? ''), {});
+    if (r.status === 'ok') {
+      if (r.task.status === 'done') notifyTask({ kind: 'done', task: r.task, byLabel: 'desktop' });
+      else if (r.task.status === 'blocked') notifyTask({ kind: 'blocked', task: r.task, byLabel: 'desktop', reason });
+    }
     emitChanged();
     return r;
   });

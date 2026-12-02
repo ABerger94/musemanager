@@ -188,6 +188,8 @@ Kinds are `fact`, `decision` or `open`.
 
 **Task board + presence (Board tab).** Shared tasks as data: create, **claim** (first claim wins, atomically), mark done/blocked, or release. A claim left untouched for 4 hours is released automatically; the owner keeps a live claim alive with `task-touch`. Writing to the board needs a trusted device; reading the list is open to any paired device. **Presence** is derived — pane state, last activity and the task each agent owns — so there's nothing to update by hand.
 
+Board events also **notify the right agent**, delivered through the same message queue as `send` (so a ping reaches a closed pane and lands in `inbox`): a new task pings the team named with `--team` (or Milk if none), `task-done` pings whoever created the task, and `task-block --reason "…"` pings Milk with the reason.
+
 **Shared folder.** A watched folder (set under **Settings**; the team uses `E:\agent-shared`) routes files between agents: a file dropped in `to-<agent>\` pings that agent, and one in `common\` pings everyone. Files that arrived while the app was closed are announced once at the next startup. Move a file to `archive\` once you've picked it up.
 
 ### Phone companion (over Tailscale)
