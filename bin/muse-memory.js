@@ -21,6 +21,8 @@
 //     muse-memory add --kind <k> "<text>" [--keep-both]
 //     muse-memory supersede <id> --kind <k> "<text>"
 //     muse-memory propose --kind <k> "<text>"
+//     muse-memory send "<Name>[,Name2]" "<text>"   # hand a message to another agent's chat
+//     muse-memory inbox                             # read (and clear) messages waiting for you
 //     muse-memory whoami            # show the configured url + which config file
 //
 //   Config file: $MUSE_MEMORY_CONFIG, else ~/.muse-memory.json (chmod 600; holds the raw token).
@@ -155,9 +157,26 @@ async function main() {
       return out(await api(`/api/tasks/${Number(pos[0])}/touch`, { method: 'POST', json: {} }));
     case 'presence':
       return out(await api('/api/presence'));
+    // Direct hand-offs: deliver a message into another agent's chat (queued if its pane is down).
+    case 'send':
+      if (!pos[0] || !pos[1]) die('usage: muse-memory send "<Name>[,Name2]" "<text>"');
+      return writeOut(
+        await api('/api/send', {
+          method: 'POST',
+          json: {
+            to: pos[0]
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+            text: pos[1],
+          },
+        }),
+      );
+    case 'inbox':
+      return out(await api('/api/inbox'));
     default:
       die(
-        'commands: pair | whoami | search | list | get | add | supersede | propose | tasks | task-add | task-claim | task-touch | task-done | task-block | task-release | presence',
+        'commands: pair | whoami | search | list | get | add | supersede | propose | send | inbox | tasks | task-add | task-claim | task-touch | task-done | task-block | task-release | presence',
       );
   }
 }

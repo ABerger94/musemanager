@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, session, shell, screen, Notification, dialog, powerMonitor, systemPreferences } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { openDb } = require('./db.cjs');
+const { openDb, MESSAGE_MAX_HOPS, MESSAGES_PER_HOUR } = require('./db.cjs');
 const { createProfiles } = require('./profiles.cjs');
 const { createPanes } = require('./panes.cjs');
 const { createNetwork } = require('./network.cjs');
@@ -14,6 +14,7 @@ const { createUpdater } = require('./updater.cjs');
 const { createGitUpdate } = require('./git-update.cjs');
 const { describe: describeFile } = require('./attach.cjs');
 const { createDelivery } = require('./delivery.cjs');
+const { messageBody, flushQueued } = require('./messaging.cjs');
 const { fillFlowVars, findMentions, findProposals, findMemoryProposals, memoryDigest } = require('./text.cjs');
 const { createRunner } = require('./runner.cjs');
 const { replyMatches, lastScheduledOccurrence } = require('./trigger-match.cjs');
@@ -175,6 +176,17 @@ function pingBroadcast(slotIds, text) {
 }
 function pingAgent(slotId, text) {
   if (slotId) pingBroadcast([slotId], text);
+}
+
+// Type one direct message into a recipient's pane. Returns true when it reached the pane (sent or
+// unconfirmed), false when delivery failed (signed out, pane down) so the caller keeps it queued.
+async function deliverMessage(slotId, fromLabel, text) {
+  try {
+    const r = await delivery.deliver(slotId, messageBody(fromLabel, text));
+    return r.status !== 'failed';
+  } catch {
+    return false;
+  }
 }
 
 // Presence is derived, not reported: pane state + last activity + the task the agent
@@ -478,6 +490,41 @@ function companionHandlers() {
       return r;
     },
     presence: () => buildPresence(),
+    // ---- direct agent-to-agent messages (B1): deliver into the recipient's pane, queue if it
+    // can't be reached yet (read later with inbox). Trusted devices only; Tier 3 + rate limited.
+    messageSend: async (device, { to, text, hop } = {}) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
+      const h = Math.max(1, Number(hop) || 1);
+      if (h > MESSAGE_MAX_HOPS) return { status: 'hop_limit', max: MESSAGE_MAX_HOPS };
+      if (db.countMessagesFrom(device.label, Date.now() - 3_600_000) >= MESSAGES_PER_HOUR) return { status: 'rate_limited', max: MESSAGES_PER_HOUR };
+      const targets = (Array.isArray(to) ? to : [to]).map((x) => String(x ?? '').trim()).filter(Boolean);
+      if (!targets.length) return { status: 'no_target' };
+      const results = [];
+      for (const name of targets) {
+        const slot = db.listSlots().find((s) => s.name.toLowerCase() === name.toLowerCase());
+        if (!slot) {
+          results.push({ to: name, status: 'unknown' });
+          continue;
+        }
+        const r = db.addMessage({ fromLabel: device.label, toSlot: slot.id, text, hop: h });
+        if (r.status !== 'queued') return r; // empty / too_long / blocked — same for every target, nothing stored
+        const ok = await deliverMessage(slot.id, device.label, r.message.text);
+        if (ok) db.setMessageStatus(r.message.id, 'delivered');
+        results.push({ to: slot.name, id: r.message.id, status: ok ? 'delivered' : 'queued' });
+      }
+      emitChanged();
+      return { status: 'ok', results };
+    },
+    // An agent reads (and drains) its own pending inbox; pulled messages are marked delivered so
+    // the push path won't type them in again.
+    messageInbox: (device) => {
+      const slot = slotForAuthor({ label: device?.label });
+      if (!slot) return { status: 'ok', messages: [] };
+      const msgs = db.listInbox(slot.id, { status: 'queued' });
+      for (const m of msgs) db.setMessageStatus(m.id, 'delivered');
+      if (msgs.length) emitChanged();
+      return { status: 'ok', messages: msgs.map((m) => ({ id: m.id, from: m.fromLabel, text: m.text, at: m.at })) };
+    },
     // ---- phone-side management (companion build-out: flow editor, brief editor, triggers, templates) ----
     saveFlow: (body) => {
       try {
@@ -1677,6 +1724,15 @@ app.whenReady().then(async () => {
       if (swept.length) emitChanged();
     } catch {}
   }, 15 * 60_000);
+  // Direct-message retry: a message that couldn't be typed in yet (recipient signed out, or it was
+  // queued before the app was last closed) is re-attempted on a timer and once at startup, so it
+  // lands when the recipient's pane becomes reachable.
+  const flushMessages = () =>
+    flushQueued({ db, deliver: deliverMessage })
+      .then((r) => r.delivered && emitChanged())
+      .catch(() => {});
+  setInterval(flushMessages, Number(process.env.MUSEMANAGER_MESSAGE_FLUSH_MS) || 60_000);
+  flushMessages();
   // Put idle background panes to sleep (Settings → "Sleep idle panes after").
   setInterval(
     () => {

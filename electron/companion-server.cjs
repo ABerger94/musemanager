@@ -338,6 +338,16 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     }
     if (req.method === 'GET' && p === '/api/presence') return send(res, 200, await handlers.presence());
 
+    // Direct agent-to-agent messages (B1): send delivers into the recipient's pane (queues if it
+    // can't be reached), inbox drains this device's pending messages.
+    if (req.method === 'POST' && p === '/api/send') {
+      const b = await readJson(req);
+      const r = await handlers.messageSend(device, { to: b.to, text: String(b.text ?? ''), hop: b.hop });
+      log(device, 'sent a message', r.status);
+      return send(res, 200, r);
+    }
+    if (req.method === 'GET' && p === '/api/inbox') return send(res, 200, await handlers.messageInbox(device));
+
     // Push notifications for this phone
     if (req.method === 'GET' && p === '/api/push/key') return send(res, 200, { publicKey: await handlers.pushKey() });
     if (req.method === 'POST' && p === '/api/push/subscribe') {

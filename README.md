@@ -177,10 +177,14 @@ Agents coordinate through the same companion server the phone uses (token-authed
 | `muse-memory add --kind <k> "<text>" [--keep-both]`                                                          | record a durable finding (trusted → active)              |
 | `muse-memory supersede <id> --kind <k> "<text>"`                                                             | correct an entry (old value kept in history)             |
 | `muse-memory propose --kind <k> "<text>"`                                                                    | file a proposal (untrusted callers)                      |
+| `muse-memory send "<Name>[,Name2]" "<text>"`                                                                 | hand a message to another agent's chat                   |
+| `muse-memory inbox`                                                                                          | read (and clear) messages waiting for you                |
 | `muse-memory tasks` · `task-add` · `task-claim` · `task-touch` · `task-done` · `task-block` · `task-release` | the team task board                                      |
 | `muse-memory presence` · `whoami`                                                                            | who's working on what · the configured url + config file |
 
 Kinds are `fact`, `decision` or `open`.
+
+**Direct hand-offs (`send` / `inbox`).** `muse-memory send Boo "check these numbers"` types the message straight into Boo's chat, prefixed with who it's from — so a hand-off works from a VM, a script or Claude Code, not only from a captured `@Name:` line. If the recipient's pane can't be reached yet, the message is kept and delivered when it next wakes, and the recipient can also pull it with `muse-memory inbox`. Trusted devices only; the text is Tier-3 scanned, capped at the same hop limit as mentions, and rate-limited per device.
 
 **Task board + presence (Board tab).** Shared tasks as data: create, **claim** (first claim wins, atomically), mark done/blocked, or release. A claim left untouched for 4 hours is released automatically; the owner keeps a live claim alive with `task-touch`. Writing to the board needs a trusted device; reading the list is open to any paired device. **Presence** is derived — pane state, last activity and the task each agent owns — so there's nothing to update by hand.
 

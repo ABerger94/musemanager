@@ -615,3 +615,33 @@ test('task board: touch resets the stale clock so a live claim survives the swee
   assert.equal(db.getTask(a.id).status, 'claimed'); // touched claim survived
   assert.equal(db.getTask(b.id).status, 'open'); // untouched claim released
 });
+
+test('direct messages: validation, inbox, rate-limit count, delivery status', () => {
+  const db = fresh();
+  const [milk, boo] = db.listSlots();
+  // empty, over-length and Tier 3 (money, on the direct path) are rejected and store nothing
+  assert.equal(db.addMessage({ fromLabel: 'Milk VM', toSlot: boo.id, text: '  ' }).status, 'empty');
+  assert.equal(db.addMessage({ fromLabel: 'Milk VM', toSlot: boo.id, text: 'x'.repeat(2001) }).status, 'too_long');
+  const blocked = db.addMessage({ fromLabel: 'Milk VM', toSlot: boo.id, text: 'we spent $5,000 on ads' });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.category, 'money');
+  assert.equal(db.pendingMessages().length, 0);
+
+  const r = db.addMessage({ fromLabel: 'Milk VM', toSlot: boo.id, text: 'check these numbers' });
+  assert.equal(r.status, 'queued');
+  assert.equal(r.message.fromLabel, 'Milk VM');
+  assert.equal(r.message.hop, 1);
+
+  // inbox is per recipient; the rate-limit count is per sending device label
+  assert.equal(db.listInbox(boo.id).length, 1);
+  assert.equal(db.listInbox(milk.id).length, 0);
+  assert.equal(db.countMessagesFrom('Milk VM', 0), 1);
+  assert.equal(db.countMessagesFrom('Boo VM', 0), 0);
+
+  // marking delivered drains the queued inbox and stamps delivered_at
+  db.setMessageStatus(r.message.id, 'delivered');
+  assert.equal(db.listInbox(boo.id, { status: 'queued' }).length, 0);
+  assert.equal(db.pendingMessages().length, 0);
+  assert.equal(db.getMessage(r.message.id).status, 'delivered');
+  assert.ok(db.getMessage(r.message.id).deliveredAt);
+});
