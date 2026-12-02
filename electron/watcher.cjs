@@ -10,9 +10,18 @@ const path = require('node:path');
 function parseInboxDir(name) {
   const n = String(name ?? '');
   if (n.toLowerCase() === 'common') return { kind: 'common' };
+  if (n.toLowerCase() === 'archive') return { kind: 'archive' }; // picked-up files land here (B3)
   const m = n.match(/^to-(.+)$/i);
   if (m) return { kind: 'inbox', agent: m[1].toLowerCase() };
   return null;
+}
+
+// Pull the sender and recipient out of a shared filename, by the team's convention
+// "..._from-<sender>_to-<agent>_...". Returns { sender, agent } (lowercased) or null when the
+// name doesn't follow it (those get no pickup confirmation, only a logged file_ack_unmatched).
+function parsePickup(fileName) {
+  const m = String(fileName ?? '').match(/from-([^_]+)_to-([^_.]+)/i);
+  return m ? { sender: m[1].toLowerCase(), agent: m[2].toLowerCase() } : null;
 }
 
 // One level deep: files directly inside to-<agent>\ or common\. Returns [{agent, kind, fileName, rel}]
@@ -114,4 +123,4 @@ function createFileWatcher({ dir, onEvent, debounceMs = 800 }) {
   };
 }
 
-module.exports = { parseInboxDir, scanNewFiles, buildFileMessage, buildCatchupMessage, createFileWatcher };
+module.exports = { parseInboxDir, parsePickup, scanNewFiles, buildFileMessage, buildCatchupMessage, createFileWatcher };

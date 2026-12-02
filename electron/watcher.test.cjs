@@ -3,33 +3,41 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseInboxDir, scanNewFiles, buildFileMessage, buildCatchupMessage, createFileWatcher } = require('./watcher.cjs');
+const { parseInboxDir, parsePickup, scanNewFiles, buildFileMessage, buildCatchupMessage, createFileWatcher } = require('./watcher.cjs');
 
-test('parseInboxDir classifies inbox and common folders', () => {
+test('parseInboxDir classifies inbox, common and archive folders', () => {
   assert.deepEqual(parseInboxDir('to-boo'), { kind: 'inbox', agent: 'boo' });
   assert.deepEqual(parseInboxDir('to-Aeva'), { kind: 'inbox', agent: 'aeva' });
   assert.deepEqual(parseInboxDir('common'), { kind: 'common' });
-  assert.equal(parseInboxDir('archive'), null);
+  assert.deepEqual(parseInboxDir('archive'), { kind: 'archive' });
   assert.equal(parseInboxDir('random'), null);
 });
 
-test('scanNewFiles reports only new inbox/common files, once', () => {
+test('parsePickup reads the sender and recipient from the filename convention', () => {
+  assert.deepEqual(parsePickup('2026-12-01_brief_from-Milk_to-Boo_v2.md'), { sender: 'milk', agent: 'boo' });
+  assert.deepEqual(parsePickup('from-aeva_to-cereal.pdf'), { sender: 'aeva', agent: 'cereal' });
+  assert.equal(parsePickup('just-a-file.md'), null); // no confirmation for off-convention names
+  assert.equal(parsePickup('from-milk-only.md'), null);
+});
+
+test('scanNewFiles reports new inbox, common and archive files, once', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher-'));
   fs.mkdirSync(path.join(dir, 'to-boo'));
   fs.mkdirSync(path.join(dir, 'common'));
   fs.mkdirSync(path.join(dir, 'archive'));
   fs.writeFileSync(path.join(dir, 'to-boo', 'a.txt'), 'x');
-  fs.writeFileSync(path.join(dir, 'archive', 'old.txt'), 'x'); // archive is not an inbox
   const known = new Set();
   const first = scanNewFiles(dir, known);
   assert.equal(first.length, 1);
   assert.equal(first[0].fileName, 'a.txt');
   assert.equal(first[0].agent, 'boo');
   assert.equal(scanNewFiles(dir, known).length, 0); // already known
-  fs.writeFileSync(path.join(dir, 'common', 'b.txt'), 'y');
-  const second = scanNewFiles(dir, known);
-  assert.equal(second.length, 1);
-  assert.equal(second[0].kind, 'common');
+  // a file picked up into archive\ is reported with kind 'archive'
+  fs.writeFileSync(path.join(dir, 'archive', 'brief_from-milk_to-boo.md'), 'y');
+  const arch = scanNewFiles(dir, known);
+  assert.equal(arch.length, 1);
+  assert.equal(arch[0].kind, 'archive');
+  assert.equal(arch[0].fileName, 'brief_from-milk_to-boo.md');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

@@ -24,7 +24,7 @@ const { createCompanionAuth } = require('./companion-auth.cjs');
 const { createCompanionServer, resolveTailscaleIPv4, PORT: COMPANION_PORT } = require('./companion-server.cjs');
 const webpush = require('./webpush.cjs');
 const { ensureCertificate } = require('./tailscale-tls.cjs');
-const { createFileWatcher, buildFileMessage, buildCatchupMessage } = require('./watcher.cjs');
+const { createFileWatcher, buildFileMessage, buildCatchupMessage, parsePickup } = require('./watcher.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -1853,14 +1853,26 @@ app.whenReady().then(async () => {
         dir,
         onEvent: (ev) => {
           try {
-            if (ev.kind === 'common') {
+            if (ev.kind === 'archive') {
+              // A file landed in archive\ — someone picked it up. Tell the sender, read from the
+              // "from-<sender>_to-<agent>" name. A name that doesn't follow it gets no confirmation.
+              const info = parsePickup(ev.fileName);
+              const sender = info && db.listSlots().find((x) => x.name.toLowerCase() === info.sender);
+              const agent = info && db.listSlots().find((x) => x.name.toLowerCase() === info.agent);
+              if (sender) {
+                pingBroadcast([sender.id], `${agent ? agent.name : info.agent} picked up ${ev.fileName}.`);
+                db.logActivity(sender.id, 'file_ack', ev.fileName);
+              } else {
+                db.logActivity(null, 'file_ack_unmatched', ev.fileName);
+              }
+            } else if (ev.kind === 'common') {
               const ids = agentIds();
               if (ids.length) pingBroadcast(ids, buildFileMessage({ ...ev, folder: dir }));
             } else {
               const slot = db.listSlots().find((x) => x.name.toLowerCase() === ev.agent);
               if (slot) pingBroadcast([slot.id], buildFileMessage({ ...ev, agentName: slot.name, folder: dir }));
             }
-            db.logActivity(null, 'folder_wake', ev.rel);
+            if (ev.kind !== 'archive') db.logActivity(null, 'folder_wake', ev.rel);
           } catch (e) {
             db.logActivity(null, 'folder_wake_failed', e.message);
           }
