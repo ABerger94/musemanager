@@ -786,3 +786,16 @@ test('direct messages: validation, inbox, rate-limit count, delivery status', ()
   assert.equal(db.getMessage(r.message.id).status, 'delivered');
   assert.ok(db.getMessage(r.message.id).deliveredAt);
 });
+
+test('direct messages: a system notification bypasses the length cap (full text, never dropped)', () => {
+  const db = fresh();
+  const [, boo] = db.listSlots();
+  // an agent send over the cap is rejected...
+  assert.equal(db.addMessage({ fromLabel: 'Milk VM', toSlot: boo.id, text: 'y'.repeat(2500) }).status, 'too_long');
+  // ...but a system notification carries the full text (e.g. a long task comment)
+  const sys = db.addMessage({ fromLabel: 'Milk VM', toSlot: boo.id, text: 'y'.repeat(2500), system: true });
+  assert.equal(sys.status, 'queued');
+  assert.equal(sys.message.text.length, 2500);
+  // Tier 3 still applies to system messages
+  assert.equal(db.addMessage({ fromLabel: 'Milk VM', toSlot: boo.id, text: 'we spent $5,000', system: true }).status, 'blocked');
+});
