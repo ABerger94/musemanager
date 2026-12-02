@@ -464,6 +464,13 @@ function companionHandlers() {
       emitChanged();
       return r;
     },
+    // Keep a live claim from going stale — owner only (trust is required to move the board).
+    tasksTouch: (device, id) => {
+      if (!device || !db.isDeviceTrusted(device.id)) return { status: 'forbidden' };
+      const r = db.touchTask(id, { label: device?.label ?? null });
+      emitChanged();
+      return r;
+    },
     presence: () => buildPresence(),
     // ---- phone-side management (companion build-out: flow editor, brief editor, triggers, templates) ----
     saveFlow: (body) => {
