@@ -384,6 +384,35 @@ test('Tier 3 content never enters shared memory', () => {
   assert.equal(db.decideMemoryProposal(p.id, true).status, 'accepted');
 });
 
+test('memory watches: add (dedupe + cap), remove, and matching by search terms', () => {
+  const db = fresh();
+  assert.equal(db.addMemoryWatch('Cereal VM', '  ').status, 'empty');
+  assert.equal(db.addMemoryWatch('Cereal VM', 'pricing').status, 'added');
+  assert.equal(db.addMemoryWatch('Cereal VM', 'PRICING').status, 'exists'); // case-insensitive dedupe
+  db.addMemoryWatch('Cereal VM', 'release plan');
+  assert.equal(db.listMemoryWatches('Cereal VM').length, 2);
+  assert.equal(db.listMemoryWatches('Milk VM').length, 0); // per device
+
+  // cap at 20 per device
+  for (let i = 0; i < 25; i++) db.addMemoryWatch('Milk VM', `topic-${i}`);
+  assert.equal(db.listMemoryWatches('Milk VM').length, 20);
+  assert.equal(db.addMemoryWatch('Milk VM', 'one-more').status, 'capped');
+
+  // matching uses searchMemory semantics: every term must appear
+  const m = db.matchingWatches('the new pricing model ships next release');
+  assert.deepEqual(
+    m.map((w) => w.query).sort(),
+    ['pricing', 'release plan'].filter((q) => q === 'pricing').sort(), // "release plan" needs both words; only "pricing" matches
+  );
+  assert.ok(db.matchingWatches('the release plan is set').some((w) => w.query === 'release plan'));
+  assert.equal(db.matchingWatches('unrelated note').length, 0);
+
+  // remove
+  assert.equal(db.removeMemoryWatch('Cereal VM', 'Pricing').status, 'removed');
+  assert.equal(db.removeMemoryWatch('Cereal VM', 'Pricing').status, 'not_found');
+  assert.equal(db.listMemoryWatches('Cereal VM').length, 1);
+});
+
 test('pull memory: direct writes, collision surfacing, supersede invariant, trust, hard delete', () => {
   const db = fresh();
   // trusted direct write: author comes from the label, lands active, carries updated_at

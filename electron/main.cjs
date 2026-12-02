@@ -181,6 +181,25 @@ function pingAgent(slotId, text) {
   if (slotId) pingBroadcast([slotId], text);
 }
 
+// Memory topic follows (B5): when an entry is added or replaced, ping each follower whose watch
+// matches — never the author of the change, and at most once per follower per entry.
+function notifyWatchers(entry, authorLabel) {
+  if (!entry) return;
+  const authorSlot = slotForAuthor({ label: authorLabel });
+  const seen = new Set();
+  for (const w of db.matchingWatches(entry.text)) {
+    const slot = slotForAuthor({ label: w.deviceLabel });
+    if (!slot || seen.has(slot.id)) continue;
+    if (authorSlot && slot.id === authorSlot.id) continue; // never ping the author of the change
+    seen.add(slot.id);
+    pingAgent(
+      slot.id,
+      `Team memory: a new entry matches your watch "${w.query}" — #${entry.id}: "${String(entry.text).slice(0, 100)}". Get the current wording with: muse-memory get ${entry.id}`,
+    );
+    db.logActivity(slot.id, 'memory_watch_ping', `#${entry.id} ~ "${w.query}"`);
+  }
+}
+
 // Type one direct message into a recipient's pane. Returns true when it reached the pane (sent or
 // unconfirmed), false when delivery failed (signed out, pane down) so the caller keeps it queued.
 async function deliverMessage(slotId, fromLabel, text) {
@@ -440,6 +459,7 @@ function companionHandlers() {
         if (db.isDeviceTrusted(device.id)) {
           const r = db.addMemoryDirect(device.label, kind, text, { keepBoth: !!keepBoth });
           emitChanged();
+          if (r.status === 'added') notifyWatchers(r.entry, device.label);
           // Collision routing: the author of the near-duplicate hears about it too, so the
           // two versions get reconciled by the people who wrote them, not silently by one.
           if (r.status === 'collision' && r.match) {
@@ -466,6 +486,7 @@ function companionHandlers() {
         const before = db.getMemory(id);
         const r = db.supersedeMemory(id, device.label, kind, text);
         emitChanged();
+        if (r.status === 'superseded') notifyWatchers(r.entry, device.label);
         // Memory-change ping: the original author learns their entry was replaced, and by whom.
         if (r.status === 'superseded' && before) {
           const author = slotForAuthor({ label: before.authorLabel, slotId: before.slotId });
@@ -486,6 +507,10 @@ function companionHandlers() {
       emitChanged();
       return p && p.blocked ? { status: 'blocked', category: p.category } : { status: 'proposed' };
     },
+    // Memory topic follows (B5): a device follows keywords and is pinged on a matching add/replace.
+    memoryWatch: (device, query) => db.addMemoryWatch(device.label, query),
+    memoryUnwatch: (device, query) => db.removeMemoryWatch(device.label, query),
+    memoryWatches: (device) => db.listMemoryWatches(device.label),
     // ---- team task board + presence (agents over the API; author = the device label) ----
     // Writing to the board (create/claim/status) is for trusted devices only — a claim is a
     // commitment others rely on, so a phone or an untrusted device must not move the board.

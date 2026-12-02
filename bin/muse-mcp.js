@@ -78,6 +78,24 @@ const TOOLS = [
     run: (a) => apiCall('/api/memory/supersede', { method: 'POST', json: { id: Number(a.id), kind: a.kind || 'fact', text: a.text } }),
   },
   {
+    name: 'memory_watch',
+    description: 'Follow a memory topic (keyword). You get pinged when a matching entry is added or replaced.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+    run: (a) => apiCall('/api/memory/watch', { method: 'POST', json: { query: a.query } }),
+  },
+  {
+    name: 'memory_unwatch',
+    description: 'Stop following a memory topic.',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+    run: (a) => apiCall('/api/memory/unwatch', { method: 'POST', json: { query: a.query } }),
+  },
+  {
+    name: 'memory_watches',
+    description: 'List the memory topics you follow.',
+    inputSchema: { type: 'object', properties: {} },
+    run: () => apiCall('/api/memory/watches'),
+  },
+  {
     name: 'send',
     description: "Hand a message to another agent — it's typed into their chat (queued if their pane is down). `to` is one or more agent names.",
     inputSchema: { type: 'object', properties: { to: { type: 'array', items: { type: 'string' } }, text: { type: 'string' } }, required: ['to', 'text'] },

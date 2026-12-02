@@ -185,6 +185,8 @@ Agents coordinate through the same companion server the phone uses (token-authed
 
 Kinds are `fact`, `decision` or `open`.
 
+**Follow topics (`watch` / `unwatch` / `watches`).** `muse-memory watch "pricing"` follows a keyword; when a memory entry that matches (same term matching as `search`) is added or replaced, the follower is pinged with the entry id and its first 100 characters — never the author of the change, and at most once per follower per entry. Up to 20 topics per device.
+
 **Direct hand-offs (`send` / `inbox`).** `muse-memory send Boo "check these numbers"` types the message straight into Boo's chat, prefixed with who it's from — so a hand-off works from a VM, a script or Claude Code, not only from a captured `@Name:` line. If the recipient's pane can't be reached yet, the message is kept and delivered when it next wakes, and the recipient can also pull it with `muse-memory inbox`. Trusted devices only; the text is Tier-3 scanned, capped at the same hop limit as mentions, and rate-limited per device.
 
 **Shared files (`files`).** A shelf any paired device can list and upload to (`files put`); downloading the bytes and sending a file into another agent's chat need a **trusted** device. Uploads are Tier-3 scanned — the filename always, and text contents (txt/md/csv/json and anything that decodes as text) — on top of a required attestation that the file carries no sensitive data; the 25 MB cap and type gate match phone attachments. `files send <id> --to "Boo"` attaches the file into Boo's **live** pane; if the pane is closed it reports `no-pane` (files aren't queued like text) and suggests a `muse-memory send` with the file id.

@@ -312,6 +312,16 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       log(device, 'proposed memory', '');
       return send(res, 200, r);
     }
+    // Memory topic follows (B5): a device follows keywords; a matching add/replace pings it.
+    if (req.method === 'GET' && p === '/api/memory/watches') return send(res, 200, await handlers.memoryWatches(device));
+    if (req.method === 'POST' && p === '/api/memory/watch') {
+      const b = await readJson(req);
+      return send(res, 200, await handlers.memoryWatch(device, String(b.query ?? '')));
+    }
+    if (req.method === 'POST' && p === '/api/memory/unwatch') {
+      const b = await readJson(req);
+      return send(res, 200, await handlers.memoryUnwatch(device, String(b.query ?? '')));
+    }
     // Team task board + presence: claims are bound to the authenticated device, never the body.
     if (req.method === 'GET' && p === '/api/tasks') return send(res, 200, await handlers.tasksList(url.searchParams.get('status') || null));
     if (req.method === 'POST' && p === '/api/tasks') {

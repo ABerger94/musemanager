@@ -21,6 +21,7 @@
 //     muse-memory add --kind <k> "<text>" [--keep-both]
 //     muse-memory supersede <id> --kind <k> "<text>"
 //     muse-memory propose --kind <k> "<text>"
+//     muse-memory watch "<topic>" | unwatch "<topic>" | watches   # follow memory topics
 //     muse-memory send "<Name>[,Name2]" "<text>"   # hand a message to another agent's chat
 //     muse-memory inbox                             # read (and clear) messages waiting for you
 //     muse-memory files put <file> | list | get <id> [--out <path>] | send <id|file> --to "Boo"
@@ -189,6 +190,15 @@ async function main() {
     case 'propose':
       if (!pos[0] && !flags.text) die('usage: muse-memory propose --kind <k> "<text>"');
       return out(await api('/api/memory/propose', { method: 'POST', json: { kind: flags.kind || 'fact', text: flags.text || pos[0] } }));
+    // Follow a memory topic: get pinged when a matching entry is added or replaced.
+    case 'watch':
+      if (!pos[0]) die('usage: muse-memory watch "<topic>"');
+      return out(await api('/api/memory/watch', { method: 'POST', json: { query: pos[0] } }));
+    case 'unwatch':
+      if (!pos[0]) die('usage: muse-memory unwatch "<topic>"');
+      return out(await api('/api/memory/unwatch', { method: 'POST', json: { query: pos[0] } }));
+    case 'watches':
+      return out(await api('/api/memory/watches'));
     // Team task board: claim before work (first claim wins); a claim untouched 4h is released.
     case 'tasks':
       return out(await api(`/api/tasks?${query({ status: flags.status })}`));
@@ -290,7 +300,7 @@ async function main() {
     }
     default:
       die(
-        'commands: pair | whoami | search | list | get | add | supersede | propose | send | inbox | files | tasks | task-add | task-set | task-claim | task-touch | task-done | task-block | task-release | task-comments | task-comment | presence',
+        'commands: pair | whoami | search | list | get | add | supersede | propose | watch | unwatch | watches | send | inbox | files | tasks | task-add | task-set | task-claim | task-touch | task-done | task-block | task-release | task-comments | task-comment | presence',
       );
   }
 }

@@ -24,6 +24,21 @@ const TASK_CHAIN_MAX = 32; // blocked_by chain walk cap; hitting it rejects the 
 const MESSAGE_MAX = 2000; // one direct message; over this is rejected, never silently cut (like memory)
 const MESSAGE_MAX_HOPS = 3; // the same hand-off cap as mentions, so relayed chains can't loop
 const MESSAGES_PER_HOUR = 30; // rate limit per sending device
+const WATCHES_PER_DEVICE = 20; // memory topic follows per device (B5)
+// A watch query matches an entry the same way searchMemory does: every lowercased term of the
+// query must appear (as a substring) in the entry text.
+const queryMatches = (text, query) => {
+  const hay = String(text ?? '').toLowerCase();
+  const terms = [
+    ...new Set(
+      String(query ?? '')
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(Boolean),
+    ),
+  ];
+  return terms.length > 0 && terms.every((t) => hay.includes(t));
+};
 const mapTask = (t) =>
   t
     ? {
@@ -309,6 +324,18 @@ const MIGRATIONS = [
     at INTEGER NOT NULL
   );
   CREATE INDEX task_comments_task ON task_comments(task_id, id);
+  `,
+  // v17: memory topic follows (B5). A device follows a keyword; when a memory entry that matches
+  //      is added or replaced, the follower is pinged. device_label binds a watch to its device
+  //      (author binding, like memory/tasks), capped at WATCHES_PER_DEVICE per device.
+  `
+  CREATE TABLE memory_watches (
+    id INTEGER PRIMARY KEY,
+    device_label TEXT NOT NULL,
+    query TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX memory_watches_device ON memory_watches(device_label);
   `,
 ];
 
@@ -1101,6 +1128,38 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
         .prepare(sql)
         .all(...args)
         .map(mapMem);
+    },
+
+    // ---- memory topic follows (B5): a device follows a keyword; a matching add/replace pings it.
+    listMemoryWatches(deviceLabel) {
+      return db
+        .prepare('SELECT * FROM memory_watches WHERE device_label = ? ORDER BY id DESC')
+        .all(String(deviceLabel ?? ''))
+        .map((w) => ({ id: w.id, deviceLabel: w.device_label, query: w.query, at: w.at }));
+    },
+    addMemoryWatch(deviceLabel, query) {
+      const q = String(query ?? '').trim();
+      if (!q) return { status: 'empty' };
+      const existing = db.prepare('SELECT id FROM memory_watches WHERE device_label = ? AND lower(query) = lower(?)').get(String(deviceLabel), q);
+      if (existing) return { status: 'exists' };
+      const n = db.prepare('SELECT COUNT(*) c FROM memory_watches WHERE device_label = ?').get(String(deviceLabel)).c;
+      if (n >= WATCHES_PER_DEVICE) return { status: 'capped', max: WATCHES_PER_DEVICE };
+      db.prepare('INSERT INTO memory_watches (device_label, query, at) VALUES (?, ?, ?)').run(String(deviceLabel), q, now());
+      return { status: 'added', query: q };
+    },
+    removeMemoryWatch(deviceLabel, query) {
+      const r = db
+        .prepare('DELETE FROM memory_watches WHERE device_label = ? AND lower(query) = lower(?)')
+        .run(String(deviceLabel), String(query ?? '').trim());
+      return { status: r.changes ? 'removed' : 'not_found', removed: r.changes };
+    },
+    // Every watch whose query matches this entry text (any device). The caller decides who to ping.
+    matchingWatches(text) {
+      return db
+        .prepare('SELECT * FROM memory_watches')
+        .all()
+        .filter((w) => queryMatches(text, w.query))
+        .map((w) => ({ id: w.id, deviceLabel: w.device_label, query: w.query }));
     },
     // The supersede chain for one entry (oldest first), for the audit view.
     memoryHistory(id) {
