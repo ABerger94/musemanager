@@ -316,7 +316,11 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     if (req.method === 'GET' && p === '/api/tasks') return send(res, 200, await handlers.tasksList(url.searchParams.get('status') || null));
     if (req.method === 'POST' && p === '/api/tasks') {
       const b = await readJson(req);
-      const r = await handlers.tasksCreate(device, { title: String(b.title ?? ''), detail: String(b.detail ?? '') });
+      const r = await handlers.tasksCreate(device, {
+        title: String(b.title ?? ''),
+        detail: String(b.detail ?? ''),
+        team: b.team != null ? String(b.team) : undefined,
+      });
       log(device, 'created a task', r.status);
       return send(res, 200, r);
     }
@@ -327,7 +331,7 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
     }
     if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/status$/))) {
       const b = await readJson(req);
-      const r = await handlers.tasksStatus(device, Number(m[1]), String(b.status ?? ''));
+      const r = await handlers.tasksStatus(device, Number(m[1]), String(b.status ?? ''), b.reason != null ? String(b.reason) : undefined);
       log(device, 'moved a task', `#${m[1]} ${r.status}`);
       return send(res, 200, r);
     }
