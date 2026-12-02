@@ -3,6 +3,9 @@
   "version": "0.8.2",
   "description": "Local dashboard that runs several Muse accounts side by side, each in its own isolated browser profile.",
   "main": "electron/main.cjs",
+  "bin": {
+    "muse-memory": "bin/muse-memory.js"
+  },
   "scripts": {
     "dev": "concurrently -k -n vite,electron \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
     "build": "vite build",
