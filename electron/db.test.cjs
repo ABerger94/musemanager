@@ -583,3 +583,29 @@ test('task board: stale claims are swept with the previous owner attached', () =
   assert.equal(db.getTask(t.id).ownerLabel, null);
   assert.equal(db.getTask(freshClaim.id).status, 'claimed');
 });
+
+test('task board: touch resets the stale clock so a live claim survives the sweep', () => {
+  const db = fresh();
+  // only a claimed task, and only by its owner, can be touched
+  const open = db.createTask({ title: 'still open' });
+  assert.equal(db.touchTask(open.id, { label: 'X VM' }).status, 'not_claimed');
+
+  const a = db.createTask({ title: 'Touched' });
+  db.claimTask(a.id, { label: 'Boo VM' });
+  const b = db.createTask({ title: 'Untouched' });
+  db.claimTask(b.id, { label: 'Cereal VM' });
+
+  assert.equal(db.touchTask(a.id, { label: 'Cereal VM' }).status, 'not_owner'); // owner-only
+  const before = db.getTask(a.id).claimedAt;
+  assert.equal(db.touchTask(a.id, { label: 'Boo VM' }).status, 'ok');
+  assert.ok(db.getTask(a.id).claimedAt > before); // the 4h clock was reset forward
+
+  // A's claim is now the newest; B's is older. A horizon between the two sweeps only B.
+  const swept = db.sweepStaleTasks(3000);
+  assert.deepEqual(
+    swept.map((t) => t.id),
+    [b.id],
+  );
+  assert.equal(db.getTask(a.id).status, 'claimed'); // touched claim survived
+  assert.equal(db.getTask(b.id).status, 'open'); // untouched claim released
+});

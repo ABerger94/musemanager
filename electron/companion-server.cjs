@@ -331,6 +331,11 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       log(device, 'moved a task', `#${m[1]} ${r.status}`);
       return send(res, 200, r);
     }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/touch$/))) {
+      const r = await handlers.tasksTouch(device, Number(m[1]));
+      log(device, 'touched a task', `#${m[1]} ${r.status}`);
+      return send(res, 200, r);
+    }
     if (req.method === 'GET' && p === '/api/presence') return send(res, 200, await handlers.presence());
 
     // Push notifications for this phone

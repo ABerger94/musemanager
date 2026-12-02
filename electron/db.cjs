@@ -1157,9 +1157,21 @@ function openDb(file, { now = () => Date.now(), seed = true } = {}) {
       if (label && t.ownerLabel && t.ownerLabel !== label && t.status === 'claimed') return { status: 'not_owner', task: t };
       if (status === 'open') {
         db.prepare("UPDATE tasks SET status = 'open', owner_label = NULL, owner_slot_id = NULL, claimed_at = NULL, updated_at = ? WHERE id = ?").run(now(), id);
+      } else if (status === 'claimed') {
+        // The owner re-affirming a claim is activity: reset the stale-claim clock too.
+        db.prepare('UPDATE tasks SET status = ?, claimed_at = ?, updated_at = ? WHERE id = ?').run(status, now(), now(), id);
       } else {
         db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?').run(status, now(), id);
       }
+      return { status: 'ok', task: api.getTask(id) };
+    },
+    // Keep a live claim from going stale: the owner resets the 4h clock without changing status.
+    touchTask(id, { label = null } = {}) {
+      const t = api.getTask(id);
+      if (!t) return { status: 'gone' };
+      if (t.status !== 'claimed') return { status: 'not_claimed', task: t };
+      if (label && t.ownerLabel && t.ownerLabel !== label) return { status: 'not_owner', task: t };
+      db.prepare("UPDATE tasks SET claimed_at = ?, updated_at = ? WHERE id = ? AND status = 'claimed'").run(now(), now(), id);
       return { status: 'ok', task: api.getTask(id) };
     },
     // Release claims untouched for maxAgeMs (default 4h, the team's stale-claim rule).

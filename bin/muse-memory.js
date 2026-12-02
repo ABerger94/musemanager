@@ -146,11 +146,14 @@ async function main() {
     case 'task-release':
       if (!pos[0]) die('usage: muse-memory task-release <id>');
       return out(await api(`/api/tasks/${Number(pos[0])}/status`, { method: 'POST', json: { status: 'open' } }));
+    case 'task-touch':
+      if (!pos[0]) die('usage: muse-memory task-touch <id>  (owner only; resets the 4h stale-claim clock)');
+      return out(await api(`/api/tasks/${Number(pos[0])}/touch`, { method: 'POST', json: {} }));
     case 'presence':
       return out(await api('/api/presence'));
     default:
       die(
-        'commands: pair | whoami | search | list | get | add | supersede | propose | tasks | task-add | task-claim | task-done | task-block | task-release | presence',
+        'commands: pair | whoami | search | list | get | add | supersede | propose | tasks | task-add | task-claim | task-touch | task-done | task-block | task-release | presence',
       );
   }
 }
