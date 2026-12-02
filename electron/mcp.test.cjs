@@ -14,10 +14,12 @@ test('muse-mcp: initialize, tools/list, and tool calls reach the companion API w
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      calls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
+      calls.push({ method: req.method, url: req.url, auth: req.headers.authorization, headers: req.headers, body });
       res.setHeader('Content-Type', 'application/json');
       if (req.url.startsWith('/api/memory/search')) return res.end(JSON.stringify([{ id: 1, text: 'the API base is /v2', kind: 'fact' }]));
       if (req.url === '/api/send') return res.end(JSON.stringify({ status: 'ok', results: [{ to: 'Boo', status: 'delivered' }] }));
+      if (req.url === '/api/files')
+        return res.end(JSON.stringify(req.method === 'POST' ? { status: 'ok', id: 9, name: 'note.txt' } : [{ id: 9, name: 'note.txt', size: 4 }]));
       if (req.url === '/api/tasks/3/status') return res.end(JSON.stringify({ status: 'ok', task: { id: 3, status: 'done' } }));
       if (req.url === '/api/tasks/3/update') return res.end(JSON.stringify({ status: 'ok', task: { id: 3, dueAt: 1800000000000, blockedBy: 2 } }));
       if (req.url === '/api/tasks/3/comments' && req.method === 'GET')
@@ -81,6 +83,10 @@ test('muse-mcp: initialize, tools/list, and tool calls reach the companion API w
       'task_comments',
       'task_comment',
       'presence',
+      'files_list',
+      'files_get',
+      'files_put',
+      'files_send',
     ])
       assert.ok(names.includes(n), `tools/list includes ${n}`);
     // every tool advertises an object input schema
@@ -114,6 +120,16 @@ test('muse-mcp: initialize, tools/list, and tool calls reach the companion API w
     const post = await rpc(8, 'tools/call', { name: 'task_comment', arguments: { id: 3, text: 'done soon' } });
     assert.equal(post.result.isError, undefined);
     assert.match(post.result.content[0].text, /added/);
+
+    // files_put uploads text with the attestation + filename headers; files_list reads the shelf
+    const put = await rpc(9, 'tools/call', { name: 'files_put', arguments: { name: 'note.txt', text: 'hello' } });
+    assert.equal(put.result.isError, undefined);
+    const putCall = calls.find((c) => c.url === '/api/files' && c.method === 'POST');
+    assert.ok(putCall && putCall.body === 'hello'); // raw text body
+    assert.equal(putCall.headers['x-tier3-attest'], '1');
+    assert.equal(decodeURIComponent(putCall.headers['x-filename']), 'note.txt');
+    const flist = await rpc(10, 'tools/call', { name: 'files_list', arguments: {} });
+    assert.match(flist.result.content[0].text, /note\.txt/);
     const postCall = calls.find((c) => c.url === '/api/tasks/3/comments' && c.method === 'POST');
     assert.ok(postCall, 'the comments endpoint was hit');
     assert.deepEqual(JSON.parse(postCall.body), { text: 'done soon' });

@@ -14,22 +14,10 @@
 // diagnostics go to stderr. The companion server still enforces trust, Tier 3, hop and rate limits
 // — this server adds no rules of its own. Built-in Node only, no dependencies.
 
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
 const readline = require('readline');
+const { resolve } = require('./muse-client.js');
 
-const CONFIG = process.env.MUSE_MEMORY_CONFIG || path.join(os.homedir(), '.muse-memory.json');
-const cfg = (() => {
-  try {
-    return JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
-  } catch {
-    return {};
-  }
-})();
-const BASE = process.env.MUSE_MEMORY_URL || cfg.url || 'http://127.0.0.1:3939';
-const TOKEN = process.env.MUSE_MEMORY_TOKEN || cfg.token || '';
-if (process.env.MUSE_MEMORY_INSECURE === '1' || cfg.insecure) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+const { base: BASE, token: TOKEN } = resolve();
 
 const PROTOCOL = '2025-06-18';
 const SERVER = { name: 'muse-manager', version: '1.0.0' };
@@ -42,22 +30,22 @@ const query = (o) =>
 
 // Non-fatal request: returns { ok, body } or { ok:false, error }. One bad tool call must never
 // exit the server.
-async function apiCall(pathname, { method = 'GET', json } = {}) {
+async function apiCall(pathname, { method = 'GET', json, body, headers } = {}) {
   if (!TOKEN) return { ok: false, error: 'No token. Pair this device first: muse-memory pair --code <code> --label "<name>" --url <url>' };
   let r;
   try {
     r = await fetch(BASE + pathname, {
       method,
-      headers: { Authorization: `Bearer ${TOKEN}`, ...(json ? { 'Content-Type': 'application/json' } : {}) },
-      body: json ? JSON.stringify(json) : undefined,
+      headers: { Authorization: `Bearer ${TOKEN}`, ...(json ? { 'Content-Type': 'application/json' } : {}), ...headers },
+      body: json ? JSON.stringify(json) : body,
     });
   } catch (e) {
     return { ok: false, error: `cannot reach ${BASE} (${e.message})` };
   }
-  const body = await r.json().catch(() => null);
+  const parsed = await r.json().catch(() => null);
   if (r.status === 401) return { ok: false, error: 'unauthorized — token missing, wrong or revoked. Re-pair with: muse-memory pair …' };
-  if (!r.ok) return { ok: false, error: `${r.status} ${(body && body.error) || ''}`.trim() };
-  return { ok: true, body };
+  if (!r.ok) return { ok: false, error: `${r.status} ${(parsed && parsed.error) || ''}`.trim() };
+  return { ok: true, body: parsed };
 }
 
 // ---- tool definitions (same endpoints the muse-memory CLI calls) ----
@@ -151,6 +139,37 @@ const TOOLS = [
     description: 'Who is signed in and what each agent is working on.',
     inputSchema: { type: 'object', properties: {} },
     run: () => apiCall('/api/presence'),
+  },
+  {
+    name: 'files_list',
+    description: 'List the shared files shelf (id, name, size, type, source).',
+    inputSchema: { type: 'object', properties: {} },
+    run: () => apiCall('/api/files'),
+  },
+  {
+    name: 'files_get',
+    description: "A shared file's metadata by id. (Downloading the bytes is a CLI operation: muse-memory files get <id> --out <path>.)",
+    inputSchema: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] },
+    run: (a) => apiCall(`/api/files/${Number(a.id)}?meta=1`),
+  },
+  {
+    name: 'files_put',
+    description:
+      'Upload a text document to the shared shelf (for a file you wrote). Never include health, money, credentials, addresses or contact details — contents and filename are Tier-3 scanned. Binary files go through the CLI instead.',
+    inputSchema: { type: 'object', properties: { name: { type: 'string' }, text: { type: 'string' } }, required: ['name', 'text'] },
+    run: (a) =>
+      apiCall('/api/files', {
+        method: 'POST',
+        body: Buffer.from(String(a.text ?? ''), 'utf8'),
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(String(a.name ?? 'note.txt')), 'X-Tier3-Attest': '1' },
+      }),
+  },
+  {
+    name: 'files_send',
+    description: "Send a shelf file into another agent's live chat (trusted devices only; a closed pane returns no-pane). `to` is one or more agent names.",
+    inputSchema: { type: 'object', properties: { id: { type: 'number' }, to: { type: 'array', items: { type: 'string' } } }, required: ['id', 'to'] },
+    run: (a) =>
+      apiCall(`/api/files/${Number(a.id)}/send`, { method: 'POST', json: { to: Array.isArray(a.to) ? a.to : [a.to] }, headers: { 'X-Tier3-Attest': '1' } }),
   },
 ];
 const byName = Object.fromEntries(TOOLS.map((t) => [t.name, t]));

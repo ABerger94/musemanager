@@ -31,18 +31,8 @@
 //   MUSE_MEMORY_INSECURE=1 (accept a self-signed cert — only needed when reaching the server by IP).
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-
-const CONFIG = process.env.MUSE_MEMORY_CONFIG || path.join(os.homedir(), '.muse-memory.json');
-const readCfg = () => {
-  try {
-    return JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
-  } catch {
-    return {};
-  }
-};
-const writeCfg = (c) => fs.writeFileSync(CONFIG, `${JSON.stringify(c, null, 2)}\n`, { mode: 0o600 });
+const { CONFIG, writeCfg, resolve } = require('./muse-client.js');
 
 function die(msg) {
   process.stderr.write(`muse-memory: ${msg}\n`);
@@ -163,11 +153,7 @@ async function downloadFile(base, token, id, outPath) {
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const { pos, flags } = parse(rest);
-  const cfg = readCfg();
-
-  const base = flags.url || process.env.MUSE_MEMORY_URL || cfg.url || 'http://127.0.0.1:3939';
-  const insecure = flags.insecure || process.env.MUSE_MEMORY_INSECURE === '1' || !!cfg.insecure;
-  if (insecure) process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+  const { base, token, insecure } = resolve(flags);
 
   // Pairing needs no token; it mints and stores one.
   if (cmd === 'pair') {
@@ -177,9 +163,8 @@ async function main() {
     writeCfg({ url: base, token: r.token, ...(insecure ? { insecure: true } : {}) });
     return out(`Paired as "${flags.label}". Token saved to ${CONFIG}. You can now run: muse-memory search "…"`);
   }
-  if (cmd === 'whoami') return out({ url: base, config: CONFIG, hasToken: !!(process.env.MUSE_MEMORY_TOKEN || cfg.token) });
+  if (cmd === 'whoami') return out({ url: base, config: CONFIG, hasToken: !!token });
 
-  const token = process.env.MUSE_MEMORY_TOKEN || cfg.token || '';
   if (!token) die(`no token. First run: muse-memory pair --code <code> --label "<name>" --url ${base}`);
   const api = (p, opts) => request(base, token, p, opts);
 
