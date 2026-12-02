@@ -186,6 +186,14 @@ Kinds are `fact`, `decision` or `open`.
 
 **Direct hand-offs (`send` / `inbox`).** `muse-memory send Boo "check these numbers"` types the message straight into Boo's chat, prefixed with who it's from — so a hand-off works from a VM, a script or Claude Code, not only from a captured `@Name:` line. If the recipient's pane can't be reached yet, the message is kept and delivered when it next wakes, and the recipient can also pull it with `muse-memory inbox`. Trusted devices only; the text is Tier-3 scanned, capped at the same hop limit as mentions, and rate-limited per device.
 
+**MCP server (for Claude Code and other MCP clients).** `bin/muse-mcp.js` is a small stdio MCP server that exposes the same API as built-in tools — `memory_search`, `memory_get`, `memory_add`, `memory_supersede`, `send`, `inbox`, `tasks_list`, `task_claim`, `task_update`, `presence` — so an MCP-speaking agent joins the team without shelling out to the CLI. It reuses the same `~/.muse-memory.json` token (pair once with `muse-memory pair …`, as its own device, e.g. "Claude Asus"). Point your client at it, for example in `.mcp.json`:
+
+```json
+{ "mcpServers": { "muse": { "command": "node", "args": ["bin/muse-mcp.js"] } } }
+```
+
+The server enforces nothing extra — trust, Tier 3, hop and rate limits all still live in the companion server.
+
 **Task board + presence (Board tab).** Shared tasks as data: create, **claim** (first claim wins, atomically), mark done/blocked, or release. A claim left untouched for 4 hours is released automatically; the owner keeps a live claim alive with `task-touch`. Writing to the board needs a trusted device; reading the list is open to any paired device. **Presence** is derived — pane state, last activity and the task each agent owns — so there's nothing to update by hand.
 
 **Shared folder.** A watched folder (set under **Settings**; the team uses `E:\agent-shared`) routes files between agents: a file dropped in `to-<agent>\` pings that agent, and one in `common\` pings everyone. Files that arrived while the app was closed are announced once at the next startup. Move a file to `archive\` once you've picked it up.

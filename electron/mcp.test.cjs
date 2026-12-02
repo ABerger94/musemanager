@@ -1,0 +1,90 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// Integration test for bin/muse-mcp.js: stand up a stub companion API, point the MCP server at it
+// with a temp config, and drive the stdio JSON-RPC protocol (initialize, tools/list, tools/call).
+test('muse-mcp: initialize, tools/list, and tool calls reach the companion API with the token', async () => {
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      calls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url.startsWith('/api/memory/search')) return res.end(JSON.stringify([{ id: 1, text: 'the API base is /v2', kind: 'fact' }]));
+      if (req.url === '/api/send') return res.end(JSON.stringify({ status: 'ok', results: [{ to: 'Boo', status: 'delivered' }] }));
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: 'nope' }));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const cfgPath = path.join(os.tmpdir(), `mcp-${Date.now()}.json`);
+  fs.writeFileSync(cfgPath, JSON.stringify({ url, token: 'tok' }));
+
+  const child = spawn('node', [path.join(__dirname, '..', 'bin', 'muse-mcp.js')], {
+    env: { ...process.env, MUSE_MEMORY_CONFIG: cfgPath },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+
+  const waiters = new Map();
+  let buf = '';
+  child.stdout.on('data', (d) => {
+    buf += d.toString();
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line);
+      if (msg.id != null && waiters.has(msg.id)) {
+        waiters.get(msg.id)(msg);
+        waiters.delete(msg.id);
+      }
+    }
+  });
+  const rpc = (id, method, params) =>
+    new Promise((resolve) => {
+      waiters.set(id, resolve);
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    });
+
+  try {
+    const init = await rpc(1, 'initialize', { protocolVersion: '2025-06-18' });
+    assert.equal(init.result.serverInfo.name, 'muse-manager');
+    assert.ok(init.result.capabilities.tools);
+    assert.equal(init.result.protocolVersion, '2025-06-18');
+
+    const list = await rpc(2, 'tools/list', {});
+    const names = list.result.tools.map((t) => t.name);
+    for (const n of ['memory_search', 'memory_get', 'memory_add', 'memory_supersede', 'send', 'inbox', 'tasks_list', 'task_claim', 'task_update', 'presence'])
+      assert.ok(names.includes(n), `tools/list includes ${n}`);
+    // every tool advertises an object input schema
+    assert.ok(list.result.tools.every((t) => t.inputSchema && t.inputSchema.type === 'object'));
+
+    const call = await rpc(3, 'tools/call', { name: 'memory_search', arguments: { query: 'api' } });
+    assert.equal(call.result.isError, undefined);
+    assert.match(call.result.content[0].text, /API base/);
+    const searchCall = calls.find((c) => c.url.startsWith('/api/memory/search'));
+    assert.ok(searchCall, 'the tool reached the stub');
+    assert.equal(searchCall.auth, 'Bearer tok'); // the config token is sent
+
+    const sendCall = await rpc(4, 'tools/call', { name: 'send', arguments: { to: ['Boo'], text: 'hi' } });
+    assert.match(sendCall.result.content[0].text, /delivered/);
+    assert.equal(JSON.parse(calls.find((c) => c.url === '/api/send').body).to[0], 'Boo');
+
+    // an unknown tool is a protocol error, not a crash
+    const bad = await rpc(5, 'tools/call', { name: 'nope', arguments: {} });
+    assert.ok(bad.error);
+  } finally {
+    child.stdin.end();
+    child.kill();
+    await new Promise((r) => server.close(r));
+    fs.unlinkSync(cfgPath);
+  }
+});
