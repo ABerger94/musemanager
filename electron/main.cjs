@@ -21,7 +21,7 @@ const { createCompanionAuth } = require('./companion-auth.cjs');
 const { createCompanionServer, resolveTailscaleIPv4, PORT: COMPANION_PORT } = require('./companion-server.cjs');
 const webpush = require('./webpush.cjs');
 const { ensureCertificate } = require('./tailscale-tls.cjs');
-const { createFileWatcher, buildFileMessage } = require('./watcher.cjs');
+const { createFileWatcher, buildFileMessage, buildCatchupMessage } = require('./watcher.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL;
 app.setName('Muse Manager');
@@ -1628,6 +1628,21 @@ app.whenReady().then(async () => {
         },
       });
       if (!folderWatcher.ok) db.logActivity(null, 'folder_watch_off', dir);
+      // Catch-up: files that arrived while the app was closed were seeded as "seen" without a
+      // ping. Announce each agent's still-unread inbox once (archive is the ack). No catch-up for
+      // common\, to avoid flooding everyone at every startup.
+      const byAgent = new Map();
+      for (const f of folderWatcher.startup || []) {
+        const slot = db.listSlots().find((x) => x.name.toLowerCase() === f.agent);
+        if (!slot) continue;
+        const g = byAgent.get(slot.id) || { slot, files: [] };
+        g.files.push(f.fileName);
+        byAgent.set(slot.id, g);
+      }
+      for (const { slot, files } of byAgent.values()) {
+        pingBroadcast([slot.id], buildCatchupMessage({ agentName: slot.name, files }));
+        db.logActivity(null, 'folder_catchup', `${slot.name}: ${files.length}`);
+      }
     }
   } catch (e) {
     db.logActivity(null, 'folder_watch_failed', e.message);

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parseInboxDir, scanNewFiles, buildFileMessage } = require('./watcher.cjs');
+const { parseInboxDir, scanNewFiles, buildFileMessage, buildCatchupMessage, createFileWatcher } = require('./watcher.cjs');
 
 test('parseInboxDir classifies inbox and common folders', () => {
   assert.deepEqual(parseInboxDir('to-boo'), { kind: 'inbox', agent: 'boo' });
@@ -31,6 +31,30 @@ test('scanNewFiles reports only new inbox/common files, once', () => {
   assert.equal(second.length, 1);
   assert.equal(second[0].kind, 'common');
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('createFileWatcher reports pre-existing inbox files as startup catch-up, excluding common', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher-start-'));
+  fs.mkdirSync(path.join(dir, 'to-boo'));
+  fs.mkdirSync(path.join(dir, 'common'));
+  fs.writeFileSync(path.join(dir, 'to-boo', 'brief.md'), 'x');
+  fs.writeFileSync(path.join(dir, 'common', 'shared.md'), 'y'); // common is not a catch-up
+  const w = createFileWatcher({ dir, onEvent() {} });
+  assert.equal(w.startup.length, 1);
+  assert.equal(w.startup[0].agent, 'boo');
+  assert.equal(w.startup[0].fileName, 'brief.md');
+  w.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('buildCatchupMessage summarizes the unread inbox', () => {
+  const m = buildCatchupMessage({ agentName: 'Boo', files: ['a.md', 'b.md'] });
+  assert.match(m, /2 files/);
+  assert.match(m, /a\.md, b\.md/);
+  assert.match(m, /archive/);
+  const one = buildCatchupMessage({ agentName: 'Boo', files: ['solo.md'] });
+  assert.match(one, /1 file arrived/);
+  assert.match(one, /Pick it up/);
 });
 
 test('buildFileMessage names the file and the pickup rule', () => {

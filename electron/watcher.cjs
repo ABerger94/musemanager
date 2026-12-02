@@ -52,13 +52,29 @@ function buildFileMessage({ fileName, kind, agentName }) {
   return `New file in your shared inbox: ${fileName} (E:\\agent-shared\\to-${String(agentName ?? '').toLowerCase()}\\). Pick it up and move it to archive\\ when you have it, per the README in E:\\agent-shared\\.`;
 }
 
+// One catch-up ping for files that were already sitting in an agent's inbox when the app started
+// (they arrived while it was closed, so they were never announced). The archive is the ack, so
+// anything still in to-<agent>\ is by definition unread.
+function buildCatchupMessage({ agentName, files }) {
+  const n = files.length;
+  const it = n === 1 ? 'it' : 'them';
+  return (
+    `While the app was closed, ${n} file${n === 1 ? '' : 's'} arrived in your inbox ` +
+    `(E:\\agent-shared\\to-${String(agentName ?? '').toLowerCase()}\\): ${files.join(', ')}. ` +
+    `Pick ${it} up and move ${it} to archive\\ when you have ${it}, per the README in E:\\agent-shared\\.`
+  );
+}
+
 // Watch `dir` and call onEvent for each genuinely new inbox/common file. Seeds the known set
 // from whatever is already there (no wake-up storm for pre-existing files), then reacts to
 // fs events with a short debounce, re-scanning rather than trusting event payloads (Windows
 // event names are unreliable). Returns { close } — close() stops watching.
 function createFileWatcher({ dir, onEvent, debounceMs = 800 }) {
   const known = new Set();
-  scanNewFiles(dir, known); // seed only; pre-existing files are not news
+  // Seed the known set from whatever is already there (no wake-up storm for pre-existing files),
+  // but keep the inbox files so the caller can send a single catch-up ping — those arrived while
+  // the app was closed and were never announced. common\ is left out of the catch-up on purpose.
+  const startup = scanNewFiles(dir, known).filter((f) => f.kind === 'inbox');
   let timer = null;
   let closed = false;
   const flush = () => {
@@ -83,6 +99,7 @@ function createFileWatcher({ dir, onEvent, debounceMs = 800 }) {
   }
   return {
     ok: !!watcher,
+    startup, // inbox files present at startup, for a one-time catch-up ping
     close() {
       closed = true;
       if (timer) clearTimeout(timer);
@@ -93,4 +110,4 @@ function createFileWatcher({ dir, onEvent, debounceMs = 800 }) {
   };
 }
 
-module.exports = { parseInboxDir, scanNewFiles, buildFileMessage, createFileWatcher };
+module.exports = { parseInboxDir, scanNewFiles, buildFileMessage, buildCatchupMessage, createFileWatcher };
