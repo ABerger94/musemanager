@@ -193,6 +193,12 @@ async function main() {
     case 'task-touch':
       if (!pos[0]) die('usage: muse-memory task-touch <id>  (owner only; resets the 4h stale-claim clock)');
       return out(await api(`/api/tasks/${Number(pos[0])}/touch`, { method: 'POST', json: {} }));
+    case 'task-comments':
+      if (!pos[0]) die('usage: muse-memory task-comments <id>');
+      return out(await api(`/api/tasks/${Number(pos[0])}/comments`));
+    case 'task-comment':
+      if (!pos[0] || (!pos[1] && !flags.text)) die('usage: muse-memory task-comment <id> "<text>"');
+      return writeOut(await api(`/api/tasks/${Number(pos[0])}/comments`, { method: 'POST', json: { text: flags.text || pos[1] } }));
     case 'presence':
       return out(await api('/api/presence'));
     // Direct hand-offs: deliver a message into another agent's chat (queued if its pane is down).
@@ -214,7 +220,7 @@ async function main() {
       return out(await api('/api/inbox'));
     default:
       die(
-        'commands: pair | whoami | search | list | get | add | supersede | propose | send | inbox | tasks | task-add | task-set | task-claim | task-touch | task-done | task-block | task-release | presence',
+        'commands: pair | whoami | search | list | get | add | supersede | propose | send | inbox | tasks | task-add | task-set | task-claim | task-touch | task-done | task-block | task-release | task-comments | task-comment | presence',
       );
   }
 }

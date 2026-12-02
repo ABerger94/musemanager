@@ -20,6 +20,10 @@ test('muse-mcp: initialize, tools/list, and tool calls reach the companion API w
       if (req.url === '/api/send') return res.end(JSON.stringify({ status: 'ok', results: [{ to: 'Boo', status: 'delivered' }] }));
       if (req.url === '/api/tasks/3/status') return res.end(JSON.stringify({ status: 'ok', task: { id: 3, status: 'done' } }));
       if (req.url === '/api/tasks/3/update') return res.end(JSON.stringify({ status: 'ok', task: { id: 3, dueAt: 1800000000000, blockedBy: 2 } }));
+      if (req.url === '/api/tasks/3/comments' && req.method === 'GET')
+        return res.end(JSON.stringify({ status: 'ok', comments: [{ id: 1, taskId: 3, authorLabel: 'Boo VM', text: 'on it', at: 1 }] }));
+      if (req.url === '/api/tasks/3/comments' && req.method === 'POST')
+        return res.end(JSON.stringify({ status: 'added', comment: { id: 2, taskId: 3, authorLabel: 'Boo VM', text: 'done soon', at: 2 } }));
       res.statusCode = 404;
       res.end(JSON.stringify({ error: 'nope' }));
     });
@@ -64,7 +68,20 @@ test('muse-mcp: initialize, tools/list, and tool calls reach the companion API w
 
     const list = await rpc(2, 'tools/list', {});
     const names = list.result.tools.map((t) => t.name);
-    for (const n of ['memory_search', 'memory_get', 'memory_add', 'memory_supersede', 'send', 'inbox', 'tasks_list', 'task_claim', 'task_update', 'presence'])
+    for (const n of [
+      'memory_search',
+      'memory_get',
+      'memory_add',
+      'memory_supersede',
+      'send',
+      'inbox',
+      'tasks_list',
+      'task_claim',
+      'task_update',
+      'task_comments',
+      'task_comment',
+      'presence',
+    ])
       assert.ok(names.includes(n), `tools/list includes ${n}`);
     // every tool advertises an object input schema
     assert.ok(list.result.tools.every((t) => t.inputSchema && t.inputSchema.type === 'object'));
@@ -90,8 +107,19 @@ test('muse-mcp: initialize, tools/list, and tool calls reach the companion API w
     assert.equal(st.result.isError, undefined);
     assert.equal(JSON.parse(calls.find((c) => c.url === '/api/tasks/3/status').body).status, 'done');
 
+    // task_comments reads the thread; task_comment posts to it (text only, author is the device)
+    const thread = await rpc(7, 'tools/call', { name: 'task_comments', arguments: { id: 3 } });
+    assert.equal(thread.result.isError, undefined);
+    assert.match(thread.result.content[0].text, /on it/);
+    const post = await rpc(8, 'tools/call', { name: 'task_comment', arguments: { id: 3, text: 'done soon' } });
+    assert.equal(post.result.isError, undefined);
+    assert.match(post.result.content[0].text, /added/);
+    const postCall = calls.find((c) => c.url === '/api/tasks/3/comments' && c.method === 'POST');
+    assert.ok(postCall, 'the comments endpoint was hit');
+    assert.deepEqual(JSON.parse(postCall.body), { text: 'done soon' });
+
     // an unknown tool is a protocol error, not a crash
-    const bad = await rpc(7, 'tools/call', { name: 'nope', arguments: {} });
+    const bad = await rpc(9, 'tools/call', { name: 'nope', arguments: {} });
     assert.ok(bad.error);
   } finally {
     child.stdin.end();

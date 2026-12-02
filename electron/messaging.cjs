@@ -31,12 +31,13 @@ async function flushQueued({ db, deliver }) {
 // Who the task board notifies, and with what text, for one board event — as [{ toSlot, text }].
 // Pure (db is read-only here), so the targeting is unit-testable; main.cjs enqueues each result
 // through the message queue (B1) so a ping reaches a closed pane and shows up in inbox.
-//   event: { kind: 'created' | 'done' | 'blocked' | 'blocked_by_set', task, byLabel, team?, reason? }
+//   event: { kind: 'created' | 'done' | 'blocked' | 'blocked_by_set' | 'comment', task, byLabel, team?, reason?, comment? }
 //   - created: the named team (or Milk when none/unknown), minus the creator
 //   - done:    whoever created the task (unless they marked it done themselves), plus the
 //              owners of tasks that were blocked by it — they are unblocked now
 //   - blocked: Milk, with the reason
 //   - blocked_by_set: the task's claimer, when someone else set/changed its blocked_by
+//   - comment: the task's claimer and creator (deduped), minus the commenter
 function taskNotifications(db, event) {
   const firstWord = (label) =>
     String(label ?? '')
@@ -88,6 +89,20 @@ function taskNotifications(db, event) {
         toSlot: milk.id,
         text: `Task board: task #${t.id} "${t.title}" was blocked by ${event.byLabel}.${event.reason ? ` Reason: ${event.reason}` : ''}`,
       });
+  } else if (event.kind === 'comment') {
+    // The people with a stake in the task hear about new discussion: the claimer (working
+    // it) and the creator (asked for it) — deduped, and never the commenter themselves.
+    const seen = new Set();
+    const excerpt = String(event.comment?.text ?? '').slice(0, 500);
+    for (const label of [t.ownerLabel, t.createdBy]) {
+      const slot = slotByName(firstWord(label));
+      if (!slot || seen.has(slot.id) || firstWord(event.byLabel) === slot.name.toLowerCase()) continue;
+      seen.add(slot.id);
+      out.push({
+        toSlot: slot.id,
+        text: `Task board: new comment on task #${t.id} "${t.title}" from ${event.byLabel}: ${excerpt}`,
+      });
+    }
   }
   return out;
 }

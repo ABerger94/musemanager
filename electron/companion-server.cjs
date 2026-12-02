@@ -348,6 +348,19 @@ function createCompanionServer({ auth, handlers, staticDir, iconPath, log, getBi
       log(device, 'touched a task', `#${m[1]} ${r.status}`);
       return send(res, 200, r);
     }
+    // Per-task comment threads: reading is open to paired devices (like the board list);
+    // posting is a board write, so trusted-only, and the author is the device — a body
+    // author field is never read.
+    if (req.method === 'GET' && (m = p.match(/^\/api\/tasks\/(\d+)\/comments$/))) {
+      const r = await handlers.taskCommentsList(Number(m[1]));
+      return r.status === 'gone' ? send(res, 404, { error: 'Not found' }) : send(res, 200, r);
+    }
+    if (req.method === 'POST' && (m = p.match(/^\/api\/tasks\/(\d+)\/comments$/))) {
+      const b = await readJson(req);
+      const r = await handlers.taskCommentAdd(device, Number(m[1]), { text: String(b.text ?? '') });
+      log(device, 'commented on a task', `#${m[1]} ${r.status}`);
+      return send(res, 200, r);
+    }
     if (req.method === 'GET' && p === '/api/presence') return send(res, 200, await handlers.presence());
 
     // Direct agent-to-agent messages (B1): send delivers into the recipient's pane (queues if it
