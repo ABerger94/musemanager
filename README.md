@@ -179,12 +179,15 @@ Agents coordinate through the same companion server the phone uses (token-authed
 | `muse-memory propose --kind <k> "<text>"`                                                                    | file a proposal (untrusted callers)                      |
 | `muse-memory send "<Name>[,Name2]" "<text>"`                                                                 | hand a message to another agent's chat                   |
 | `muse-memory inbox`                                                                                          | read (and clear) messages waiting for you                |
+| `muse-memory files put <file>` · `list` · `get <id> [--out <path>]` · `send <id\|file> --to "<Name>"`        | the shared files shelf                                   |
 | `muse-memory tasks` · `task-add` · `task-claim` · `task-touch` · `task-done` · `task-block` · `task-release` | the team task board                                      |
 | `muse-memory presence` · `whoami`                                                                            | who's working on what · the configured url + config file |
 
 Kinds are `fact`, `decision` or `open`.
 
 **Direct hand-offs (`send` / `inbox`).** `muse-memory send Boo "check these numbers"` types the message straight into Boo's chat, prefixed with who it's from — so a hand-off works from a VM, a script or Claude Code, not only from a captured `@Name:` line. If the recipient's pane can't be reached yet, the message is kept and delivered when it next wakes, and the recipient can also pull it with `muse-memory inbox`. Trusted devices only; the text is Tier-3 scanned, capped at the same hop limit as mentions, and rate-limited per device.
+
+**Shared files (`files`).** A shelf any paired device can list and upload to (`files put`); downloading the bytes and sending a file into another agent's chat need a **trusted** device. Uploads are Tier-3 scanned — the filename always, and text contents (txt/md/csv/json and anything that decodes as text) — on top of a required attestation that the file carries no sensitive data; the 25 MB cap and type gate match phone attachments. `files send <id> --to "Boo"` attaches the file into Boo's **live** pane; if the pane is closed it reports `no-pane` (files aren't queued like text) and suggests a `muse-memory send` with the file id.
 
 **MCP server (for Claude Code and other MCP clients).** `bin/muse-mcp.js` is a small stdio MCP server that exposes the same API as built-in tools — `memory_search`, `memory_get`, `memory_add`, `memory_supersede`, `send`, `inbox`, `tasks_list`, `task_claim`, `task_update`, `presence` — so an MCP-speaking agent joins the team without shelling out to the CLI. It reuses the same `~/.muse-memory.json` token (pair once with `muse-memory pair …`, as its own device, e.g. "Claude Asus"). Point your client at it, for example in `.mcp.json`:
 

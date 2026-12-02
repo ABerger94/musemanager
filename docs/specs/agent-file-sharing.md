@@ -1,6 +1,6 @@
 # Spec: Agent-to-agent file sharing
 
-**Status:** GREENLIT. Cereal reviewed and answered the open questions with two required spec changes (both folded in below, marked); Aeva approved the diagnostic code that ships alongside. Build only on Alek's explicit word.
+**Status:** BUILDING (B2). Phases 1–2 (the files store, `/api/files`, and `muse-memory files put/list/get/send`) are implemented with the two required changes and the layered Tier 3 handling; phase 3 (the desktop **Files** view — upload-from-disk, send-to-agent, count+size) is the remaining follow-up. Originally GREENLIT by Cereal (two required changes folded in below) and Aeva (the diagnostic code).
 **Base:** `main`. Builds on the shared shelf (`shared_files`), the attach path (`electron/attach.cjs`), the companion attachments policy (`companion-server.cjs`), and the token-authed companion API / `muse-memory` CLI pattern.
 
 ## Motivation
